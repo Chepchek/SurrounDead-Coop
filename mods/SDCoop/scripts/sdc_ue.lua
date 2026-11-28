@@ -680,6 +680,35 @@ function M.backoff(rec, now, base, cap)
     return w
 end
 
+-- A Blueprint hook that did not register and will be tried again; called on
+-- every failed try. Right after a map loads a function is often there by name
+-- but has no body yet (UFunction::Func 0x0) and a later try takes it, so the
+-- first failure is one quiet line without UE4SS's traceback; one warning (and
+-- the class probe) only when it is still failing HOOK_WARN_S later. A pause of
+-- HOOK_GAP_S between failures (another world) starts over.
+local HOOK_WARN_S, HOOK_GAP_S = 30, 60
+local waiting = {}   -- [path] = { since, last, warned }
+local NEWLINES = string.char(13, 10)
+function M.first_line(text)
+    return tostring(text):match("^[^" .. NEWLINES .. "]*") or "?"
+end
+function M.hook_pending(tag, path, err)
+    local now = os.clock()
+    local r = waiting[path]
+    if not r or now - r.last > HOOK_GAP_S then
+        r = { since = now }
+        waiting[path] = r
+        log.debug("%s: %s is not ready to be hooked yet; tried again", tag, path)
+    end
+    r.last = now
+    if not r.warned and now - r.since >= HOOK_WARN_S then
+        r.warned = true
+        M.probe_hook(path, tag)
+        log.warn("%s: still cannot hook %s after %d s: %s", tag, path, math.floor(now - r.since),
+            M.first_line(err))
+    end
+end
+
 -- ---------------------------------------------------------------------------
 -- Game-thread scheduling
 -- ---------------------------------------------------------------------------

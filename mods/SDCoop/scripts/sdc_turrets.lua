@@ -999,11 +999,10 @@ local function ensure_hooks(now)
             h.done = ok or nil
             if ok then
                 log.info("turrets: hook %s ok%s", h.label, h.tries > 1 and string.format(" (try %d)", h.tries) or "")
-            elseif h.tries == 1 then
-                log.warn("turrets: hook %s FAILED %s; tried again every 5 s (up to %d tries)", h.label, tostring(err),
-                    HOOK_TRIES)
             elseif h.tries >= HOOK_TRIES then
                 log.err("turrets: hook %s FAILED %d times, given up: %s", h.label, h.tries, tostring(err))
+            elseif ue.hook_pending then
+                ue.hook_pending("turrets", h.path, err)
             end
         end
     end

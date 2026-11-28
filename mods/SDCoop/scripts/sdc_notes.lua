@@ -137,7 +137,7 @@ local FISH_BITE = "You feel a tug on the line"
 
 local S = nil
 local st = {
-    hooks = {}, hook_at = -100, hook_logged = {},
+    hooks = {}, hook_at = -100,
     recent = {},     -- [text] = { t = clock, till = clock }: shown on this screen
     pending = {},    -- host: notices shown here this instant, claimable: { text, wa, t, fresh, note }
     sent = {},       -- host: [pc address .. "|" .. text] = clock of the last relay
@@ -708,11 +708,8 @@ function M.try_hooks(force)
             st.hooks[h[3]] = ok
             if ok then
                 log.info("notes: hook %s ok", h[1]:match("([%w_]+:[%w_]+)$") or h[1])
-            elseif not st.hook_logged[h[3]] then
-                st.hook_logged[h[3]] = true
-                -- what the class offers and why the function cannot be hooked
-                if ue.probe_hook then ue.probe_hook(h[1], "notes") end
-                log.warn("notes: cannot hook %s: %s", h[1], tostring(err))
+            elseif ue.hook_pending then
+                ue.hook_pending("notes", h[1], err)
             end
         end
     end

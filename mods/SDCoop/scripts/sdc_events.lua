@@ -179,7 +179,7 @@ local COL0 = { R = 0.505208, G = 0.169744, B = 0.034207, A = 1 }
 
 local S = nil
 local st = {
-    hooked = false, hook_at = -100, hook_logged = false, mhooked = false, mhook_logged = false,
+    hooked = false, hook_at = -100, mhooked = false,
     events = {},     -- host: { key, cls, sp, loc, snd, range, att, mk, title, mpath, t, notes, wreck, to = { [pc address] } }
     camps = {},      -- host: { key, cls, sp, mk, title, camp = true, to = { [pc address] }, loc, r, mpath,
                      --         gone = why | nil, wkey, waddr = { widget address }, mkey, miss } placed camps' markers
@@ -993,9 +993,8 @@ function M.try_hooks(force)
         st.hooked = ok
         if ok then
             log.info("events: hook BP_PrefabSpawner_C:SpawnRandomEvent ok")
-        elseif not st.hook_logged then
-            st.hook_logged = true
-            log.warn("events: cannot hook %s: %s", P.hook, tostring(err))
+        elseif ue.hook_pending then
+            ue.hook_pending("events", P.hook, err)
         end
     end
     if want_m and not st.mhooked and ue.find_object(P.marker_hook) then
@@ -1006,9 +1005,8 @@ function M.try_hooks(force)
         st.mhooked = ok
         if ok then
             log.info("events: hook BP_PrefabSpawner_C:SpawnMarker ok (the placed camps' map markers for the clients)")
-        elseif not st.mhook_logged then
-            st.mhook_logged = true
-            log.warn("events: cannot hook %s: %s", P.marker_hook, tostring(err))
+        elseif ue.hook_pending then
+            ue.hook_pending("events", P.marker_hook, err)
         end
     end
 end

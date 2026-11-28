@@ -172,6 +172,8 @@ local function run_delays()
 end
 setmetatable(ue, { __index = function(_, k) return function() return nil end end })
 package.loaded["sdc_log"] = log
+local pend = {}   -- [path] = failed tries told to sdc_ue.hook_pending (its own test: mock_hook_pending)
+ue.hook_pending = function(_, path) pend[path] = (pend[path] or 0) + 1 end
 package.loaded["sdc_ue"] = ue
 package.loaded["sdc_config"] = { get = function() return nil end }
 local sent, to_host, handlers = {}, {}, {}
@@ -213,13 +215,13 @@ me_pc = { __name = "HostPC", Pawn = me_pawn }
 fail_left[MUZZLE] = 2
 fail_left[P_MASTER .. ":Damage_Object"] = 1000
 turrets.tick()
-check(hooks[MUZZLE] == nil and count_log("hook BP_TurretAIComponent Multicast Muzzle Effect FAILED") == 1
-  and count_log("tried again every 5 s (up to 24 tries)") >= 1, "A2: the first try failed: one line, tried again")
+check(hooks[MUZZLE] == nil and pend[MUZZLE] == 1 and count_log("hook BP_TurretAIComponent Multicast Muzzle Effect FAILED") == 0,
+  "A2: the first try failed: told to the quiet retry, no warning of its own")
 check(hooks[P_BCOMP .. ":Multicast Muzzle Effect"] ~= nil, "A2: the others registered")
 T = T + 5.1
 turrets.tick()
-check(hooks[MUZZLE] == nil and attempts[MUZZLE] == 2
-  and count_log("hook BP_TurretAIComponent Multicast Muzzle Effect FAILED") == 1, "A2: the second try failed, no second line")
+check(hooks[MUZZLE] == nil and attempts[MUZZLE] == 2 and pend[MUZZLE] == 2
+  and count_log("hook BP_TurretAIComponent Multicast Muzzle Effect FAILED") == 0, "A2: the second try failed, still quiet")
 T = T + 5.1
 turrets.tick()
 check(hooks[MUZZLE] ~= nil and count_log("hook BP_TurretAIComponent Multicast Muzzle Effect ok (try 3)") == 1,

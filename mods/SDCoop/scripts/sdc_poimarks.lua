@@ -72,7 +72,7 @@ local st = {
     last_n = nil,       -- the host map's marker count at the last index
     armed = false,      -- a remote player was here in this world (only then can sdc_respawn move markers)
     at = -1e9, miss_passes = 0, logs = 0,
-    hooked = false, hook_at = -1e9, hook_logged = false,
+    hooked = false, hook_at = -1e9,
 }
 
 local function m_addr(o) return o:GetAddress() end
@@ -160,10 +160,9 @@ local function try_hook(now)
     if ok then
         log.info("poimarks: hook W_POIMarker_C:EventExplored (post) ok: a dimmed place this player explores gets the"
             .. " game's own full marker at once")
-    elseif not st.hook_logged then
-        st.hook_logged = true
-        log.warn("poimarks: cannot hook %s: %s (dimmed places get their full marker from the 5 s map passes)",
-            EXPLORED_FN, tostring(err))
+    elseif ue.hook_pending then
+        -- meanwhile dimmed places get their full marker from the 5 s map passes
+        ue.hook_pending("poimarks", EXPLORED_FN, err)
     end
 end
 

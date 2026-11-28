@@ -50,6 +50,9 @@
 --                   until the pawn moved 2 m: the client's position against the
 --                   host's copy of the pawn
 --   D.frame         worst frame and p99 on each side, the mod's worst call
+--   C.swim          last: the client teleported into deep water, with its own water
+--                   check (sdc_swim) off and then on, swims forward, the host's
+--                   view, the host's own character launched meanwhile, back
 -- Never touched: inventory contents, saves, the items of a container.
 -- Messages (kinds start with STEST; FAST / SNAPSHOT registered in sdc_net's
 -- tables where they exist):
@@ -1617,6 +1620,297 @@ local function frame_step()
     }
 end
 
+-- C.swim: the client in deep water, first with its own water check off (the
+-- game alone), then on; the host's copy; the host's own character jumping
+-- while the client swims (the world's water flag is shared there); back out.
+local SWIM_DEEP_CM, SWIM_RINGS = 250, { 0, 400, 900, 1600, 2600, 4000, 6000 }
+local SWIM_NO_COLOR = { R = 0, G = 0, B = 0, A = 0 }
+
+local function swim_trace(pawn, ignore, x, y, z_from, z_to, channel)
+    local ksl, hit = ue.ksl(), {}
+    if not ksl then return nil end
+    local ok, got = pcall(function()
+        return ksl:LineTraceSingle(pawn, { X = x, Y = y, Z = z_from }, { X = x, Y = y, Z = z_to }, channel, false, ignore, 0,
+            hit, true, SWIM_NO_COLOR, SWIM_NO_COLOR, 0.0)
+    end)
+    if not ok or got ~= true then return nil end
+    local at = ue.vec(hit.ImpactPoint) or ue.vec(hit.Location)
+    return at and at.Z or nil
+end
+
+-- A beach: from a point of water at least SWIM_DEEP_CM deep, a straight way
+-- along the ground that never steps more than SWIM_STEP per metre and comes
+-- out of the water (not onto something high above it).
+local SWIM_STEP, SWIM_MAX_R, SWIM_TRACES = 60, 6000, 60000
+local function swim_shore(pawn, actor, x, y, surface, ground, budget)
+    for k = 0, 15 do
+        local a = k * math.pi / 8
+        local last = ground
+        for r = 100, SWIM_MAX_R, 100 do
+            if budget.n >= SWIM_TRACES then return nil end
+            budget.n = budget.n + 1
+            local px, py = x + r * math.cos(a), y + r * math.sin(a)
+            local g = swim_trace(pawn, { actor }, px, py, last + 150, last - 150, 0)
+            if not g or math.abs(g - last) > SWIM_STEP then break end
+            last = g
+            if g >= surface - 10 then
+                if g <= surface + 150 then return { x = px, y = py, z = g, r = r } end
+                break
+            end
+        end
+    end
+    return nil
+end
+
+-- the deep point and its beach near one of the water actors
+local function swim_spot(pawn)
+    local here = ue.location(pawn)
+    local waters = {}
+    for _, cls in ipairs({ "BP_WaterMesh_C", "BP_WaterSpline_C" }) do
+        for _, a in ipairs(ue.find_all(cls)) do
+            local l = ue.valid(a) and ue.location(a)
+            if l and (l.X ~= 0 or l.Y ~= 0 or l.Z ~= 0) then
+                waters[#waters + 1] = { a = a, l = l, d = (l.X - here.X) ^ 2 + (l.Y - here.Y) ^ 2 }
+            end
+        end
+    end
+    table.sort(waters, function(p, q) return p.d < q.d end)
+    local surfaces, deeps, budget = 0, 0, { n = 0 }
+    for i = 1, math.min(#waters, 40) do
+        local w = waters[i]
+        for _, r in ipairs(SWIM_RINGS) do
+            for k = 0, (r == 0 and 0 or 7) do
+                local x, y = w.l.X + r * math.cos(k * math.pi / 4), w.l.Y + r * math.sin(k * math.pi / 4)
+                local surface = swim_trace(pawn, {}, x, y, w.l.Z + 1500, w.l.Z - 1500, 9)
+                if surface then
+                    surfaces = surfaces + 1
+                    local ground = swim_trace(pawn, { w.a }, x, y, surface - 15, surface - 4000, 0)
+                    local deep = ground and (surface - ground)
+                    if deep and deep >= SWIM_DEEP_CM then
+                        deeps = deeps + 1
+                        local shore = swim_shore(pawn, w.a, x, y, surface, ground, budget)
+                        if shore then
+                            return { x = x, y = y, surface = surface, deep = deep, name = ue.short(w.a),
+                                dist = math.sqrt((x - here.X) ^ 2 + (y - here.Y) ^ 2) }, shore
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return nil, nil, string.format("%d water actors, %d surface hits, %d deep points, %d beach traces", #waters,
+        surfaces, deeps, budget.n)
+end
+
+local function swim_state(pawn)
+    local cmc = ue.prop(pawn, "CharacterMovement")
+    local comp = ue.prop(pawn, "SwimmingComponent")
+    local vol = ue.valid(cmc) and ue.try(function() return cmc:GetPhysicsVolume() end) or nil
+    local l = ue.location(pawn)
+    return {
+        mode = ue.valid(cmc) and tonumber(ue.prop(cmc, "MovementMode")) or -1,
+        swimming = ue.valid(comp) and ue.prop(comp, "IsSwimming?") == true,
+        wet = ue.valid(vol) and ue.prop(vol, "bWaterVolume") == true,
+        speed = ue.valid(cmc) and tonumber(ue.prop(cmc, "MaxSwimSpeed")) or -1,
+        z = l and l.Z or 0, loc = l,
+    }
+end
+
+local function swim_text(s, surface)
+    return string.format("mode=%d comp=%s water=%s height=%.0f", s.mode, tostring(s.swimming), tostring(s.wet),
+        s.z - (surface or 0))
+end
+
+local function put(pawn, x, y, z)
+    local cmc = ue.prop(pawn, "CharacterMovement")
+    if ue.valid(cmc) then ue.call(cmc, "StopMovementImmediately") end
+    ue.teleport(pawn, { X = x, Y = y, Z = z })
+end
+
+HOST.swim = function(f, pc, reply)
+    local copy, own = host_pawn(pc), ue.local_pawn()
+    if not copy or not own then reply("FAIL", "no pawn on the host") return end
+    local surface = tonumber(f[4]) or 0
+    local c, o = swim_state(copy), swim_state(own)
+    reply("INFO", string.format("copy %s | own %s", swim_text(c, surface), swim_text(o, surface)),
+        "copy=" .. c.mode, "own=" .. o.mode, "ownh=" .. string.format("%.0f", o.z - surface))
+end
+
+HOST.swimjump = function(_, _, reply)
+    local own = ue.local_pawn()
+    local ok = own and pcall(function() own:LaunchCharacter({ X = 0, Y = 0, Z = 450 }, false, false) end)
+    reply(ok and "INFO" or "FAIL", ok and "host launched upwards" or "the host could not be launched")
+end
+
+-- the host's own character (the game's own water check) dropped into the same water
+HOST.swimdrop = function(f, _, reply)
+    local own = ue.local_pawn()
+    local x, y, z = tonumber(f[4]), tonumber(f[5]), tonumber(f[6])
+    if not own or not z then reply("FAIL", "no pawn / place on the host") return end
+    H.swim_home = ue.location(own)
+    put(own, x, y, z)
+    reply("INFO", "host dropped into the water")
+end
+
+HOST.swimback = function(_, _, reply)
+    local own = ue.local_pawn()
+    if own and H.swim_home then put(own, H.swim_home.X, H.swim_home.Y, H.swim_home.Z) end
+    H.swim_home = nil
+    reply("INFO", "host back")
+end
+
+local function swim_step()
+    -- walks toward (x, y) on every frame; returns the horizontal distance left
+    local function head(st, x, y)
+        local l = ue.location(st.pawn)
+        if not l then return 1e9 end
+        local dx, dy = x - l.X, y - l.Y
+        local d = math.sqrt(dx * dx + dy * dy)
+        local dir = { X = dx / math.max(d, 1), Y = dy / math.max(d, 1), Z = 0 }
+        FR.fn = function()
+            if ue.valid(st.pawn) then ue.call(st.pawn, "AddMovementInput", dir, 1.0, false) end
+        end
+        return d
+    end
+    local function sample(st)
+        local s = swim_state(st.pawn)
+        local w = st.walk
+        local h = s.z - st.spot.surface
+        w.minh = math.min(w.minh, h)
+        w.modes[s.mode] = (w.modes[s.mode] or 0) + 1
+        if s.mode == 1 and h < -120 then w.bottom = w.bottom + 1 end
+        return s
+    end
+    local function walk_text(st, left, s)
+        local m = {}
+        for k, v in pairs(st.walk.modes) do m[#m + 1] = k .. "x" .. v end
+        table.sort(m)
+        return string.format("%.0f cm left, lowest %.0f, modes %s, walking under water %d samples, now %s", left,
+            st.walk.minh, table.concat(m, " "), st.walk.bottom, swim_text(s, st.spot.surface))
+    end
+    local function to_shore(st, t, ph)
+        put(st.pawn, st.shore.x, st.shore.y, st.shore.z + 100)
+        st.walk = { minh = 1e9, modes = {}, bottom = 0 }
+        st.ph, st.t, st.puts = ph, t, 1
+        st.waiting = "the pawn on the shore"
+    end
+    -- a far teleport can be undone while the map there loads: put there again
+    local function on_shore(st, t)
+        local l = ue.location(st.pawn)
+        local off = l and math.sqrt((l.X - st.shore.x) ^ 2 + (l.Y - st.shore.y) ^ 2) or 1e9
+        if off < 400 then return true end
+        if st.puts >= 4 then return true end   -- the walk's numbers show it
+        put(st.pawn, st.shore.x, st.shore.y, st.shore.z + 100)
+        st.t, st.puts = t, st.puts + 1
+        return false
+    end
+    return {
+        name = "C.swim", timeout = 180,
+        start = function(st)
+            local pawn = local_pawn()
+            if not pawn then return "SKIP", "no own pawn" end
+            local spot, shore, why = swim_spot(pawn)
+            if not spot then
+                return "SKIP", string.format("no beach into water %d cm deep found (%s)", SWIM_DEEP_CM, why)
+            end
+            st.pawn, st.spot, st.shore, st.origin = pawn, spot, shore, ue.location(pawn)
+            st.prev = cfg.get("client_swimming")
+            st.notes = { string.format("water %s at %.0f m, %.0f cm deep, shore %.0f m from it", spot.name, spot.dist / 100,
+                spot.deep, shore.r / 100) }
+            cfg.set("client_swimming", false)
+            to_shore(st, now(), 1)
+        end,
+        poll = function(st, t)
+            local note = function(s) st.notes[#st.notes + 1] = s end
+            local spot, shore = st.spot, st.shore
+            if (st.ph == 1 or st.ph == 4) and t - st.t > 4 then
+                if not on_shore(st, t) then return end
+                st.ph, st.t = st.ph + 1, t
+                st.waiting = "the walk into the water"
+            elseif st.ph == 2 or st.ph == 5 then
+                local left = head(st, spot.x, spot.y)
+                local s = sample(st)
+                if left < 150 or t - st.t > 30 then
+                    FR.fn = nil
+                    if st.ph == 2 then
+                        note("OFF walk in: " .. walk_text(st, left, s))
+                        ask(st, "C.swim.off", "swim", string.format("%.0f", spot.surface))
+                    else
+                        st.onwalk, st.onleft = st.walk, left
+                        note("ON walk in: " .. walk_text(st, left, s))
+                    end
+                    st.ph, st.t = st.ph + 1, t
+                    st.waiting = st.ph == 3 and "the host's view" or "3 s still in the water"
+                end
+            elseif st.ph == 3 and ans("C.swim.off") then
+                note("host OFF: " .. tostring(ans("C.swim.off").text))
+                cfg.set("client_swimming", true)
+                to_shore(st, t, 4)
+            elseif st.ph == 6 and t - st.t > 3 then
+                st.idle = swim_state(st.pawn)
+                note("ON still: " .. swim_text(st.idle, spot.surface))
+                st.speed0 = st.idle.speed
+                ue.call(st.pawn, "Svr_SwimFast")
+                ask(st, "C.swim.on", "swim", string.format("%.0f", spot.surface))
+                st.ph, st.t = 7, t
+                st.waiting = "the host's view while swimming"
+            elseif st.ph == 7 and ans("C.swim.on") and t - st.t > 1.5 then
+                note("host ON: " .. tostring(ans("C.swim.on").text))
+                note(string.format("fast swim: MaxSwimSpeed %.0f -> %.0f", st.speed0, swim_state(st.pawn).speed))
+                ask(st, "C.swim.jump", "swimjump")
+                st.ph, st.t = 8, t
+                st.waiting = "the host's own jump"
+            elseif st.ph == 8 and t - st.t > 3.5 then
+                ask(st, "C.swim.after", "swim", string.format("%.0f", spot.surface))
+                st.ph = 9
+                st.waiting = "the host after its jump"
+            elseif st.ph == 9 and ans("C.swim.after") then
+                st.hostown = tonumber(ans("C.swim.after").kv.own) or -1
+                note("host after its jump: " .. tostring(ans("C.swim.after").text))
+                st.walk = { minh = 1e9, modes = {}, bottom = 0 }
+                st.ph, st.t = 10, t
+                st.waiting = "the walk back to the shore"
+            elseif st.ph == 10 then
+                local left = head(st, shore.x, shore.y)
+                local s = sample(st)
+                if left < 100 or t - st.t > 30 then
+                    FR.fn = nil
+                    st.land, st.landleft = s, left
+                    note("walk out: " .. walk_text(st, left, s))
+                    ask(st, "C.swim.drop", "swimdrop", string.format("%.0f", spot.x), string.format("%.0f", spot.y),
+                        string.format("%.0f", spot.surface + 60))
+                    st.ph, st.t = 11, t
+                    st.waiting = "the host's own drop into the water"
+                end
+            elseif st.ph == 11 and ans("C.swim.drop") and t - st.t > 7 then
+                ask(st, "C.swim.dropped", "swim", string.format("%.0f", spot.surface))
+                st.ph = 12
+                st.waiting = "the host after its drop"
+            elseif st.ph == 12 and ans("C.swim.dropped") then
+                note("game's own check, host dropped from 60 above: " .. tostring(ans("C.swim.dropped").text))
+                ask(st, "C.swim.back", "swimback")
+                st.ph, st.t = 13, t
+                st.waiting = "the host back"
+            elseif st.ph == 13 and ans("C.swim.back") then
+                put(st.pawn, st.origin.X, st.origin.Y, st.origin.Z)
+                st.back = true
+                local w, i, l = st.onwalk, st.idle, st.land
+                local ok = (w.modes[4] or 0) > 0 and w.bottom == 0 and st.onleft < 300 and i.mode == 4 and i.wet
+                    and i.z - spot.surface > -90 and i.z - spot.surface < 20 and l.mode == 1 and not l.wet and not l.swimming
+                    and st.hostown == 1
+                return ok and "PASS" or "FAIL", table.concat(st.notes, " | ")
+            end
+        end,
+        cleanup = function(st)
+            FR.fn = nil
+            if st.prev ~= nil then cfg.set("client_swimming", st.prev) end
+            if not st.back and st.origin and st.pawn and ue.valid(st.pawn) then
+                ue.teleport(st.pawn, st.origin)
+            end
+        end,
+    }
+end
+
 local function build_steps()
     local steps = {
         { name = "A.hello", timeout = 10, fatal = true,
@@ -1647,6 +1941,7 @@ local function build_steps()
     steps[#steps + 1] = walk_step()
     steps[#steps + 1] = sprint_step()
     steps[#steps + 1] = frame_step()
+    steps[#steps + 1] = swim_step()   -- last: its teleports stream the map (frame times)
     return steps
 end
 

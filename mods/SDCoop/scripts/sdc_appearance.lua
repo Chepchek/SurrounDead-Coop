@@ -288,7 +288,31 @@ end
 -- 2. Publishing / applying looks
 -- ===========================================================================
 
-local tp_flags = {}   -- [component name] = flags last seen in third person (own character)
+local tp_flags = {}   -- [component name] = { flags, covered } last seen in third person (own character)
+
+-- The game hides the hair under headwear (OnRep_HeadwearEquipped? @979-1041,
+-- unless the cvar Character.HideHeadWear) and the beard under facewear
+-- (OnRep_FacewearEquipped? @544), and shows them again when the item is taken
+-- off - in the first-person view it leaves them hidden (@772 / @337). So a
+-- flag remembered from third person is stale once the item was put on or taken
+-- off meanwhile: others saw a bald head until the owner switched the view.
+local COVERED_BY = { HairMesh = "HeadwearEquipped?", BeardMesh = "FacewearEquipped?" }
+local HIDE_HEADWEAR_CVAR = "Character.HideHeadWear"
+
+local function headwear_not_drawn()
+    local ksl = ue.ksl()
+    if not ksl then return false end
+    local ok, v = pcall(function() return ksl:GetConsoleVariableBoolValue(HIDE_HEADWEAR_CVAR) end)
+    return ok and v == true
+end
+
+-- the third-person flags of a head component while the own camera is first person
+local function first_person_flags(name, covered)
+    local seen = tp_flags[name]
+    if seen and seen.covered == covered then return seen.flags end
+    if not covered or (name == "HairMesh" and headwear_not_drawn()) then return "" end
+    return "h"
+end
 
 -- The game hides parts of the OWNER's body for its own camera only
 -- (component visibility is not replicated; nobody else is meant to see it):
@@ -327,7 +351,13 @@ function M.look_string(pawn)
             local flags = flags_of(comp)
             if scoped then flags = (flags:gsub("v", "")) end
             if FP_COMPS[name] then
-                if fp then flags = tp_flags[name] or "" else tp_flags[name] = flags end
+                local cover = COVERED_BY[name]
+                local covered = cover ~= nil and ue.prop(pawn, cover) == true
+                if fp then
+                    flags = first_person_flags(name, covered)
+                else
+                    tp_flags[name] = { flags = flags, covered = covered }
+                end
             end
             parts[#parts + 1] = string.format("%s=%s,%s,%s", name, short_path(asset_path(comp)),
                 short_path(material_path(comp)), flags)

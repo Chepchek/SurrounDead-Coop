@@ -105,7 +105,6 @@ local S
 local st = {
     role = nil,
     hooks = {},          -- [key] = true once registered
-    hook_logged = {},
     hook_at = -100,
     applying = false,    -- this module's own OverrideBuildName is running
     known = {},          -- client: { cls =, loc =, uid =, name = } per container the host named
@@ -573,9 +572,8 @@ local function try_hooks(now, role)
             if ok then
                 st.hooks[h.key] = true
                 log.info("rename: hook BuildableMaster_Container_C:%s ok", h.fn)
-            elseif not st.hook_logged[h.key] then
-                st.hook_logged[h.key] = true
-                log.warn("rename: cannot hook BuildableMaster_Container_C:%s yet (%s); retried", h.fn, tostring(err))
+            elseif ue.hook_pending then
+                ue.hook_pending("rename", CONT .. ":" .. h.fn, err)
             end
         end
     end

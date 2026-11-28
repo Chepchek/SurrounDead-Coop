@@ -32,6 +32,7 @@ package.loaded["sdc_ue"] = {
     class_name = function(o) return type(o) == "table" and (o.__cls or "") or "" end,
     find_object = function() return { __name = "MeshComponent" } end,
     try = function(fn, ...) local ok, v = pcall(fn, ...); if ok then return v end return nil end,
+    ksl = function() return nil end,
 }
 do local net = package.loaded["sdc_net"]
   net.send_to_cb = function(pc, cb, kind, ...) local r = net.send_to(pc, kind, ...); if r and cb then cb() end return r end
@@ -155,6 +156,65 @@ perspective(false, true)
 by.Torso.bVisible = false           -- a component hidden by something else, body Mesh visible
 check(flags_in(appearance.look_string(pawn), "Torso") == "v", "'v' without the scope: published as before")
 by.Torso.bVisible = true
+
+-- Report (29.11): "my hair on my kid's screen showed me bald". The game hides
+-- the hair under headwear and leaves it hidden when the item is taken off in
+-- first person; the flag remembered from third person then was stale.
+print("== headwear / facewear taken off or put on while in first person")
+local function hair() return flags_in(appearance.look_string(pawn), "HairMesh") end
+local function beard() return flags_in(appearance.look_string(pawn), "BeardMesh") end
+local function wear(prop, name, on)     -- OnRep_*Equipped?: hidden while worn, else as hidden as the view
+    pawn[prop] = on
+    by[name].bHiddenInGame = on and true or pawn["PlayerInFirstPerson?"]
+end
+wear("HeadwearEquipped?", "HairMesh", true)
+check(hair() == "h", "third person, helmet on: hair hidden")
+perspective(true, true)
+check(hair() == "h", "first person, helmet still on: hidden")
+wear("HeadwearEquipped?", "HairMesh", false)
+check(by.HairMesh.bHiddenInGame == true, "setup: the game leaves the hair hidden for its own first-person camera")
+check(hair() == "", "first person, helmet taken off: others see the hair")
+wear("HeadwearEquipped?", "HairMesh", true)
+check(hair() == "h", "first person, helmet on again: hidden")
+perspective(false, true)
+by.HairMesh.bHiddenInGame = false; pawn["HeadwearEquipped?"] = false
+check(hair() == "", "third person without a helmet: shown")
+perspective(true, true)
+wear("HeadwearEquipped?", "HairMesh", true)
+check(hair() == "h", "first person, helmet put on: others see no hair through it")
+wear("HeadwearEquipped?", "HairMesh", false)
+perspective(false, true); by.HairMesh.bHiddenInGame = false; appearance.look_string(pawn)
+-- the beard under facewear the same way
+pawn["FacewearEquipped?"] = true; by.BeardMesh.bHiddenInGame = true
+check(beard() == "h", "third person, mask on: beard hidden")
+perspective(true, true)
+wear("FacewearEquipped?", "BeardMesh", false)
+check(beard() == "", "first person, mask taken off: others see the beard")
+wear("FacewearEquipped?", "BeardMesh", true)
+check(beard() == "h", "first person, mask on again: hidden")
+perspective(false, true)
+-- never seen in third person (a character that has only been in first person)
+do
+    local fresh = assert(loadfile(SCRIPTS .. "/sdc_appearance.lua"))()
+    fresh.init({ role = "client" })
+    perspective(true, true)
+    pawn["HeadwearEquipped?"], pawn["FacewearEquipped?"] = false, false
+    by.HairMesh.bHiddenInGame, by.BeardMesh.bHiddenInGame = true, true
+    local s = fresh.look_string(pawn)
+    check(flags_in(s, "HairMesh") == "" and flags_in(s, "BeardMesh") == "", "never in third person, nothing worn: hair and beard shown")
+    pawn["HeadwearEquipped?"] = true
+    s = fresh.look_string(pawn)
+    check(flags_in(s, "HairMesh") == "h", "never in third person, helmet worn: hair hidden")
+    local ue_stub = package.loaded["sdc_ue"]
+    ue_stub.ksl = function() return { GetConsoleVariableBoolValue = function(_, n) return n == "Character.HideHeadWear" end } end
+    s = fresh.look_string(pawn)
+    check(flags_in(s, "HairMesh") == "", "the game's HideHeadWear setting: the hat is not drawn, the hair is")
+    ue_stub.ksl = function() return nil end
+    perspective(false, true)
+end
+pawn["HeadwearEquipped?"], pawn["FacewearEquipped?"] = nil, nil
+by.HairMesh.bHiddenInGame, by.BeardMesh.bHiddenInGame = true, false
+check(appearance.look_string(pawn) == tp, "back to the starting third-person look")
 
 print("== first-person camera read from bIsActive when IsActive() cannot be called")
 local is_active = cam.IsActive

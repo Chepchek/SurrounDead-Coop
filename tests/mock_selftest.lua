@@ -439,7 +439,8 @@ do
     local cp, cf, ck = counts(done_of(W.client)[1])
     local hp, hf, hk = counts(done_of(W.host)[1])
     check(#done_of(W.client) == 1 and #done_of(W.host) == 1, "exactly one DONE per side")
-    check(cp == 20 and cf == 0 and ck == 3, string.format("client DONE pass=%s fail=%s skip=%s (20 steps pass, 3 skip: C.durability skips, the mock pawn has no BP_JigHelperComp)", tostring(cp), tostring(cf), tostring(ck)))
+    check(cp == 20 and cf == 0 and ck == 4, string.format("client DONE pass=%s fail=%s skip=%s (20 steps pass, 4 skip: C.durability skips, the mock pawn has no BP_JigHelperComp; C.swim: the mock world has no water)", tostring(cp), tostring(cf), tostring(ck)))
+    check(status_of(W.client, "C.swim") == "SKIP", "C.swim: SKIP without water actors")
     check(hf == 0 and (hp or 0) >= 19, string.format("host DONE pass=%s fail=%s skip=%s", tostring(hp), tostring(hf), tostring(hk)))
     local want = { "A.hello", "A.rtt.50", "A.rtt.1k", "A.rtt.3k", "A.host.50", "A.host.1k", "A.host.3k", "B.burst",
                    "B.snapshot", "C.chat", "C.sprint", "C.weapon", "C.crouch", "C.container", "C.workbench", "C.door",
@@ -538,7 +539,7 @@ do
     local st, l = status_of(W.client, "A.hello")
     check(st == "FAIL" and l:find("timeout"), "A.hello FAIL with a timeout text: " .. tostring(l))
     local p, f, k = counts(done_of(W.client)[1])
-    check(p == 0 and f == 1 and k == 22, string.format("DONE pass=0 fail=1 skip=22 (got %s/%s/%s)", tostring(p), tostring(f), tostring(k)))
+    check(p == 0 and f == 1 and k == 23, string.format("DONE pass=0 fail=1 skip=23 (got %s/%s/%s)", tostring(p), tostring(f), tostring(k)))
     check(status_of(W.client, "C.walk") == "SKIP", "the rest is SKIPped")
 end
 
@@ -556,7 +557,7 @@ do
     check(status_of(W.client, "C.door") == "FAIL", "no door answer: C.door FAIL")
     check(status_of(W.client, "C.workbench") == "FAIL", "0 recipes: C.workbench FAIL")
     check(status_of(W.client, "A.rtt.50") == "PASS" and status_of(W.client, "D.frame") == "PASS", "the run went on past the failures")
-    check(f == 7 and p + f + k == 23, string.format("DONE fail=7 and the total is 23 (got %s/%s/%s)", tostring(p), tostring(f), tostring(k)))
+    check(f == 7 and p + f + k == 24, string.format("DONE fail=7 and the total is 24 (got %s/%s/%s)", tostring(p), tostring(f), tostring(k)))
     local hp, hf = counts(done_of(W.host)[1])
     check((hf or 0) >= 7, "the host's own DONE counts the failures too (" .. tostring(hf) .. ")")
 end
@@ -608,7 +609,7 @@ do
     local st3, l3 = status_of(W3.client, "B.snapshot")
     check(st3 == "SKIP" and l3:find("no SNAPSHOT"), "no registration table: B.snapshot SKIP with the reason: " .. tostring(l3))
     local p3, f3, k3 = counts(done_of(W3.client)[1])
-    check(k3 == 4 and f3 == 0, "DONE skip=4 fail=0")
+    check(k3 == 5 and f3 == 0, "DONE skip=5 fail=0")
     local W4 = new_world({ no_fast = true, no_snapshot = true })
     W4.cmd("1")
     check(finish(W4), "the run ends (an sdc_net with neither table)")
@@ -629,7 +630,7 @@ do
     check(st2 == "SKIP" and l2:find("did not move"), "pawn did not move: SKIP: " .. tostring(l2))
     local p, f, k = counts(done_of(W.client)[1])
     check(status_of(W.client, "C.sprint") == "SKIP", "pawn cannot walk: C.sprint SKIP, not FAIL")
-    check(f == 0 and k == 8, string.format("DONE fail=0 skip=8 (got %s/%s/%s)", tostring(p), tostring(f), tostring(k)))
+    check(f == 0 and k == 9, string.format("DONE fail=0 skip=9 (got %s/%s/%s)", tostring(p), tostring(f), tostring(k)))
 end
 
 -- ------------------------------------------------------------------ 9. leaving / stopping
@@ -643,7 +644,7 @@ do
     local ok = W.run_until(function() return #done_of(W.client) >= 1 end, 60)
     check(ok, "left the world: the run ends within 60 s")
     local p, f, k = counts(done_of(W.client)[1])
-    check(f >= 1 and (k or 0) > 0 and p + f + k == 23, string.format("the unfinished steps are FAIL / SKIP, total 23 (got %s/%s/%s)", tostring(p), tostring(f), tostring(k)))
+    check(f >= 1 and (k or 0) > 0 and p + f + k == 24, string.format("the unfinished steps are FAIL / SKIP, total 24 (got %s/%s/%s)", tostring(p), tostring(f), tostring(k)))
     check(#done_of(W.client) == 1, "one DONE")
     local W2 = new_world()
     W2.cmd("1")
@@ -651,7 +652,7 @@ do
     W2.cmd("0")
     check(#done_of(W2.client) == 1, "selftest=0 stops the run with a DONE")
     local p2, f2, k2 = counts(done_of(W2.client)[1])
-    check(p2 + f2 + k2 == 23, "all 23 steps accounted for after the stop")
+    check(p2 + f2 + k2 == 24, "all 24 steps accounted for after the stop")
     check(W2.client.pawn.props["Sprinting?"] == false, "game state restored after the stop")
     -- a host copy: the command only answers
     local W3 = new_world()
@@ -795,7 +796,7 @@ do
     W9.cmd("1")
     check(finish(W9), "the run ends (equipment present)")
     local p9, f9, k9 = counts(done_of(W9.client)[1])
-    check(p9 == 21 and f9 == 0 and k9 == 2, string.format("21 pass, 2 skip with the equipment (got %s/%s/%s)", tostring(p9), tostring(f9), tostring(k9)))
+    check(p9 == 21 and f9 == 0 and k9 == 3, string.format("21 pass, 3 skip with the equipment (got %s/%s/%s)", tostring(p9), tostring(f9), tostring(k9)))
     check(W9.client.pawn.props.BP_JigHelperComp.props.x == nil, "nothing was written to the helper component")
     check(W9.client.pawn.props.BP_JigHelperComp.methods.GetEquipmentUID == nil
         and W9.client.pawn.props.BP_JigMultiplayer.methods.GetDurability == nil,

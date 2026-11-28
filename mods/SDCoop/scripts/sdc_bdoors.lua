@@ -107,7 +107,7 @@ local HOOK_RETRY_S = 2
 local clock = os.clock
 local S
 local st = {
-    role = nil, hooks = {}, hook_logged = {}, hook_at = -100,
+    role = nil, hooks = {}, hook_at = -100,
     known = {},          -- client: { cls, loc, locs, open, dot, power, changed, seen, applied }
     pass_at = -100, snap_at = 0, asked = nil, since = nil,
     gen_said = {},       -- client: [generator address] = true
@@ -515,9 +515,8 @@ local function try_hooks(now, role)
             if ok then
                 st.hooks[h.key] = true
                 log.info("bdoors: hook %s ok", name)
-            elseif not st.hook_logged[h.key] then
-                st.hook_logged[h.key] = true
-                log.warn("bdoors: cannot hook %s yet (%s); retried", name, tostring(err))
+            elseif ue.hook_pending then
+                ue.hook_pending("bdoors", h.path, err)
             end
         end
     end

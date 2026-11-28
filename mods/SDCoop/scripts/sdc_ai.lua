@@ -399,7 +399,7 @@ local function install_hooks(now)
                 ue.backoff(h, now, BP_RETRY_S, BP_RETRY_MAX_S)
                 if not h.logged then
                     h.logged = true
-                    log.debug("ai: hook %s not ready yet (%s)", h.label, tostring(err))
+                    log.debug("ai: hook %s not ready yet (%s)", h.label, (tostring(err):match("^[^\r\n]*")))
                 end
             end
         end

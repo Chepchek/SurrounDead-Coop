@@ -35,7 +35,7 @@
 --   sdc_chat     text chat between the players (Enter opens a line bottom left; host relays, names are the host's)
 --   sdc_persist other players' characters saved with the host's world (installed by sdc_progress via sdc_respawn)
 
-local VERSION = "0.12.2"
+local VERSION = "0.12.3"
 
 local log = require("sdc_log")
 local perf = require("sdc_perf")         -- [PERF] cost of every mod hook and task; wraps RegisterHook first
@@ -146,6 +146,8 @@ bdoors.install(session.state)             -- WBDOOR/WBDOORQ handlers; hooks come
 session.world_reset_hooks.bdoors = function(why) bdoors.reset(why) end
 -- decontamination shower: the host's cooldown / power / water for every player, decontamination for everyone in it
 require("sdc_shower").install(session.state)   -- SHWR/SHWRQ/SHWRR/SHWRV handlers; hooks come from the tick
+require("sdc_swim").install(session.state)     -- a client's own water check (the game runs it only on the host)
+session.world_reset_hooks.swim = function() require("sdc_swim").reset() end
 session.world_reset_hooks.shower = function(why) require("sdc_shower").reset(why) end
 local poiclear = require("sdc_poiclear")  -- major places (boss + special container): a client's clearing counts for it; every map shows the host's world
 poiclear.install(session.state)           -- POIST/POICL/POIQ handlers; the client's OpenContainer hook comes from the tick
@@ -262,6 +264,8 @@ ue.delay("boot", 4000, function()
     ue.every("builduse", 500, builduse.tick)  -- hooks (host: own looks; client: presses / look-aways)
     ue.every("bdoors", 500, bdoors.tick)      -- hooks; host: door snapshot every 20 s; client: 2 s door / generator pass
     ue.every("shower", 250, require("sdc_shower").tick)  -- hooks; host: shower snapshot every 30 s; client: water stop, 2 s pass
+    local swim = require("sdc_swim")
+    ue.every("swim", 100, swim.tick)   -- client: looks for water under its own character
     ue.every("poiclear", 500, poiclear.tick)  -- host: major places' state to clients (2 s); client: hook, POIQ, 2 s map pass
     ue.every("chat", 250, chat.tick)          -- who may talk, the feed's widget; nothing in single player
     local perf_last = os.clock()
@@ -306,6 +310,8 @@ ue.delay("boot", 4000, function()
         if vehicles.frame_wanted() then ue.sub_time("f:vehicles", vehicles.frame_tick) end
         -- knockdown: the decision the frame after a probe hit, own downed player / rescuer keys (a plain read when idle)
         if down.frame_wanted() then ue.sub_time("f:down", down.frame_tick) end
+        -- client near or in water: the water check and the float every frame
+        if swim.frame_wanted() then ue.sub_time("f:swim", swim.frame_tick) end
         -- chat: Esc first (it acts only while the chat line is open), then the
         -- line itself (Enter read from its text) or the key that opens it
         if KEYS.chat_esc then
@@ -412,6 +418,7 @@ add("sdcoop_status", "session status", function(_, reply)
     pcall(function() reply(builduse.status_line()) end)
     pcall(function() reply(bdoors.status_line()) end)
     pcall(function() reply(require("sdc_shower").status_line()) end)
+    pcall(function() reply(require("sdc_swim").status_line()) end)
     pcall(function() reply(require("sdc_zones").status_line()) end)
     pcall(function() reply(poiclear.status_line()) end)
     pcall(function() reply(require("sdc_combat").status_line()) end)

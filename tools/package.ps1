@@ -87,9 +87,12 @@ SDCoop $version — кооператив для SurrounDead (мод на UE4SS)
 УСТАНОВКА
 1. Steam -> SurrounDead -> Управление -> Просмотреть локальные файлы.
    Откроется папка ...\steamapps\common\SurrounDead
-2. Распакуйте архив в эту папку с заменой. Должны появиться
-   SurrounDead\Binaries\Win64\dwmapi.dll и папка SurrounDead\Binaries\Win64\ue4ss
-3. Запустите игру как обычно.
+   В ней лежат Engine, SurrounDead и SurrounDead.exe.
+2. Всё содержимое архива (папку SurrounDead и этот файл) перетащите прямо в эту папку,
+   а не в отдельную подпапку. Проверка: рядом с
+   SurrounDead\Binaries\Win64\SurrounDead-Win64-Shipping.exe появились dwmapi.dll и папка ue4ss.
+   При первой установке Windows не спрашивает о замене файлов: это нормально.
+3. Запустите игру через Steam как обычно.
 Удаление: удалите dwmapi.dll и папку ue4ss из SurrounDead\Binaries\Win64.
 Версия мода у всех игроков должна быть одинаковой.
 
@@ -98,6 +101,10 @@ SDCoop $version — кооператив для SurrounDead (мод на UE4SS)
 mods.txt — после этого SDCoop молча перестаёт загружаться, а их удаление
 стирает папку Mods. Если такой мод стоял: удалите SurrounDead\Binaries\Win64\UE4SS.dll,
 папку Win64\Mods и распакуйте этот архив заново.
+
+ОБНОВЛЕНИЕ: закройте игру и распакуйте новый архив так же, с заменой файлов.
+Настройки в Mods\SDCoop\config.ini при этом заменяются: если меняли их, сохраните
+этот файл и верните после распаковки.
 
 ПЕРВЫЙ ЗАПУСК: только самый первый запуск через Steam после установки мода —
 мод дописывает в настройки игры одну строку (Engine.ini: bUseSteamNetworking=False,

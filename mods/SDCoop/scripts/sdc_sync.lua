@@ -965,12 +965,16 @@ end
 -- DisableMovement on a client's character (native hooks: only calls from game
 -- Blueprints pass through them, not the engine's own internal mode changes)
 -- to that client (SETMOVE), which applies it as the correction would have.
+-- Not MOVE_Swimming: the host's water check calls it on every tick for a client
+-- in water, and the client runs that check itself (sdc_swim).
+local MOVE_WALKING, MOVE_SWIMMING = 1, 4
 local SETMODE_FN = "/Script/Engine.CharacterMovementComponent:SetMovementMode"
 local DISABLE_FN = "/Script/Engine.CharacterMovementComponent:DisableMovement"
 local setmove = { hooked = false, sent = 0, applied = 0, last = pawn_table() }
 
 local function relay_mode(cmc, mode, dis)
     if not cfg.get("client_movement_authority") then return end
+    if not dis and mode == MOVE_SWIMMING then return end
     if not ue.valid(cmc) then return end
     local pawn = ue.try(function() return cmc:GetOwner() end)
     if not ue.valid(pawn) or not ue.class_name(pawn):find("PlayerCharacter", 1, true) then return end
@@ -1016,6 +1020,10 @@ function apply_setmove(f)
     if not ue.valid(cmc) then return end
     local mode = tonumber(f[1])
     local dis = f[2] == "1"
+    -- the host's copy walked out of the water a moment before or after this
+    -- character: while it swims here, its own water check decides (sdc_swim)
+    local swim = package.loaded["sdc_swim"]
+    if not dis and mode == MOVE_WALKING and type(swim) == "table" and swim.is_swimming() then return end
     local before = ue.prop(cmc, "MovementMode")
     local ok, err
     if dis then

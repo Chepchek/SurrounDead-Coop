@@ -84,7 +84,6 @@ local S
 local st = {
     role = nil,
     hooks = {},          -- [key] = true once registered
-    hook_logged = {},
     hook_at = -100,
     pressed = {},        -- client: [address] = { cls =, loc = "x,y,z", t = }
     looked = {},         -- host: [address] = clock of the last release on a look
@@ -332,9 +331,8 @@ local function try_hooks(now, role)
             if ok then
                 st.hooks[h.key] = true
                 log.info("build: hook %s ok", name)
-            elseif not st.hook_logged[h.key] then
-                st.hook_logged[h.key] = true
-                log.warn("build: cannot hook %s yet (%s); retried", name, tostring(err))
+            elseif ue.hook_pending then
+                ue.hook_pending("build", h.path, err)
             end
         end
     end

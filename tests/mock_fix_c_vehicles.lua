@@ -398,7 +398,7 @@ local function with(t, ...) local r = {}; for _, x in ipairs(t) do r[#r + 1] = x
 
 -- ------------------------------------------------------------ this file's probes
 local lines = {}
-for _, lv in ipairs({ "info", "warn", "err" }) do
+for _, lv in ipairs({ "debug", "info", "warn", "err" }) do
     local f = log[lv]
     log[lv] = function(fmt, ...)
         local ok, s = pcall(string.format, fmt, ...)
@@ -458,11 +458,11 @@ fail_left[BUY_HOOK] = 2
 fail_left[VEH .. "Event_FlipVehicle"] = 1000
 ctx.tick(S.remote_pcs)
 V.tick()
-check(hooks[BUY_HOOK] == nil and said("hook SpawnVehicle (post) FAILED") ~= nil
-    and said("tried again each tick (up to 120 tries)") ~= nil, "A1: the first try failed: one line, tried again")
+check(hooks[BUY_HOOK] == nil and n_said(BUY_HOOK .. " is not ready to be hooked yet") == 1
+    and said("SpawnVehicle (post) FAILED") == nil, "A1: the first try failed: one quiet line, tried again")
 T = T + 0.5
 V.tick()
-check(hooks[BUY_HOOK] == nil and attempts[BUY_HOOK] == 2 and n_said("hook SpawnVehicle (post) FAILED") == 1,
+check(hooks[BUY_HOOK] == nil and attempts[BUY_HOOK] == 2 and n_said(BUY_HOOK .. " is not ready to be hooked yet") == 1,
     "A1: the second try failed too, no second line")
 T = T + 0.5
 V.tick()

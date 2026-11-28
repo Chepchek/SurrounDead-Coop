@@ -1005,6 +1005,7 @@ M.GROUP_OF = {
     skilltree_sync = "players", bed_for_client = "players", client_sleep_skips_night = "players",
     coop_sleep_all = "players",
     char_create = "players", fix_capsule_replication = "players", client_movement_authority = "players",
+    client_swimming = "players",
     player_names = "players", gps_markers = "players", gps_compass = "players", map_markers_shared = "players",
     map_shared = "players",
     relay_skill_xp = "players", redirect_player0 = "players", client_quiet_others = "players",
@@ -1650,5 +1651,9 @@ M.STR.en.rlcap_floor = "The gun was loaded past its capacity (%d rounds, holds %
 -- sdc_shower: the decontamination shower the same for every player
 M.DESC_EN.world_build_shower = "The decontamination shower is the same for everyone: one cooldown per shower (5 minutes, kept by the host; a player who joins later gets the time left), its water and lights (green - ready, orange - cooling down, red - no power) are seen by everyone, whoever turned it on; its power is the host's (together with world_build_power). The host removes the radiation - once for every player standing in the shower. A client that presses the shower sees \"No power\" / the cooldown note at once, from the host's state, without waiting for the host's answer"
 M.LABEL.world_build_shower = { "Душ обеззараживания у всех одинаковый", "Decontamination shower matches for everyone" }
+
+-- sdc_swim: a client swims
+M.DESC_EN.client_swimming = "A client swims as in single player (before, only the host checked for water, so a client walked on the bottom)"
+M.LABEL.client_swimming = { "Клиент плавает", "Clients can swim" }
 
 return M

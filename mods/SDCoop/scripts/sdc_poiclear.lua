@@ -111,7 +111,7 @@ local clock = os.clock
 local S
 local st = {
     role = nil,
-    hooked = false, hook_logged = false, hook_at = -100,
+    hooked = false, hook_at = -100,
     majors = nil,        -- [id] = { path =, name =, loc =, crate = } this machine's major places
     nmajors = 0,
     majors_at = -100,
@@ -611,9 +611,8 @@ local function try_hook(now)
     if ok then
         st.hooked = true
         log.info("poiclear: hook BP_LootContainer_C:OpenContainer ok (a special container searched here)")
-    elseif not st.hook_logged then
-        st.hook_logged = true
-        log.warn("poiclear: cannot hook BP_LootContainer_C:OpenContainer yet (%s); retried", tostring(err))
+    elseif ue.hook_pending then
+        ue.hook_pending("poiclear", LOOT_FN, err)
     end
 end
 

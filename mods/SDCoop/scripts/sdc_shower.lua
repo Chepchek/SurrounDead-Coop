@@ -137,7 +137,7 @@ local HOOK_RETRY_S = 2
 local clock = os.clock
 local S
 local st = {
-    role = nil, hooks = {}, hook_logged = {}, hook_at = -100,
+    role = nil, hooks = {}, hook_at = -100,
     known = {},          -- client: { loc, locs, p, cool_until, l, seen, changed, run_until, water, snap }
     snap = nil,          -- client: { id, got } the snapshot being received
     snap_id = 0,         -- host: the last snapshot's stamp
@@ -858,9 +858,8 @@ local function try_hooks(now, role)
             if ok then
                 st.hooks[h.key] = true
                 log.info("shower: hook %s ok", name)
-            elseif not st.hook_logged[h.key] then
-                st.hook_logged[h.key] = true
-                log.warn("shower: cannot hook %s yet (%s); retried", name, tostring(err))
+            elseif ue.hook_pending then
+                ue.hook_pending("shower", path, err)
             end
         end
     end

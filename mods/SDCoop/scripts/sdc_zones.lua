@@ -94,7 +94,7 @@ local WHITE = { R = 1, G = 1, B = 1, A = 1 }   -- BP_EnterArea @1734 / @2760
 
 local S = nil
 local st = {
-    hooks = {}, hook_at = -100, hook_logged = {},
+    hooks = {}, hook_at = -100,
     inside = {},    -- [zone address] = own character's key (address|name): went in, no exit since
     ui = nil,       -- the game's ZoneAreaUI inside the entry / exit call being run: { entering, name }
     rescan = 0,     -- ticks left to mark the zones the own character stands in (late hooks / late world reset)
@@ -320,11 +320,8 @@ function M.try_hooks(force)
             if ok then
                 log.info("zones: hook %s ok", h[1]:match("([%w_]+:[%w_]+)$") or h[1])
                 if h[3] == "enter" then st.rescan = RESCAN_TRIES end
-            elseif not st.hook_logged[h[3]] then
-                st.hook_logged[h[3]] = true
-                -- what the class offers and why the function cannot be hooked
-                if ue.probe_hook then ue.probe_hook(h[1], "zones") end
-                log.warn("zones: cannot hook %s: %s", h[1], tostring(err))
+            elseif ue.hook_pending then
+                ue.hook_pending("zones", h[1], err)
             end
         end
     end
