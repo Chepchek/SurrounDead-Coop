@@ -3653,6 +3653,8 @@ local function on_done(f)
     if f[3] and f[3] ~= "-" and f[3] ~= "0" then
         log.say("persist_inv_client", "ok", 6, f[3])
         schedule_refit(S.client)
+        local stations = package.loaded["sdc_stations"]
+        if stations and stations.expect_inventory_answer then stations.expect_inventory_answer(C.verdict_at) end
     end
 end
 

@@ -1091,6 +1091,7 @@ local function host_tick_body(now)
     part("h:roster", send_roster, now)
     -- each client's bandwidth cap (engine default 100 KB/s; sdc_net.tune_rates)
     part("h:netrate", net.tune_rates, list, cfg.get("net_speed"))
+    part("h:bunch", net.raise_partial_bunch, cfg.get("partial_bunch_limit"))
     -- "player 0" redirection first: everything below may spawn / possess
     part("h:ctx", ctx.tick, list)
     part("h:dialogue", dialogue.host_tick, now)
@@ -1316,6 +1317,7 @@ local function client_tick_body(now)
     end
 
     pcall(net.log_client_rate, pc)
+    pcall(net.raise_partial_bunch, cfg.get("partial_bunch_limit"))
     local pawn = ue.pawn_of(pc)
     if pawn then part("c:shots", sync.ensure_shot_sounds) end
     if pawn then part("c:unstick", sync.unstick, pawn, cs.pawn_seen_at or now, "client") end

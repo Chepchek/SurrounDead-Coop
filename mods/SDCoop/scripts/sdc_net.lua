@@ -870,6 +870,41 @@ function M.log_client_rate(pc)
         tostring(ue.prop(conn, "CurrentNetSpeed")), ue.class_name(ue.prop(conn, "Driver")))
 end
 
+-- The client builds its whole inventory from one reliable RPC
+-- (CLIENT_ContainerDataResponse); the engine caps what the receiver assembles
+-- from one message's partial bunches at net.MaxConstructedPartialBunchSizeBytes
+-- (65536). Raised once per session on every machine, never lowered; the value
+-- is read back because a shipping build can ignore a console variable silently.
+M.PARTIAL_BUNCH_CVAR = "net.MaxConstructedPartialBunchSizeBytes"
+local bunch = { done = false, fails = 0 }
+
+function M.raise_partial_bunch(want)
+    want = math.floor(tonumber(want) or 0)
+    if want <= 0 or bunch.done then return end
+    local name = M.PARTIAL_BUNCH_CVAR
+    local ksl = ue.ksl()
+    local function read() return ksl and ue.try(function() return ksl:GetConsoleVariableIntValue(name) end) end
+    local cur = read()
+    local ok = type(cur) == "number" and (cur >= want or ue.exec(name .. " " .. want))
+    if not ok then
+        bunch.fails = bunch.fails + 1
+        if bunch.fails >= 30 then
+            bunch.done = true
+            log.warn("[NET] %s could not be set (console not reachable)", name)
+        end
+        return
+    end
+    bunch.done = true
+    local now = read()
+    if cur >= want then
+        log.info("[NET] %s is %s already (wanted %d): left as it is", name, tostring(cur), want)
+    elseif now == want then
+        log.info("[NET] %s %s -> %s", name, tostring(cur), tostring(now))
+    else
+        log.warn("[NET] %s stays %s after setting it to %d: this build ignores the command", name, tostring(now), want)
+    end
+end
+
 function M.install_hooks()
     if M.hooked then return end
     M.hooked = true
