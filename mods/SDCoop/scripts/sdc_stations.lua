@@ -293,15 +293,7 @@ local function on_data_answer(c, uids_p, items_p, ref_p)
     if S.role ~= "client" then return end
     local comp = ref_p and ue.try(function() return ref_p:get() end)
     local o = container_owner(comp)
-    if not o then
-        if ue.valid(comp) then
-            M.inv_answer_at = os.clock()
-            log.info("stations: inventory from the host: %d container(s), %d item(s)",
-                #list_of(uids_p and ue.try(function() return uids_p:get() end)),
-                #list_of(items_p and ue.try(function() return items_p:get() end)))
-        end
-        return
-    end
+    if not o then return end
     -- (sdc_containers: this container is open here, by its container UIDs)
     containers.note_open(comp, list_of(uids_p and ue.try(function() return uids_p:get() end)))
     local k = addr(comp)
@@ -310,20 +302,6 @@ local function on_data_answer(c, uids_p, items_p, ref_p)
     local n = #list_of(items_p and ue.try(function() return items_p:get() end))
     log.info("stations: contents of %s (%s) from the host: %d item(s)%s", ue.short(o), ue.class_name(o), n,
         w and string.format(" after %.1f s", os.clock() - w.at) or "")
-end
-
--- A finished restore (sdc_persist, PSDONE) promised items: the client's own
--- inventory answer must have come after the host's verdict.
-local inv_since
-function M.expect_inventory_answer(since) inv_since = since end
-
-local function check_inv_wait(now)
-    if not inv_since or now - inv_since <= 8 then return end
-    local since = inv_since
-    inv_since = nil
-    if (M.inv_answer_at or -1) < since then
-        log.warn("stations: no inventory from the host since the restore began (%.0f s): the inventory screen may stay empty", now - since)
-    end
 end
 
 local function check_loot_waits(now)
@@ -877,7 +855,6 @@ local WINDOWS = {
 function M.client_tick()
     local now = os.clock()
     check_loot_waits(now)
-    check_inv_wait(now)
     if now - hook_at < 5 then return end
     hook_at = now
     try_hook(DISASM_UI, "disassemble-click", on_disassemble_click)
