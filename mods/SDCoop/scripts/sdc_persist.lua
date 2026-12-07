@@ -49,7 +49,7 @@
 --     RespawnLoc: on the host's copy, sdc_respawn bed_for_client).
 --
 -- Storage (host): next to the world's slot, the way the game keeps
--- <slot>_SkillTree.sav and <slot>_Quests.sav beside the EMS slot folder:
+-- <slot>_SkillTree.sav and <slot>_SDQuests.sav beside the EMS slot folder:
 --   SaveGames\<slot>_SDCoop.json          every player's record of this slot
 --   SaveGames\<slot>_SDCoop_<key>.sav     that player's inventory (Jig save)
 -- each with a previous copy (.json.bak / _<key>_bak.sav), written as a temp
@@ -1171,7 +1171,6 @@ local function flush(slot, why, carry_from)
         #failed > 0 and (" | NOT copied: " .. table.concat(failed, ", ")) or "")
     return ok
 end
-M.flush = flush
 
 -- ---------------------------------------------------------------------------
 -- Host: the clients' records follow the host's saves (persist_follow_host_save)
@@ -2382,12 +2381,9 @@ local function send_verdict(r, p)
         -- would hide what the character keeps here.
         local rinv = p.restore.inv
         if rinv and (tonumber(rinv.containers) or 0) >= 0 then flags[#flags + 1] = "clear" end
-        -- the skill list of PSPROG answers the host's skill checks (on_prog):
-        -- the client need not send SKTREE as well
-        if (skilltree_mod() or {}).report then flags[#flags + 1] = "tree" end
         net.send_to(r.pc, "PSSET", p.gen, vals, tree_str(p.base.tree), respawn_str(p.base.respawn), table.concat(flags, ","))
         -- the places this player had discovered: right behind the record (the
-        -- client sets them once the record is applied); older clients ignore it
+        -- client sets them once the record is applied)
         local nmap = map_count(p.map)
         if nmap > 0 and map_on() then
             local parts = map_pack(p.map)
@@ -2399,8 +2395,7 @@ local function send_verdict(r, p)
             end
         end
     else
-        -- third field "tree": as the PSSET flag above (older clients read two)
-        net.send_to(r.pc, "PSFRESH", p.gen, enabled() and "1" or "0", (skilltree_mod() or {}).report and "tree" or "-")
+        net.send_to(r.pc, "PSFRESH", p.gen, enabled() and "1" or "0")
     end
 end
 
@@ -3483,6 +3478,9 @@ local function client_tick(now)
         local steam = package.loaded["sdc_steam"]
         local sid = steam and steam.own_id and steam.own_id() or nil
         if sid or now - C.first_try >= 3 then
+            -- the key the host asked for (sdc_admin), right before the id it goes with
+            local adm = package.loaded["sdc_admin"]
+            if type(adm) == "table" and type(adm.send_key) == "function" then pcall(adm.send_key) end
             if net.send_to_host("PSID", sid or "-", own_guid(), cfg.player_name()) then
                 C.pid_at = now
                 local who = sid and ("Steam " .. sid) or "no Steam"
@@ -3578,10 +3576,10 @@ local function client_tick(now)
 end
 
 -- sdc_skilltree (client): the host takes this player's skills from PSPROG
--- now - its answer said so (C.tree_ok) and a report with the skill list
--- went out for the current record; SKTREE is not needed meanwhile.
+-- now - it answered, and a report with the skill list went out for the
+-- current record; SKTREE is not needed meanwhile.
 function M.carries_tree()
-    return S ~= nil and S.role == "client" and C.conn ~= nil and C.conn == S.client and C.tree_ok == true
+    return S ~= nil and S.role == "client" and C.conn ~= nil and C.conn == S.client
         and C.gen ~= nil and C.applied == C.gen and C.tree_sent == C.gen
 end
 
@@ -3607,7 +3605,6 @@ local function on_set(f)
     for x in tostring(f[5] or ""):gmatch("[^,]+") do flags[x] = true end
     C.gen, C.verdict_at = f[1], clock()
     C.want_ready, C.clear_ui = true, flags.clear == true
-    C.tree_ok = flags.tree == true   -- the host reads the skills from PSPROG (sdc_skilltree: no SKTREE then)
     C.done, C.ready_n, C.ready_at, C.cleared = nil, nil, nil, nil   -- a 2nd verdict (the host loaded a save): its own restore
     C.map_want, C.map_known, C.map_miss, C.map_toast = nil, {}, {}, nil   -- PSMAPSET follows (if any)
     C.share, C.share_miss, C.share_full_n = nil, nil, nil                 -- MAPSHARE follows (map_shared)
@@ -3622,7 +3619,6 @@ local function on_fresh(f)
     if not S or S.role ~= "client" then return end
     if C.gen and C.gen == f[1] then return end
     C.gen, C.verdict_at, C.want_ready = f[1], clock(), false
-    C.tree_ok = f[3] == "tree"
     C.done, C.ready_n, C.ready_at, C.cleared = nil, nil, nil, nil
     C.map_want, C.map_known, C.map_miss, C.map_toast = nil, {}, {}, nil
     C.share, C.share_miss, C.share_full_n = nil, nil, nil

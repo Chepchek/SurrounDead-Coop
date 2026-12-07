@@ -8,8 +8,8 @@
 --   B3  sdc_shake subscribes nothing with explosion_shake_zone = false
 --   B4  sdc_ownsounds subscribes only what is on (guard / relay list)
 --   C1-C4, C7 (static): sdc_movedbg gone, no experiment loop / movement
---       monitor / loop switches / forever dump-check timer in main.lua,
---       gaptrace started only when on; sdc_ue helpers
+--       monitor / loop switches in main.lua, gaptrace started only when
+--       on; sdc_ue helpers
 -- usage: lua mock_fix_f_misc.lua <scripts dir>
 local SCRIPTS = arg[1]
 package.path = SCRIPTS .. "/?.lua;" .. package.path
@@ -255,7 +255,6 @@ check(not main:find("experiment_tick", 1, true) and not main:find("movement_moni
 local _, n_gap = main:gsub('ue%.every%("gaptrace"', "")
 check(n_gap == 1 and main:find("local function start_gaptrace", 1, true) ~= nil
     and main:find('cfg.get("gap_trace") ~= true', 1, true) ~= nil, "C2: the gaptrace tick starts only with gap_trace on")
-check(not main:find('ue.every("dump-check"', 1, true), "C4: no dump-check timer running forever")
 check(main:find("perf.peek(", 1, true) ~= nil and not main:find('perf.report("status"', 1, true), "A6: sdcoop_status reads [PERF] read-only")
 check(main:find("world_reset_hooks.ownsounds", 1, true) ~= nil, "C7: sdc_ownsounds.reset runs on a world change")
 

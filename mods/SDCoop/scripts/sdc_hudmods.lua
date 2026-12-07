@@ -67,6 +67,7 @@
 -- status line; the UseFilter hook is sdc_geiger's).
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
@@ -133,7 +134,6 @@ local st = {
 local clock = os.clock
 local function m_addr(o) return o:GetAddress() end
 local function m_owner(o) return o:GetOwner() end
-local function m_get(p) return p:get() end
 local function m_local(p) return p:IsLocallyControlled() end
 local function call_hud(hud, fn, v) hud[fn](hud, v) end
 
@@ -144,12 +144,7 @@ local function addr(o)
     return nil
 end
 
-local function param(p)
-    if p == nil then return nil end
-    local ok, v = pcall(m_get, p)
-    if ok then return v end
-    return nil
-end
+local param = util.param
 
 local function owner_of(comp)
     local ok, o = pcall(m_owner, comp)

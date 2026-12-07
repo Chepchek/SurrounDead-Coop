@@ -120,9 +120,7 @@
 --   name as the feed shows it, and CHATM to every player that told CHATON -
 --   the author too: its own line shows when the host's copy comes back (no copy
 --   within 3 s, or more than 4 waiting - the oldest: shown dim, "not
---   delivered"; a late copy fixes it). An older
---   mod never sees CHATM (it sends no CHATON), and a client of an older host
---   has no chat (Enter shows why).
+--   delivered"; a late copy fixes it).
 --   Text: control and invisible characters out, spaces squeezed, at most
 --   200 characters cut on a character boundary; broken UTF-8 from the
 --   network is dropped. '%' and '|' are escaped (%25, %7C): sdc_net turns
@@ -158,7 +156,6 @@ local NICK_SHOWN = 16          -- characters of a nick in the feed ("…" after)
 local HISTORY = 10             -- messages kept (memory only) and shown while open
 local FEED_ROWS = 5            -- lines shown while closed
 local LIFE_S, LIFE_STEP, LIFE_MAX, FADE_S = 10, 40, 16, 1
-local SYS_LIFE_S = 5           -- a hint line of the chat itself
 local UNSEEN_S = 60            -- missed lines younger than this show when the feed is back
 local OPEN_GUARD_S = 0.6       -- a line break this soon after opening, nothing typed: the opening key repeating
 local REPEAT_MIN_S = 0.2       -- ... but with a draft not before this (Windows: a repeat 0.25 s after the press at the soonest, less a frame)
@@ -177,8 +174,6 @@ local PENDING_S = 3            -- own message without the host's copy this long:
 local PENDING_MAX = 4
 local SOUND_GAP_S, SOUND_VOL = 3, 0.6
 local ASK_EVERY_S, ASK_MAX = 5, 6      -- client: CHATON asks until the host answers
-local OLD_HOST_AFTER_S = 8             -- client: asked this long without an answer -> the host's mod has no chat
-local HINT_EVERY_S = 10
 local DROP_LOG_S = 10
 local RATE = { own = { burst = 4, per = 2 }, guest = { burst = 5, per = 2 } }
 
@@ -475,20 +470,20 @@ local st = {
     open_text = "", last_text = "",    -- the line's text when it opened / a frame ago (never a line break)
     input_lines = 1,                   -- lines the input text takes (estimate: the feed's room above it)
     esc_guard = nil,                   -- after an Esc close: { until_at, fresh, seen_at } (the held Esc)
-    allowed = false, session_ok = false, feed_on = false, hint_poll = false,
+    allowed = false, session_ok = false, feed_on = false,
     restore_at = nil, restore_why = nil, restore_console = false,
     nofocus_since = nil, focus_try_at = 0, focus_logged = false,
     poll = { armed = true, was_down = true, saw_down = false, edge = false },   -- edge: the fallback read
     key_name = nil, key = nil,
     pending = {}, hist = {}, seq = 0,
-    own_rate = {}, last_sound = -1e9, last_hint = -1e9,
+    own_rate = {}, last_sound = -1e9,
     dirty = false, fading = false, next_render_at = nil,
     drops = { n = 0, logged_at = -1e9 },
     said = {},
 }
 local peers = {}         -- host: [session key] = { rec, ok, want }
 local guest_rate = {}    -- host: [session key] = { rec, b }
-local cl = {}            -- client: { cs, pc_key, host_ok, asks, ask_at, first_ask_at, sent_want }
+local cl = {}            -- client: { cs, pc_key, host_ok, asks, ask_at, sent_want }
 local ui = { failed = 0 }
 
 local function once(key, fmt, ...)
@@ -634,13 +629,6 @@ local function client_ok()
     return cs ~= nil and cs.acked == true and cs.access ~= "wait" and cl.host_ok == true
 end
 
--- the client asked and the host's mod never answered
-local function old_host(now)
-    local cs = client_sync()
-    return cs ~= nil and cs.acked == true and cs.access ~= "wait" and not cl.host_ok
-        and (cl.asks or 0) >= 2 and cl.first_ask_at ~= nil and now - cl.first_ask_at >= OLD_HOST_AFTER_S
-end
-
 local function base_name(r)
     return clean_name(r.name, "Player " .. tostring(r.index or "?"))
 end
@@ -728,10 +716,10 @@ local function add_entry(e, now)
     e.at = now
     e.len = ulen(e.text)
     e.hash = e.hash or hash(e.text)
-    e.life = e.sys and SYS_LIFE_S or life_of(e.len)
-    e.nick = e.sys and "" or nick_shown(e.name or "?")
-    e.nick_w = e.sys and 0 or text_w(e.nick, SIZE_TEXT)
-    e.color = e.sys and C.dim or nick_color(e.id)
+    e.life = life_of(e.len)
+    e.nick = nick_shown(e.name or "?")
+    e.nick_w = text_w(e.nick, SIZE_TEXT)
+    e.color = nick_color(e.id)
     if st.open or st.feed_on then e.shown_at = now else e.unseen = true end
     st.hist[#st.hist + 1] = e
     while #st.hist > HISTORY do table.remove(st.hist, 1) end
@@ -766,8 +754,7 @@ local function mark_w() return text_w(T("chat_undelivered"), SIZE_SIDE) end
 -- wide, and a long one in it then wrapped every 2-3 letters (screenshots
 -- 2026-11-13).
 local function msg_wrap(e)
-    local w = L.TEXT_W
-    if not e.sys then w = w - (e.nick_w or 0) - L.TEXT_GAP end
+    local w = L.TEXT_W - (e.nick_w or 0) - L.TEXT_GAP
     if e.failed then w = w - mark_w() - L.MARK_GAP end
     return math.max(L.MIN_WRAP, math.floor(w))
 end
@@ -1130,22 +1117,17 @@ local function render(now)
             if row.key ~= key then
                 if row.key == false or row.key == nil then set_vis(row.box, VIS_HIT_TEST_INVISIBLE) end
                 row.key = key
-                if e.sys then
-                    set_vis(row.nick, VIS_COLLAPSED)
-                    pcall(function() row.msg_slot:SetPadding(margin(L.NICK_PAD, 0, 0, 0)) end)
-                else
-                    set_vis(row.nick, VIS_HIT_TEST_INVISIBLE)
-                    set_text(row.nick, e.nick)
-                    set_color(row.nick, e.color)
-                    pcall(function() row.msg_slot:SetPadding(margin(L.TEXT_GAP, 0, 0, 0)) end)
-                end
+                set_vis(row.nick, VIS_HIT_TEST_INVISIBLE)
+                set_text(row.nick, e.nick)
+                set_color(row.nick, e.color)
+                pcall(function() row.msg_slot:SetPadding(margin(L.TEXT_GAP, 0, 0, 0)) end)
                 local wrap = msg_wrap(e)
                 if row.wrap ~= wrap then
                     row.wrap = wrap
                     set_wrap(row.msg, wrap)
                 end
                 set_text(row.msg, e.text)
-                set_color(row.msg, (e.sys and C.dim) or (e.failed and C.failed) or C.text)
+                set_color(row.msg, (e.failed and C.failed) or C.text)
                 if e.failed then set_text(row.mark, T("chat_undelivered")) end
                 set_vis(row.mark, e.failed and VIS_HIT_TEST_INVISIBLE or VIS_COLLAPSED)
             end
@@ -1642,13 +1624,6 @@ local function poll_key(now)
     if not key_pressed(pc, now) then return end
     if st.allowed then
         try_open(now)
-    elseif st.hint_poll and now - st.last_hint >= HINT_EVERY_S and not cursor_on(pc) and not alt_down(pc) then
-        -- a client of a host whose mod has no chat: say why Enter does nothing
-        st.last_hint = now
-        if ensure_widget() then
-            add_entry({ sys = true, text = T("chat_old_host") }, now)
-            render(now)
-        end
     end
 end
 
@@ -1727,7 +1702,7 @@ function M.frame_tick()
     if st.esc_guard then esc_guard(now) end
     if st.open then
         open_frame(now)
-    elseif st.allowed or st.hint_poll then
+    elseif st.allowed then
         poll_key(now)
     end
     if st.dirty or st.fading or (st.next_render_at and now >= st.next_render_at) then render(now) end
@@ -1735,7 +1710,7 @@ end
 
 -- A plain field read: frame_tick has work this frame.
 function M.frame_wanted()
-    return st.open or st.allowed or st.hint_poll or st.dirty or st.fading or st.restore_at ~= nil
+    return st.open or st.allowed or st.dirty or st.fading or st.restore_at ~= nil
         or st.next_render_at ~= nil or st.esc_guard ~= nil
 end
 
@@ -1805,7 +1780,6 @@ local function client_tick(now)
     if (cl.asks or 0) < ASK_MAX and (not cl.ask_at or now - cl.ask_at >= ASK_EVERY_S) then
         cl.asks = (cl.asks or 0) + 1
         cl.ask_at = now
-        cl.first_ask_at = cl.first_ask_at or now
         cl.sent_want = want
         net.send_to_host("CHATON", PROTO, want)
     end
@@ -1851,7 +1825,7 @@ function M.tick()
     if role ~= "host" and role ~= "client" then
         -- single player / the menu: nothing runs, nothing is built
         if st.open then close("no session", "keep", true) end
-        st.allowed, st.session_ok, st.hint_poll = false, false, false
+        st.allowed, st.session_ok = false, false
         if st.feed_on then
             st.feed_on = false
             render(now)
@@ -1862,7 +1836,6 @@ function M.tick()
     local on = chat_on()
     local partners = role == "host" and #chat_peers() > 0 or (role == "client" and client_ok())
     st.session_ok = on and partners
-    st.hint_poll = on and role == "client" and old_host(now)
     -- own messages the host never copied back
     -- (oldest first: past PENDING_MAX the oldest goes, not the newest)
     local i = 1
@@ -1875,7 +1848,7 @@ function M.tick()
             i = i + 1
         end
     end
-    local wanted = st.session_ok or st.hint_poll or ue.valid(ui.w)
+    local wanted = st.session_ok or ue.valid(ui.w)
     local sc, why = nil, "off"
     if wanted then sc, why = screen(ue.local_pc()) end
     st.allowed = st.session_ok and sc ~= nil
@@ -1890,7 +1863,7 @@ function M.tick()
         end
     end
     if st.restore_console and not console_open() then give_back("console closed") end
-    if (st.session_ok or st.hint_poll) and sc then ensure_widget() end
+    if st.session_ok and sc then ensure_widget() end
     if ue.valid(ui.field) and ui.lang ~= i18n.language() then
         ui.lang = i18n.language()
         pcall(function() ui.field:SetHintText(FText(T("chat_hint"))) end)
@@ -1919,7 +1892,7 @@ function M.reset(why)
     st.restore_at, st.restore_why, st.restore_console = nil, nil, false
     st.esc_guard, st.input_lines = nil, 1
     st.draft, st.hist, st.pending = nil, {}, {}
-    st.allowed, st.session_ok, st.feed_on, st.hint_poll = false, false, false, false
+    st.allowed, st.session_ok, st.feed_on = false, false, false
     st.dirty, st.fading, st.next_render_at = false, false, nil
     st.poll.armed, st.poll.was_down, st.poll.saw_down = true, true, false
     peers, guest_rate, cl = {}, {}, {}

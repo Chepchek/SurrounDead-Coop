@@ -1534,13 +1534,18 @@ check(truck._p.EngineSound._p.active == false, "no driver: engine sound off")
 check(truck._resp[2] == 2, "empty: mesh blocks pawns again")
 
 print("7c. local enter / seat answers")
+-- the host's VSEAT with its seat fields (a 2-seat car)
+local function vseat_msg(kind, name)
+    if kind == "driver" then return { kind, name, "1", "1", "2", "L", "0", "0", "0", "0", "car", "d", "1" } end
+    return { kind, name, "2", "2", "2", "R", "0", "0", "0", "0", "car", "p", "1" }
+end
 sent = {}
 me._parent = truck2
 truck2:Interact_GetInVehicle()   -- player 0 on the client = me (ctx inactive)
 local ve = last_sent("VENTER", "host")
 check(ve ~= nil and ve.args[4] == truck2._cls, "VENTER sent with the vehicle's class")
 check(truck2._p.VehicleMovementComponent._p.bRequiresControllerForInputs == true, "pending: no local inputs yet")
-deliver("VSEAT", { "driver", "" }, cl_pc)
+deliver("VSEAT", vseat_msg("driver", ""), cl_pc)
 check(truck2._p.VehicleMovementComponent._p.bRequiresControllerForInputs == false, "driver: local inputs, predicted")
 V.tick()
 check(truck2._p.VehicleMovementComponent._p.bRequiresControllerForInputs == false, "tick keeps the driver's own vehicle local")
@@ -1606,7 +1611,7 @@ print("7f. seated as a passenger: moved to the passenger seat here; a stuck seat
 me._parent = nil
 truck2:Interact_GetInVehicle()
 check(me._parent == truck2, "7f: own entry attached this player")
-deliver("VSEAT", { "passenger", "Host" }, cl_pc)
+deliver("VSEAT", vseat_msg("passenger", "Host"), cl_pc)
 check(math.abs(me._p.__loc.Y - 40) < 1, "7f: this player moved to the passenger seat of its copy")
 check(truck2._p.VehicleMovementComponent._p.bRequiresControllerForInputs == true, "7f: a passenger's keys do not drive")
 me._p["InVehicle?"] = true
@@ -1614,7 +1619,7 @@ me._p.VehicleDrivingComponent._p.Vehicle = nil
 truck2._p["InRefuellingArea?"] = true
 T = T + 1; V.tick(); T = T + 1; V.tick()
 check(me._p.VehicleDrivingComponent._p.Vehicle == truck2, "7f: own driving state repaired (the exit key works)")
-deliver("VSEAT", { "driver", "" }, cl_pc)
+deliver("VSEAT", vseat_msg("driver", ""), cl_pc)
 check(math.abs(me._p.__loc.Y - (-40)) < 1, "7f: promoted: moved to the driver seat")
 check(truck2._p.VehicleMovementComponent._p.bRequiresControllerForInputs == false, "7f: promoted: drives")
 
@@ -1648,7 +1653,7 @@ end
 print("7h. own entry: unwelded here; the exit reports the time in the seat")
 truck2:Interact_GetInVehicle()
 check(me._parent == truck2 and me._welded == false, "7h: own seat unwelded (moves keep reaching the host)")
-deliver("VSEAT", { "driver", "" }, cl_pc)
+deliver("VSEAT", vseat_msg("driver", ""), cl_pc)
 T = T + 0.8
 me._parent = nil
 truck2:ExitVehicle()

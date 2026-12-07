@@ -7,8 +7,8 @@
 -- host for ~2 s.
 --   C  client (sdc_charcreate): CHAR only from a controller of the host's
 --      world (Role AutonomousProxy), again every 4 s until CHARACK, at most 5
---   H  host (join_gate): waits 25 s from the connection, or 8 s after the
---      player's HI; a CHAR before the character exists is acknowledged (got)
+--   H  host (join_gate): waits 25 s from the connection; a CHAR before the
+--      character exists is acknowledged (got)
 --   L  sdc_appearance: MYLOOK not sent while the co-op look is not on the own
 --      character yet (at most 10 s), sent right after it is
 -- usage: lua mock_sf_misc_charjoin.lua <scripts dir>
@@ -36,7 +36,7 @@ local function stub()
         return f
     end })
 end
-local REAL = { sdc_charcreate = true, sdc_appearance = true, sdc_dict = true, sdc_netsync = true }
+local REAL = { sdc_util = true, sdc_charcreate = true, sdc_appearance = true, sdc_dict = true, sdc_netsync = true }
 table.insert(package.searchers, 2, function(name)
     if REAL[name] or not name:match("^sdc_") then return nil end
     return function() return stub() end
@@ -221,16 +221,7 @@ check(cc.join_gate(r, t0 + 24) == false, "24 s: still held")
 check(cc.join_gate(r, t0 + 25) == true and logged("no character message from Friend in 25 s since it connected") ~= nil,
     "25 s: the default character")
 
-say("== H2. HI first, no CHAR: 8 s after the HI")
-local r2 = { key = "BP_PlayerController_C_2", name = "Second", pc = obj("BP_PlayerController_C", "BP_PlayerController_C_2"), hello = false }
-S.remote[r2.key] = r2
-check(cc.join_gate(r2, t0) == false, "connected: held")
-r2.hello = true
-check(cc.join_gate(r2, t0 + 3) == false, "HI at 3 s: held")
-check(cc.join_gate(r2, t0 + 10) == false, "7 s after the HI: held")
-check(cc.join_gate(r2, t0 + 11) == true and logged("in 8 s after its HI") ~= nil, "8 s after the HI: the default character")
-
-say("== H3. CHAR before the character exists: the gate opens, CHARACK got")
+say("== H2. CHAR before the character exists: the gate opens, CHARACK got")
 local r3 = { key = "BP_PlayerController_C_3", name = "Third", pc = obj("BP_PlayerController_C", "BP_PlayerController_C_3"), hello = false }
 S.remote[r3.key] = r3
 check(cc.join_gate(r3, t0) == false, "connected: held")

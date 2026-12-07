@@ -66,6 +66,7 @@
 -- ApplyDamage), a teammate's grenade still shakes the camera and pushes.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local ctx = require("sdc_ctx")
@@ -105,13 +106,7 @@ local lit = {}               -- [character address] = verdict of its last SetBur
 
 local function ff_on() return cfg.get("friendly_fire") == true end
 
-local function p_get(p) return p:get() end
-local function get(p)
-    if p == nil then return nil end
-    local ok, v = pcall(p_get, p)
-    if ok then return v end
-    return nil
-end
+local get = util.param
 
 -- A hook parameter / GetOwner() with no object is a null UObject, not nil:
 -- GetClass on it reads address 0x10 and the game dies (pcall cannot catch
@@ -124,10 +119,7 @@ local function is_player(o)
     return ok and n == PLAYER_CLASS
 end
 
-local function dist(a, b)
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return math.sqrt(dx * dx + dy * dy + dz * dz)
-end
+local dist = util.dist
 
 local function throw_mod()
     local t = package.loaded["sdc_throw"]

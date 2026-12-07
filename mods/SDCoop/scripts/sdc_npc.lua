@@ -118,6 +118,7 @@
 --   SND|<sound>|x|y|z|volume|pitch                 (handler in sdc_sync)
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local net = require("sdc_net")
 local dict = require("sdc_dict")
@@ -225,10 +226,7 @@ end
 local get = ue.param
 local vec_of = ue.vec
 
-local function d2(a, b)
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return dx * dx + dy * dy + dz * dz
-end
+local d2 = util.dist_sq
 
 local function num(s)
     local n = tonumber(s)

@@ -375,7 +375,6 @@ local function fill_ip_pw()
     UI.ip_pw_shown = v
     pcall(function() UI.ip_pw:SetText(FText(v)) end)
 end
-UI.fill_ip_pw = fill_ip_pw
 
 -- Every save of the settings (the footer's Save, Join, Host; after
 -- read_widgets: the address is the one typed now): an edit of the IP tab's
@@ -468,7 +467,6 @@ end
 -- Plain values, kept across worlds: the font asset path of the game's menu
 -- buttons, its typeface and letter spacing.
 local GAME_FONT = { path = nil, typeface = nil, spacing = nil }
-UI.game_font_info = GAME_FONT
 
 -- A TextBlock of the game's own menu: the main menu's "Load" button, else
 -- the pause screen's "Settings" (both exist only while on screen).
@@ -536,7 +534,6 @@ function UI.apply_game_font(force)
     end
     local n = put_game_font(font_obj, 1)
     UI.gfont_done = true
-    UI.gfont_obj_path = GAME_FONT.path
     log.info("ui: game font %s typeface %s (from %s) on %d texts", log.ascii(tostring(GAME_FONT.path)),
         log.ascii(tostring(GAME_FONT.typeface)), tostring(from), n)
 end
@@ -1734,7 +1731,6 @@ local ISSUE_URL = "https://github.com/Chepchek/SurrounDead-Coop/issues/new?templ
 local function url_encode(s)
     return (tostring(s):gsub("[^%w%-%._~]", function(c) return string.format("%%%02X", c:byte()) end))
 end
-UI.url_encode = url_encode
 
 -- The issue form with the mod version and this machine's role filled in
 -- (field ids and role options of .github/ISSUE_TEMPLATE/bug_report.yml).
@@ -2144,8 +2140,10 @@ function UI.world_model()
         m.pw_state = T(m.pw_set and "wa_pw_set" or "wa_pw_unset")
     end
     for _, w in ipairs(call("waiting") or {}) do
-        m.waiting[#m.waiting + 1] = { key = w.key, name = cut(w.name, 18), act = true,
-                                      info = T("wa_secs", math.floor(tonumber(w.secs) or 0)) }
+        -- why "id": claims to be a known player and has not proven it
+        local info = T("wa_secs", math.floor(tonumber(w.secs) or 0))
+        if w.why == "id" then info = T("wa_unproven") .. ", " .. info end
+        m.waiting[#m.waiting + 1] = { key = w.key, name = cut(w.name, 18), act = true, info = info }
     end
     m.show_waiting = m.mode == "approve" or #m.waiting > 0
     for _, e in ipairs(call("recent") or {}) do
@@ -2504,7 +2502,6 @@ local function hud_key()
     local k = tostring(cfg.get("players_hud_key") or ""):upper()
     return k ~= "" and k or "F8"
 end
-UI.hud_key = hud_key
 
 -- One cell: a clipped text in a fixed-width box (the columns line up).
 local function hud_cell(width, size, color, bold, justify)
@@ -2768,8 +2765,7 @@ JC.FAIL = {
     -- "connection lost" / "tunnel lost" its leaving brings
     host_menu_you        = { prio = 6, text = "jc_err_host_menu", hint = "jc_err_host_menu_hint", left = true },
 }
--- Its texts (here with the entry; sdc_i18n's own, if it ever has them, win)
--- and its class (the mod's: a connection's end).
+-- Its texts (here with the entry; sdc_i18n's own, if it ever has them, win).
 for lang, t in pairs({
     ru = { jc_err_host_menu = "Хост вышел в главное меню",
            jc_err_host_menu_hint = "Мир хоста закрыт. Подключитесь снова, когда хост загрузит сохранение." },
@@ -2781,7 +2777,6 @@ for lang, t in pairs({
         for k, v in pairs(t) do if into[k] == nil then into[k] = v end end
     end
 end
-if type(i18n.SAY_CLASS) == "table" and i18n.SAY_CLASS.host_menu_you == nil then i18n.SAY_CLASS.host_menu_you = "mod" end
 -- What the cover's own steps already say: not toasted while it is up.
 JC.QUIET = { connecting = true, sl_joining = true, connected = true, connected_to = true, sl_wait_host = true,
              persist_fresh_client = true, persist_restored_client = true, access_ok_you = true,
@@ -3861,9 +3856,9 @@ function UI.toast(msg, kind, seconds, class)
     UI.toasts_dirty = true
 end
 
--- sdc_log: "mod" notifications (connection, versions, saves, the mod's
--- warnings and errors) come here instead of the game's notification
--- widget. Without a usable menu they go the game's way after all.
+-- sdc_log: "mod" notifications (the mod's own errors, sdc_i18n.classify)
+-- come here instead of the game's notification widget. Without a usable
+-- menu they go the game's way after all.
 log.mod_sink = function(text, kind, seconds)
     if UI.disabled or UI.build_failures >= 3 then
         if log.toast_sink then log.toast_sink(text, kind, seconds) end

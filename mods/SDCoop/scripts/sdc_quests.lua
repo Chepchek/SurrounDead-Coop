@@ -106,7 +106,7 @@ local cfg = require("sdc_config")
 local net = require("sdc_net")
 local ctx = require("sdc_ctx")
 local dialogue = require("sdc_dialogue")
-local consume = require("sdc_consume")   -- shared helpers (param)
+local util = require("sdc_util")
 local MD = require("sdc_markerdata")     -- the marker's S_MarkerData (the game's 17.11 layout)
 
 -- counters of the F7 panel lines (status_lines)
@@ -165,7 +165,7 @@ local CRATE_PAWN = 1200       -- uu between the crate and the client's character
 
 local function role() return S and S.role or "unknown" end
 
-local pget = consume.param
+local pget = util.param
 
 local function each(arr, fn)
     if arr == nil then return end
@@ -188,11 +188,7 @@ local function load_obj(path)
     return ue.find_object(path)
 end
 
-local function dist2(a, b)
-    if not a or not b then return math.huge end
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return dx * dx + dy * dy + dz * dz
-end
+local dist2 = util.dist_sq_or_huge
 
 local function vec(v)
     if v == nil then return nil end
@@ -1538,79 +1534,6 @@ local BP_HOOKS = {
 }
 local bp_done = {}
 local bp_next_try = 0
--- Log only, hooked with config debug_probes only: where a quest begins / is
--- forgotten, and the host's quest updates arriving on this client's
--- component (its PendingUpdateList rep notify; EUpdateType: 1 CompleteTask,
--- 2 BeginQuest, 3 ForgetQuest, 4 RestartQuest, 5 QuestNewState,
--- 6 TaskProgressMade).
-local UPDATE_NAME = { [0] = "none", "data task", "quest begun", "quest forgotten", "quest restarted", "quest new state", "task progress" }
-local seen_update = {}   -- [update key] = os.clock(); entries older than 30 s go
-
-local function comp_owner_name(comp)
-    local o = ue.valid(comp) and ue.try(function() return comp:GetOwner() end)
-    return ue.short(o), o
-end
-
-local function on_begin_quest(comp_p, cls_p)
-    local r = role()
-    if (r ~= "host" and r ~= "client") or not log.probes_enabled then return end
-    local comp = pget(comp_p)
-    local name, owner = comp_owner_name(comp)
-    local whose = (r == "host" and remote_owner(owner)) and "a client's" or "this machine's own"
-    log.info("quests: %s: BeginQuest %s on %s component (%s)", r, ue.short(pget(cls_p)), whose, name)
-end
-
-local function on_forget_quest(comp_p, cls_p)
-    local r = role()
-    if (r ~= "host" and r ~= "client") or not log.probes_enabled then return end
-    log.info("quests: %s: ForgetQuest %s on the component of %s", r, ue.short(pget(cls_p)), (comp_owner_name(pget(comp_p))))
-end
-
-local function on_updates(comp_p)
-    if role() ~= "client" or not log.probes_enabled then return end
-    local comp = pget(comp_p)
-    if not ue.valid(comp) then return end
-    local now = os.clock()
-    for k, t in pairs(seen_update) do
-        if now - t > 30 then seen_update[k] = nil end
-    end
-    local n, new = 0, 0
-    each(ue.prop(comp, "PendingUpdateList"), function(u)
-        n = n + 1
-        local t = tonumber(ue.try(function() return u.UpdateType end)) or -1
-        local q = ue.try(function() return u.QuestClass end)
-        local payload = ue.str(ue.try(function() return u.Payload end))
-        local key = tostring(t) .. "|" .. ue.short(q) .. "|" .. payload .. "|" .. n
-        if not seen_update[key] then
-            seen_update[key] = now
-            new = new + 1
-            log.info("quests: client: from the host, on this player's own quest log: %s %s%s", UPDATE_NAME[t] or tostring(t),
-                ue.short(q), payload ~= "" and (" (" .. payload .. ")") or "")
-        end
-    end)
-    if new == 0 then log.debug("quests: client: quest update list replicated again (%d entries, nothing new)", n) end
-end
-
--- (all log only: registered with config debug_probes only)
-local NATIVES = {
-    { "/Script/Narrative.NarrativeComponent:BeginQuest", "BeginQuest", function() return safe("begin-quest", on_begin_quest) end },
-    { "/Script/Narrative.NarrativeComponent:ForgetQuest", "ForgetQuest", function() return safe("forget-quest", on_forget_quest) end },
-    { "/Script/Narrative.NarrativeComponent:OnRep_PendingUpdateList", "OnRep_PendingUpdateList", function() return safe("updates", on_updates) end },
-}
-local native_done = {}
-
--- Native hooks (pre only); called at load and from the ticks until they are in.
-function M.install()
-    if not log.probes_enabled then return end
-    for i, h in ipairs(NATIVES) do
-        if not native_done[i] and ue.find_object(h[1]) then
-            local ok, err = pcall(RegisterHook, h[1], h[3](), nil)
-            native_done[i] = ok
-            log.info("quests: %s hook %s%s", h[2], ok and "ok" or "FAILED", ok and "" or (" " .. tostring(err)))
-        end
-    end
-end
-
 local function ensure_bp_hooks(now)
     if now < bp_next_try or ue.in_main_menu() then return end
     bp_next_try = now + 10
@@ -1727,7 +1650,6 @@ end
 
 -- Host, every second (sdc_session host_tick).
 function M.host_tick(now)
-    M.install()
     ensure_bp_hooks(now)
     local pcs = remote_pcs()
     if #pcs == 0 then return end
@@ -1778,7 +1700,6 @@ end
 
 -- Client, every second (sdc_session client_tick).
 function M.client_tick(now, pc, pawn)
-    M.install()
     ensure_bp_hooks(now)
     if not pawn then return end
     -- a new character has a new minimap: put our markers on it again
@@ -1834,7 +1755,7 @@ end
 function M.reset(why)
     cl.quests, cl.markers, cl.pawn_key, cl.xp_recent, cl.level_timer, cl.tb_class = nil, {}, nil, {}, {}, nil
     cl.local_xp, cl.qt_at, cl.journal_quest, cl.marker_retry_at = nil, {}, nil, nil
-    gone_markers, seen_update = {}, {}
+    gone_markers = {}
     host.sent, host.known, host.resend_at = {}, {}, 0
     P.bounty_at, P.bounty_clear, P.areas, P.areas_at, P.starts, P.bound = {}, {}, {}, -100, {}, {}
     SH.sent, SH.known, SH.markers, SH.view, SH.host_str = {}, {}, {}, nil, nil

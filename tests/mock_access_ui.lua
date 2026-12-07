@@ -226,6 +226,17 @@ cfg.set("max_players", 0)
 
 -- a player waits
 local n_idx = 0
+-- every player has its own key, as its mod shows it right before the id
+local function key_of(who)
+    local h = 5381
+    for i = 1, #who do h = (h * 33 + who:byte(i)) % 0x7fffffff end
+    return string.format("%032x", h)
+end
+local early = admin.on_early_id
+admin.on_early_id = function(r, name, sid)
+    r.client_key = r.client_key or key_of(tostring(sid or name):lower())
+    return early(r, name, sid)
+end
 local function join(key)
     n_idx = n_idx + 1
     local pc = mkpc(key, 2)
@@ -488,6 +499,7 @@ package.loaded["sdc_steamlink"] = {
     end,
     join = function(id) sl_calls[#sl_calls + 1] = "join " .. id return true end,
     invite = function() return true end,
+    peer_ping = function(id) return id == "76561190000000071" and 40 or nil end,   -- Kate comes through Steam
     invite_friend = function(id)
         sl_calls[#sl_calls + 1] = "invite " .. id
         if sl_invite_ok then return true end

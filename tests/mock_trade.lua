@@ -142,9 +142,6 @@ local function fire_post(path, ...)
 end
 
 local GNC = "/Script/Narrative.NarrativeFunctionLibrary:GetNarrativeComponent"
-local BEGIN = "/Script/Narrative.NarrativeComponent:BeginDialogue"
-local CBEGIN = "/Script/Narrative.NarrativeComponent:ClientBeginDialogue"
-local CEXIT = "/Script/Narrative.NarrativeComponent:ClientExitDialogue"
 local SPAWN = "/Script/Engine.GameplayStatics:BeginDeferredActorSpawnFromClass"
 local EVENT = "/Game/Quests/Events/Quest_Event_OnInteractNPC.Quest_Event_OnInteractNPC_C:ExecuteEvent"
 local JIG = "/Game/JigSInventory/Jigsaw/Components/BP_JigComponent.BP_JigComponent_C"
@@ -172,7 +169,7 @@ local function new_world(is_server)
     class_asset(WANDERER, "BP_MasterTrader_C")
     class_asset("/Game/Inventory/Traders/BP_TraderMaster.BP_TraderMaster_C", "BP_TraderMaster_C")
     class_asset("/Game/Quests/Blueprints/NPCs/BP_QuestGiver.BP_QuestGiver_C", "BP_QuestGiver_C")
-    for _, p in ipairs({ GNC, BEGIN, CBEGIN, CEXIT, SPAWN, EVENT, MOVE, VMONEY, WEND }) do fn_obj(p) end
+    for _, p in ipairs({ GNC, SPAWN, EVENT, MOVE, VMONEY, WEND }) do fn_obj(p) end
     W.dlg_mil = class_asset(DLG_MIL, "Dialogue_MilitaryTrader_C")
     W.dlg_wand = class_asset(DLG_WAND, "Dialogue_WanderingTrader_C")
 end
@@ -251,8 +248,6 @@ local function fresh_modules()
     }
     local cfg = require("sdc_config")
     cfg.values = {}
-    -- the log-only dialogue hooks (BeginDialogue, ClientBegin / ClientExit) need debug_probes
-    require("sdc_log").probes_enabled = true
     return require("sdc_dialogue"), require("sdc_net")
 end
 
@@ -265,7 +260,7 @@ local S = { role = "client", remote_pcs = {} }
 dlg.init(S)
 dlg.install()
 dlg.register_handlers()
-check(W.hooks[GNC] and W.hooks[BEGIN] and W.hooks[CBEGIN] and W.hooks[CEXIT], "client: native hooks (GNC, BeginDialogue, ClientBegin/Exit)")
+check(W.hooks[GNC], "client: native hook (GetNarrativeComponent)")
 check(W.hooks[SPAWN] ~= nil, "client: trader spawner hook subscribed at install")
 dlg.client_tick(os.time(), cpc, cpawn)
 check(dlg.hud_ok(), "client: Narrative HUD built")
@@ -283,9 +278,6 @@ check(#qd == 1 and qd[1].f[3] == W.dlg_mil:GetFullName() and qd[1].f[4] == "1200
 check(logged("its BeginDialogue is server-only") ~= nil, "client: log says why (BlueprintAuthorityOnly)")
 fire(GNC, param(LIBCDO), param(mil))
 check(#msgs("QD", true) == 1, "client: a second GetNarrativeComponent within 1.5 s does not ask again")
--- the absorbed BeginDialogue would not fire; if a native call does, no double request
-fire(BEGIN, param(ccomp), param(W.dlg_mil), param({}))
-check(#msgs("QD", true) == 1, "client: BeginDialogue right after the F path does not ask again")
 advance(2.0)
 -- someone else's interaction (CurrentActor is not this player's character)
 local other = new({ "BP_PlayerCharacter_C" }, "BP_PlayerCharacter_C_2147400000", { _loc = { X = 0, Y = 0, Z = 0 } })
@@ -304,11 +296,6 @@ advance(2.0)
 fire(GNC, param(LIBCDO), param(mil))
 check(#msgs("QD", true) == 2, "client: HUD back: asks again")
 
--- the host started it: ClientBeginDialogue arrives (log only)
-fire(CBEGIN, param(ccomp), param(new({ "Dialogue_MilitaryTrader_C" }, "Dialogue_MilitaryTrader_C_1")), param({}), param({}))
-check(logged("the host started Dialogue_MilitaryTrader_C") ~= nil, "client: ClientBeginDialogue logged")
-fire(CEXIT, param(ccomp), param(0))
-check(logged("dialogue ended (ClientExitDialogue") ~= nil, "client: ClientExitDialogue logged")
 
 -- trade event: did not run here -> QV fallback opens the window with the game's function
 cpawn._p.BP_JigHelperComp._p.InteractExecutedActor = mil

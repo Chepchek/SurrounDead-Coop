@@ -12,7 +12,8 @@
 -- Who can help (a "rescuer"): the host while it stands; a client with this
 -- version (DOWNCAP) that stands, or that is on its death screen while the
 -- host lives (its "Respawn - Near Host" puts it next to the host). Players
--- with an older mod, or still joining, are not rescuers and never go down.
+-- that have not sent DOWNCAP (still joining, or without the mod) are not
+-- rescuers and never go down.
 --
 -- Host, the hit (entries on sdc_ai's shared ApplyDamage hook, after
 -- sdc_ffire's; nothing here but number changes and marks):
@@ -76,10 +77,10 @@
 --   down_left / down_h0 (its 5 s snapshot and the leave snapshot); on its
 --   return (after its inventory is back, PSDONE) it goes down again with
 --   max(left, RESTORE_MIN_S) once it is ready (DOWNCAP ready), stands up
---   (health 10..25) without the rule or with an older mod, dies the game's
---   way when nobody can help. The host's own downed state is not saved
---   (only a quick save / the game's autosave could catch it; the mod's own
---   autosave waits, the pause menu has no Save).
+--   (health 10..25) without the rule or when it is not ready in
+--   RESTORE_MAX_S, dies the game's way when nobody can help. The host's own
+--   downed state is not saved (only a quick save / the game's autosave could
+--   catch it; the mod's own autosave waits, the pause menu has no Save).
 -- Messages (no names in them: PlayerId, the same on every machine):
 --   RULES|down|<0/1>|<seconds>   host -> clients let in (sdc_admin routes it here)
 --   DOWNCAP|1[|ready]             client -> host: this version knows knockdown; ready: own character, cover gone
@@ -91,11 +92,10 @@
 -- A client frees its own character only on DOWN|..|0, a world change, its
 -- own death or another character; another player's copy after
 -- COPY_TIMEOUT_S without DOWN.
--- Pose, keys, bars, notices on every machine: sdc_down_pose. Debug
--- commands (phase 0 checks): sdc_down_probe, loaded by the first
--- sdcoop_down command.
+-- Pose, keys, bars, notices on every machine: sdc_down_pose.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local ctx = require("sdc_ctx")
@@ -117,7 +117,7 @@ local C = {
     DOWN_REPEAT_S = 10, COPY_TIMEOUT_S = 30, QUERY_EVERY_S = 10,
     VEH_EXIT_S = 2, LAND_S = 3,
     POS_CM = 200, POS_N = 3, POS_WIN_S = 10,
-    PROBE_TTL_S = 1, RESTORE_MIN_S = 20, RESTORE_WAIT_S = 3, RESTORE_OLD_S = 20, RESTORE_MAX_S = 120,
+    PROBE_TTL_S = 1, RESTORE_MIN_S = 20, RESTORE_WAIT_S = 3, RESTORE_MAX_S = 120,
     ZOMBIE_CM = 5000, ZOMBIE_LOG_S = 10, NOTICE_AT = { 30, 10 },
     FUSE_N = 5, FUSE_WIN_S = 60, REC_ERRORS = 3,
     DIAG_DROP = 5, NEAR_CM = 1000, CAP_AGAIN_S = 10,
@@ -159,8 +159,6 @@ local H = {
     views = {},        -- [id] = view (sdc_down_pose)
     hit_at = {},       -- [character address] = clock() of its last ApplyDamage (diagnostics)
     hp_was = {},       -- [character address] = health a second ago (diagnostics)
-    half = {},         -- [character address] = true: sdcoop_down half (one probe, no knockdown)
-    log_causes = false, log_radial = false,
     pause_hidden = false,
     last_second = 0, last_tick = nil,
     fuse = { off = false, why = nil, errs = {} },
@@ -181,13 +179,7 @@ local last_role = nil
 -- Small helpers
 -- ---------------------------------------------------------------------------
 
-local function p_get(p) return p:get() end
-local function get(p)
-    if p == nil then return nil end
-    local ok, v = pcall(p_get, p)
-    if ok then return v end
-    return nil
-end
+local get = util.param
 
 local function rule_on() return cfg.get("down_enabled") == true end
 local function bleed_s()
@@ -213,7 +205,6 @@ end
 local function clamp_hp(h0)
     return math.max(C.HP_MIN, math.min(C.HP_MAX, tonumber(h0) or C.HP_MIN))
 end
-M.clamp_hp = clamp_hp
 
 local function cmc_is(p, fn)
     local cmc = ue.prop(p, "CharacterMovement")
@@ -235,11 +226,7 @@ local function hdist(a, b)
     local dx, dy = a.X - b.X, a.Y - b.Y
     return math.sqrt(dx * dx + dy * dy)
 end
-local function dist(a, b)
-    if not a or not b then return math.huge end
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return math.sqrt(dx * dx + dy * dy + dz * dz)
-end
+local dist = util.dist_or_huge
 M.dist, M.hdist = dist, hdist
 
 -- PlayerId of a character or a controller (its PlayerState), or nil.
@@ -267,7 +254,6 @@ local function pawn_of_key(key)
     if not r or not ue.valid(r.pc) then return nil end
     return ue.pawn_of(r.pc)
 end
-M.pawn_of_key = pawn_of_key
 
 local function name_of_key(key)
     if key == "host" then return cfg.player_name() end
@@ -293,7 +279,6 @@ local function key_of_id(id)
     end
     return nil
 end
-M.key_of_id = key_of_id
 
 local function key_of_pc(pc)
     if not ue.valid(pc) then return nil end
@@ -388,11 +373,6 @@ end
 -- Host: who can help, who can go down
 -- ---------------------------------------------------------------------------
 
-local function host_alive()
-    local hp = ue.local_pawn()
-    return hp ~= nil and not dead(hp)
-end
-
 -- A client that may take part: this version, let in, in the world.
 local function client_ok(r)
     return r ~= nil and r.downcap == true and r.hello == true and r.access == "ok" and r.spawned_once == true
@@ -445,10 +425,8 @@ local function recount()
     end
     for a in pairs(H.pending) do watch[a] = true end
     for a in pairs(cand) do watch[a] = true end
-    for a in pairs(H.half) do watch[a] = true end
     H.cand, H.watch, H.down_addr = cand, watch, da
 end
-M.recount = recount
 
 -- ---------------------------------------------------------------------------
 -- Host: the hooks
@@ -477,12 +455,6 @@ local function on_damage(_, victim_p, dmg_p, _, causer_p, type_p)
     if a == nil or not H.watch[a] then return end
     local now = clock()
     H.hit_at[a] = now
-    if H.log_causes then
-        local causer = get(causer_p)
-        local t = get(type_p)
-        log.info("[DOWN] probe causes: %s hit for %s by %s (%s)", ue.short(victim), tostring(get(dmg_p)),
-            ue.valid(causer) and ue.short(causer) or "None", ue.valid(t) and ue.short(t) or "None")
-    end
     if H.down_addr[a] then
         set_damage(dmg_p, 0.0)
         return
@@ -494,25 +466,21 @@ local function on_damage(_, victim_p, dmg_p, _, causer_p, type_p)
         return
     end
     local key = H.cand[a]
-    local half = H.half[a]
-    if not key and not half then return end
+    if not key then return end
     local dmg = tonumber(get(dmg_p)) or 0
     if dmg <= 0 then return end
     local hp = health(victim)
     if not hp then return end
-    if not half then
-        if dmg < hp then return end   -- the game only lessens damage: not deadly
-        local causer = get(causer_p)
-        if ue.valid(causer) and addr(causer) == a and not blast_damage(type_p) then return end   -- its own state
-    end
+    if dmg < hp then return end   -- the game only lessens damage: not deadly
+    local causer = get(causer_p)
+    if ue.valid(causer) and addr(causer) == a and not blast_damage(type_p) then return end   -- its own state
     local probe = hp * 0.5
     if not set_damage(dmg_p, probe) then
         fuse("the hit's BaseDamage could not be changed (ApplyDamage pre-hook)")
         return
     end
-    H.pending[a] = { key = key or "?", h0 = hp, dmg = dmg, probe = probe, extra = 0, t = now, half = half,
+    H.pending[a] = { key = key, h0 = hp, dmg = dmg, probe = probe, extra = 0, t = now,
                      db0 = ue.prop(victim, "DeathbringerSkillUsed?") == true }
-    if half then H.half[a] = nil end
     H.watch[a] = true
     H.probe_open = true
     M.stats.probes = M.stats.probes + 1
@@ -560,10 +528,6 @@ local function on_radial(_, _, dmg_p, origin_p, radius_p, _, _, causer_p)
     local dmg = tonumber(get(dmg_p))
     local o = ue.vec(get(origin_p))
     local radius = tonumber(get(radius_p))
-    if H.log_radial then
-        log.info("[DOWN] probe radial: ApplyRadialDamage %s damage at %s radius %s", tostring(dmg),
-            o and string.format("%.0f,%.0f,%.0f", o.X, o.Y, o.Z) or "?", tostring(radius))
-    end
     if not dmg or not o or not radius or dmg <= 0 then return end
     local hits = {}
     local causer = nil
@@ -626,14 +590,12 @@ local function guarded(kind, fn)
 end
 
 local function any_down() return next(H.downs) ~= nil end
-M.any_down_host = any_down
 
 local function damage_gate()
-    return is_host() and not H.fuse.off and (H.armed or next(H.downs) ~= nil or next(H.pending) ~= nil
-        or next(H.half) ~= nil)
+    return is_host() and not H.fuse.off and (H.armed or next(H.downs) ~= nil or next(H.pending) ~= nil)
 end
 local function measure_gate() return H.probe_open == true end
-local function radial_gate() return is_host() and not H.fuse.off and ((H.armed and next(H.cand) ~= nil) or H.log_radial) end
+local function radial_gate() return is_host() and not H.fuse.off and H.armed and next(H.cand) ~= nil end
 local function pause_gate() return is_host() and (any_down() or H.pause_hidden) end
 
 -- ---------------------------------------------------------------------------
@@ -656,7 +618,6 @@ local function tag_swap(p, from, to)
     if not ok then return nil end
     return idx
 end
-M.tag_swap = tag_swap
 
 local function protect(p, rec)
     local okc = ue.set_prop(med(p), "CanTakeDamage?", false)
@@ -671,7 +632,6 @@ local function unprotect(p, rec)
     ue.set_prop(med(p), "CanTakeDamage?", true)
     if rec and rec.tag then tag_swap(p, TAG_DOWN, TAG) end
 end
-M.unprotect = unprotect
 
 -- The ordinary bleeding stopped as sdc_consume's cure does it (the flag,
 -- its replication mark, its OnRep). Heavy bleeding, bones, infection stay.
@@ -684,7 +644,6 @@ local function stop_bleed(p)
     pcall(function() m["OnRep_Bleed?"](m) end)
     return true
 end
-M.stop_bleed = stop_bleed
 
 -- The host's copy of a client: the action flags (not replicated: an
 -- edited client's own shots / swings are refused there too).
@@ -730,7 +689,6 @@ local function drop_zombies(p, loc)
     M.stats.zombies = M.stats.zombies + n
     return n
 end
-M.drop_zombies = drop_zombies
 
 -- The floor under `loc` (a line trace down), or nil.
 local function floor_under(p, loc)
@@ -861,7 +819,6 @@ local function start(key, p, h0, left, why)
     recount()
     return rec
 end
-M._start = start
 
 -- The record goes to phase "down" at `spot` (on the ground).
 local function begin_down(rec, p, spot, how)
@@ -913,7 +870,6 @@ local function revive(key, by_key, why)
         hp and string.format("%.0f", hp) or "?", bled and ", bleeding stopped" or "")
     return true
 end
-M.revive = revive
 
 -- The game's own death: ApplyDamage(999) past this module's hooks. Returns
 -- "dead" or "up" (alive afterwards: Deathbringer).
@@ -933,7 +889,6 @@ local function kill_pawn(p, why, who)
         gone and "dead" or string.format("still alive with %.0f health (Deathbringer?)", h or -1))
     return gone and "dead" or "up"
 end
-M.kill_pawn = kill_pawn
 
 local function kill(key, why)
     local rec = end_record(key)
@@ -972,7 +927,6 @@ local function close(key, why)
     log.info("[DOWN] %s: closed without damage (%s)", rec.name, tostring(why))
     return true
 end
-M.close = close
 
 -- ---------------------------------------------------------------------------
 -- Host: the decision, the frame after the probe hit
@@ -991,15 +945,7 @@ end
 local function decide(a, pr)
     H.pending[a] = nil
     local key = pr.key
-    local p = (key ~= "?") and pawn_of_key(key) or nil
-    if pr.half and not p then
-        for k, r in pairs(S.remote or {}) do
-            local q = ue.pawn_of(r.pc)
-            if q and addr(q) == a then p, key = q, k end
-        end
-        local hp = ue.local_pawn()
-        if not p and hp and addr(hp) == a then p, key = hp, "host" end
-    end
+    local p = pawn_of_key(key)
     if not p or addr(p) ~= a then
         log.info("[DOWN] probe on %s: its character is gone before the decision", tostring(key))
         return
@@ -1062,13 +1008,6 @@ local function decide(a, pr)
     else
         div = math.max(1, probe / lost)
         real = dmg / div
-    end
-    if pr.half then
-        local hn = math.max(0, h0 - real)
-        if hn > 0 then set_health(p, hn) end
-        log.info("[DOWN] probe half %s: h0=%.2f damage=%.1f probe=%.2f h1(post)=%s h(frame)=%s lost=%.3f divisor=%.3f real=%.2f -> health %.2f%s",
-            name, h0, dmg, probe, tostring(pr.h1), tostring(hnow), lost, div, real, hn, hn > 0 and "" or " (deadly: left at the probe's health)")
-        return
     end
     if real < h0 then
         local hn = h0 - real
@@ -1280,8 +1219,6 @@ local function restore_step(now)
                 -- the saved spot's move first (sdc_persist UNSTUCKTO)
             elseif not rule_on() or H.fuse.off then
                 stand("the rule is off")
-            elseif not r.downcap then
-                if now - w.at > C.RESTORE_OLD_S then stand("its mod has no knockdown (older version)") end
             elseif not r.down_ready or r.access ~= "ok" then
                 if now - w.at > C.RESTORE_MAX_S then stand("it never got ready") end
             elseif H.downs[key] then
@@ -1642,7 +1579,7 @@ cleanup = function(why)
         end
         if #keys > 0 then log.info("[DOWN] cleanup (%s): %d player(s) up", tostring(why), #keys) end
     end
-    H.pending, H.blasts, H.holding, H.half = {}, {}, {}, {}
+    H.pending, H.blasts, H.holding = {}, {}, {}
     H.probe_open = false
     recount()
     host_views()
@@ -1652,7 +1589,7 @@ end
 -- away with it; nothing is touched, every record dropped.
 function M.reset(why)
     H.downs, H.pending, H.watch, H.cand, H.down_addr = {}, {}, {}, {}, {}
-    H.holding, H.restore, H.blasts, H.views, H.hit_at, H.hp_was, H.half = {}, {}, {}, {}, {}, {}, {}
+    H.holding, H.restore, H.blasts, H.views, H.hit_at, H.hp_was = {}, {}, {}, {}, {}, {}
     H.probe_open, H.bypass, H.armed, H.pause_hidden = false, false, false, false
     CL.rule, CL.secs, CL.told, CL.cap_conn, CL.ready_sent, CL.views = nil, nil, nil, nil, false, {}
     M.last_end = {}
@@ -1819,15 +1756,6 @@ function M.install(state)
     log.info("[DOWN] installed (down_enabled=%s, %d s to bleed out)", tostring(rule_on()), bleed_s())
 end
 
-function M.register_commands(add)
-    add("sdcoop_down", "sdcoop_down <status|half|hp|god|kill|deathbringer|pose|freeze|prompt|zombies|capsule|causes|vehicle|pos|pause|radial|bleed|used|key|anim|down|up> [who] [...] - knockdown checks (sdcoop_down help)",
-        function(params, reply)
-            local ok, probe = pcall(require, "sdc_down_probe")
-            if not ok then reply("sdc_down_probe: " .. tostring(probe)) return end
-            probe.run(M, params, reply)
-        end)
-end
-
 function M.status_line()
     local s = M.stats
     local downs = {}
@@ -1846,7 +1774,7 @@ function M.status_line()
         tostring(hooks.radial and hooks.radial.installed), tostring(hooks.pause and hooks.pause.installed))
 end
 
--- tests / probes
+-- tests
 M._H, M._CL = H, CL
 M._t = { on_damage = on_damage, on_damage_post = on_damage_post, on_radial = on_radial, on_pause = on_pause,
          decide_all = decide_all, recount = recount, begin_down = begin_down, host_views = host_views,

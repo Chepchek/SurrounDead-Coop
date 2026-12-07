@@ -63,6 +63,7 @@
 --   STESTB event burst, STESTS snapshot (key = first field), STESTF fast answer.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
@@ -105,11 +106,7 @@ local function kv_of(f, from)
     return kv
 end
 
-local function dist3(a, b)
-    if not a or not b then return nil end
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return math.sqrt(dx * dx + dy * dy + dz * dz)
-end
+local dist3 = util.dist_or_nil
 
 local function angle_diff(a, b)
     local d = (a - b) % 360

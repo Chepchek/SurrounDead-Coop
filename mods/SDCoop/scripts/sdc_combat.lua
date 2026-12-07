@@ -34,6 +34,7 @@
 -- and also stopped this player's own shake of the same class.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local net = require("sdc_net")
 local ctx = require("sdc_ctx")
@@ -243,9 +244,7 @@ local function once(key, fmt, ...)
     log.info(fmt, ...)
 end
 
-local function fmt_vec(v)
-    return string.format("%.0f,%.0f,%.0f", v.X, v.Y, v.Z)
-end
+local fmt_vec = util.loc_str
 
 local function parse_vec(s)
     local x, y, z = tostring(s or ""):match("^(%-?[%d.]+),(%-?[%d.]+),(%-?[%d.]+)$")
@@ -254,9 +253,7 @@ local function parse_vec(s)
     return { X = x, Y = y, Z = z }
 end
 
-local function dist(a, b)
-    return math.sqrt((a.X - b.X) ^ 2 + (a.Y - b.Y) ^ 2 + (a.Z - b.Z) ^ 2)
-end
+local dist = util.dist
 
 local function remote_pc_of(pawn)
     local pc = ue.prop(pawn, "Controller")

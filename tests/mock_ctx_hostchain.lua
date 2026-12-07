@@ -1,6 +1,6 @@
 -- Mock harness: sdc_ctx's player-0 hook fast path and its caches (0.6.75 perf
--- work), sdc_world's resolver fast prefix, sdc_perf's bench switch / hook
--- kinds and sdcoop_bench (sdc_bench). Real modules against fake UE objects.
+-- work) and sdc_world's resolver fast prefix. Real modules against fake UE
+-- objects.
 -- usage: lua mock_ctx_hostchain.lua <scripts dir>
 local SCRIPTS = arg[1]
 package.path = SCRIPTS .. "/?.lua;" .. package.path
@@ -156,7 +156,6 @@ local cfg = require("sdc_config")
 cfg.load(ini)
 local ue = require("sdc_ue")
 local ctx = require("sdc_ctx")
-check(console.sdcoop_bench ~= nil, "sdcoop_bench console command registered by sdc_perf")
 
 -- calls one player-0 hook the way UE4SS does: (Context, WorldContextObject, PlayerIndex)
 local function call(fname, wco, idx)

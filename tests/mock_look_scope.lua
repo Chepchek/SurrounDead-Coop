@@ -8,9 +8,7 @@
 -- for binoculars (head only). Real sdc_appearance; sdc_ue / sdc_log /
 -- sdc_net / sdc_ctx are stubs. The end: a second copy of the module as the
 -- host (MYLOOK applied to its copy of the client and relayed to a third
--- player; the host's own scope: hidden only for its own camera). A look from
--- an older SDCoop (raw "v" / head "h" of its own scope or binoculars; a
--- version mismatch only warns) does not hide the body or head either.
+-- player; the host's own scope: hidden only for its own camera).
 -- usage: lua mock_look_scope.lua <scripts dir>
 local SCRIPTS = arg[1]
 package.path = SCRIPTS .. "/?.lua;" .. package.path
@@ -216,6 +214,30 @@ pawn["HeadwearEquipped?"], pawn["FacewearEquipped?"] = nil, nil
 by.HairMesh.bHiddenInGame, by.BeardMesh.bHiddenInGame = true, false
 check(appearance.look_string(pawn) == tp, "back to the starting third-person look")
 
+print("== what the others are told about the own hair goes into the log (report: bald on the other screen)")
+do
+    local said = {}
+    package.loaded["sdc_log"].info = function(fmt, ...) said[#said + 1] = string.format(fmt, ...) end
+    local function hair_lines() local n = 0 for _, l in ipairs(said) do if l:find("own hair told", 1, true) then n = n + 1 end end return n end
+    local function send() appearance.note_own_hair(pawn, appearance.look_string(pawn)) end   -- as tick() does
+    by.HairMesh.bHiddenInGame = false
+    appearance.look_string(pawn)
+    check(hair_lines() == 0, "a look only built (held back, not sent) says nothing")
+    send()
+    check(hair_lines() == 1 and said[#said]:find("no mesh", 1, true), "a hair component without a mesh is named: " .. tostring(said[#said]))
+    send()
+    check(hair_lines() == 1, "unchanged: no new line")
+    by.HairMesh.StaticMesh = { __name = "Chr_Hair3", __path = "/Game/Hair/Chr_Hair3.Chr_Hair3" }
+    send()
+    check(hair_lines() == 2 and said[#said]:find("Chr_Hair3", 1, true) and not said[#said]:find("hidden", 1, true), "hair there: its name")
+    by.HairMesh.bHiddenInGame = true
+    send()
+    check(hair_lines() == 3 and said[#said]:find("hidden", 1, true), "hidden: said so")
+    by.HairMesh.StaticMesh = nil
+    by.HairMesh.bHiddenInGame = true
+    package.loaded["sdc_log"].info = nil
+end
+
 print("== first-person camera read from bIsActive when IsActive() cannot be called")
 local is_active = cam.IsActive
 cam.IsActive = nil
@@ -311,47 +333,6 @@ byA.Torso.bVisible, byA.Arms.bVisible = false, false
 mylook(sc, pcA)
 check(all_shown(byA, "HairMesh"), "a hidden part of the copy is shown again by the next look")
 
-print("== looks from an older SDCoop (raw own-camera flags): the host keeps the body")
--- what the old look_string sent outside PlayerInFirstPerson?: the flags as they were
-local function raw_look()
-    local parts = { "m=1" }
-    for _, c in ipairs(comps) do
-        if c ~= mesh then
-            parts[#parts + 1] = string.format("%s=,,%s", c.__name,
-                (c.bHiddenInGame and "h" or "") .. (c.bVisible == false and "v" or ""))
-        end
-    end
-    table.sort(parts, function(a, b)
-        if a:sub(1, 2) == "m=" then return b:sub(1, 2) ~= "m=" end
-        if b:sub(1, 2) == "m=" then return false end
-        return a < b
-    end)
-    return table.concat(parts, ";")
-end
-check(raw_look() == tp, "setup: in third person the old format gives the same look")
-scope(true)
-local old_sc = raw_look()
-scope(false)
-binoculars(true)
-local old_bn = raw_look()
-binoculars(false)
-check(any_v(old_sc) and flags_in(old_sc, "Torso") == "v" and flags_in(old_sc, "Head") == "hv",
-    "setup: the old scope look: 'v' on the body, 'hv' on the head")
-check(not any_v(old_bn) and flags_in(old_bn, "Head") == "h", "setup: the old binoculars look: 'h' on the head")
-mylook(old_sc, pcA)
-local ok_o, bad_o = all_shown(byA, "HairMesh")
-check(ok_o, "old client A scoped: the host still shows A's body and head" .. (bad_o and (" (hidden: " .. bad_o .. ")") or ""))
-check(byA.HairMesh.bHiddenInGame == true, "old client A scoped: hair under the helmet stays hidden")
-check(sent[#sent].s == old_sc and sent[#sent].to[1] == pcB, "relayed as it came (client B applies it the same way)")
-byA.Torso.bVisible = false                       -- a part hidden by something else meanwhile
-mylook(old_sc, pcA)                 -- the same look again (every 2 s)
-check(all_shown(byA, "HairMesh") and byA.HairMesh.bHiddenInGame == true,
-    "old client A scoped, applied again: still shown (a hidden body part shown again)")
-mylook(old_bn, pcA)
-check(all_shown(byA, "HairMesh") and byA.HairMesh.bHiddenInGame == true,
-    "old client A with binoculars: the host still shows A's head, hair under the helmet hidden")
-mylook(tp, pcA)
-check(all_shown(byA, "HairMesh") and byA.HairMesh.bHiddenInGame == true, "old client A back in third person: unchanged")
 local nohelm = tp:gsub("(;HairMesh=[^,]*,[^,]*,)h", "%1")
 mylook(nohelm, pcA)
 check(byA.HairMesh.bHiddenInGame == false, "a normal look still changes the head flags (helmet off: hair shown)")

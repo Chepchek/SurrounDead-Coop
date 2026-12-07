@@ -23,6 +23,9 @@
 --   sdc_charcreate  a client's own character from the game's character creator
 --   sdc_stealth  a client's footstep noise as its own game computes it; zombie perception trace
 --   sdc_vehicles vehicles: host-run entry/exit, passengers, lights/horn/fuel/colour sync
+--     (parts: sdc_vehcore the game's vehicle pieces, sdc_vehinv the inventory key in a seat,
+--     sdc_vehseats the seats, sdc_vehradio the radio)
+--   sdc_util     small pure helpers shared by the modules
 --   sdc_shake    explosion camera shake for every player inside the explosion's zone
 --   sdc_npc      zombie bosses / human NPCs: unseen attacks, rock, roars, fire, blood, health bar, looks
 --   sdc_world    world objects: searched containers, doors, harvesting, trash / barrels / infestations, client builds, horde-boss binding
@@ -35,7 +38,7 @@
 --   sdc_chat     text chat between the players (Enter opens a line bottom left; host relays, names are the host's)
 --   sdc_persist other players' characters saved with the host's world (installed by sdc_progress via sdc_respawn)
 
-local VERSION = "0.12.4"
+local VERSION = "0.12.5"
 
 local log = require("sdc_log")
 local perf = require("sdc_perf")         -- [PERF] cost of every mod hook and task; wraps RegisterHook first
@@ -52,7 +55,7 @@ session.world_reset_hooks.playermarks = function(why) playermarks.forget_world(w
 local widgets = require("sdc_widgets")
 local items = require("sdc_items")
 local pawnstate = require("sdc_pawnstate")
-local gearfx = require("sdc_gearfx")
+require("sdc_gearfx")
 local ui = require("sdc_ui")
 local charcreate = require("sdc_charcreate")
 
@@ -76,8 +79,9 @@ end
 
 local MOD_DIR = mod_dir()
 cfg.load(MOD_DIR .. "/config.ini")
--- Lua collector: incremental by default; generational and paced (experimental: lost in the in-game A/B, 14.11) are opt-in; see sdc_perf
-pcall(perf.set_gc_mode, cfg.get("lua_gc"), cfg.get("lua_gc_pause"), cfg.get("lua_gc_stepmul"))
+-- Lua collector: incremental by default, generational is opt-in; see sdc_perf
+pcall(perf.set_gc_mode, cfg.get("lua_gc") == "generational" and "generational" or "incremental",
+    cfg.get("lua_gc_pause"), cfg.get("lua_gc_stepmul"))
 pcall(require("sdc_steam").ensure_server_api, cfg)   -- Engine.ini: bUseSteamNetworking=False (plain UDP sockets under Steam)
 local steamlink = require("sdc_steamlink")   -- Steam join: SDCoopSteamLink.exe carries the game's UDP over Steam P2P
 steamlink.install(session.state, MOD_DIR, VERSION)   -- IpNetDriver in memory + starts the helper once
@@ -112,7 +116,6 @@ net.install_hooks()
 local dialogue = require("sdc_dialogue")   -- NPC dialogues for every player + client Narrative HUD
 local quests = require("sdc_quests")       -- shared group quests (the host's log), mirror for clients
 dialogue.install()   -- native hooks; retried from the ticks until in
-quests.install()
 session.install_level_hooks()
 session.register_handlers()
 local diag = require("sdc_diag")         -- debug: periodic [SNAP] state lines (config diag_snapshots)
@@ -256,6 +259,7 @@ ue.delay("boot", 4000, function()
     ue.every("playermarks", 1000, playermarks.tick)
     ue.every("playermarks-fast", 100, playermarks.fast_tick)
     ue.every("stealth", 100, stealth.tick)  -- 100 ms: client send; host/client work once a second
+    ue.every("weather", 100, sync.weather_ramp_tick)  -- client: the weather moving to the host's last values
     ue.every("vehicles", 500, vehicles.tick)
     ue.every("shake", 50, shake.tick)
     ue.every("throw", 100, throw.tick)
@@ -271,7 +275,6 @@ ue.delay("boot", 4000, function()
     local perf_last = os.clock()
     ue.every("perf", 1000, function()
         pcall(speed.sample)
-        pcall(perf.gc_watch)   -- the paced collector catches up when the frame loop stood still
         -- debug switches set in the settings panel take effect here
         start_gaptrace()
         start_report()
@@ -387,9 +390,6 @@ end
 savecheck.register_commands(add)
 world.register_commands(add)    -- sdcoop_events, sdcoop_airdrop
 vehicles.register_commands(add) -- sdcoop_seat (vehicle seats: list / tune live / print the table rows)
-down.register_commands(add)     -- sdcoop_down (knockdown checks, phase 0)
--- sdcoop_bench is registered by sdc_bench itself (sdc_perf installs it); listed here for the help only
-HELP[#HELP + 1] = string.format("%-20s %s", "sdcoop_bench", "sdcoop_bench [seconds|floor|stop] - single player: [BENCH] fps / frame times, or per-call hook costs")
 
 add("sdcoop_help", "list SDCoop commands", function(_, reply)
     for _, line in ipairs(HELP) do reply(line) end
@@ -433,7 +433,6 @@ add("sdcoop_status", "session status", function(_, reply)
     pcall(function() reply(steamlink.status_line()) end)
     pcall(function() reply(notes.status_line()) end)
     pcall(function() reply(events.status_line()) end)
-    pcall(function() reply(require("sdc_bench").status_line()) end)
     pcall(function() for _, l in ipairs(require("sdc_ai").status_lines()) do reply(l) end end)
     reply(string.format("net sent=%d recv=%d | ai replicated=%d ghosts=%d spawners=%d | pawns hidden=%d | tod fixes=%d weather=%d",
         net.stats.sent, net.stats.received, sync.stats.ai_replicated, sync.stats.ai_ghosts_removed,
@@ -609,26 +608,6 @@ start_report = function()
     ue.every("report", 2000, report_tick)
 end
 ue.delay("report-boot", 5000, function() start_report() end)
-
--- Reverse-engineering helper: if Mods/SDCoop/dump_usmap.flag exists at start,
--- dump the type mappings (Mappings.usmap) once the game world with the player
--- is loaded, so blueprint classes are included. The flag is removed after the
--- dump. Checked once 6 s after start; only with the flag it checks again
--- every 5 s until the dump (no timer runs without it).
-local function dump_check()
-    local flag = MOD_DIR .. "/dump_usmap.flag"
-    local f = io.open(flag, "r")
-    if not f then return end
-    f:close()
-    if ue.in_main_menu() or not ue.has_player_character() then
-        ue.delay("dump-check", 5000, dump_check)
-        return
-    end
-    os.remove(flag)
-    local ok, err = pcall(function() DumpUSMAP() end)
-    log.info("DumpUSMAP ok=%s %s", tostring(ok), tostring(err or ""))
-end
-ue.delay("dump-boot", 6000, dump_check)
 
 add("sdcoop_players", "list controllers, pawns and net roles", function(_, reply)
     players_report(reply)

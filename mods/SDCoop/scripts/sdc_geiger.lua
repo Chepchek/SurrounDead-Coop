@@ -97,6 +97,7 @@
 -- same way: the infection bar on a client's screen.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
@@ -268,12 +269,7 @@ local function on_decrease(c)
     end
 end
 
-local function param_value(p)
-    if p == nil then return nil end
-    local ok, v = pcall(function() return p:get() end)
-    if ok then return v end
-    return nil
-end
+local param_value = util.param
 
 -- "BP_PlayerCharacter_C_123 (Name)" of a RadiationComponent's character (host)
 local function who(comp)

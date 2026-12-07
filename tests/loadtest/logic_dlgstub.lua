@@ -58,7 +58,7 @@ local quests = require("sdc_quests")
 assert(dlg.quest_gnc ~= nil, "sdc_quests hands its GetNarrativeComponent handler to sdc_dialogue")
 local S = { role = "client", remote_pcs = {} }
 dlg.init(S); quests.init(S)
-dlg.install(); dlg.install(); quests.install()
+dlg.install(); dlg.install()
 dlg.register_handlers(); quests.register_handlers()
 dlg.client_tick(1000, nil, nil); quests.client_tick(1000, nil, nil)
 dlg.client_tick(1020, nil, nil); quests.client_tick(1020, nil, nil)
@@ -97,9 +97,9 @@ local lines = {}
 quests.status_lines(lines)
 local n = 0
 for path in pairs(hooks) do if not path:find("#", 1, true) then n = n + 1 end end
--- sdc_dialogue: 4 native + 5 Blueprint; sdc_quests: 3 native (CompleteNarrativeDataTask:
--- client hook removed, it never fires there) + 7 Blueprint (17.11.2026: the SpawnMarker event became _AI + _Object)
-assert(n == 19, "19 engine hooks, got " .. n)
+-- sdc_dialogue: 1 native + 5 Blueprint; sdc_quests: 7 Blueprint
+-- (17.11.2026: the SpawnMarker event became _AI + _Object)
+assert(n == 13, "13 engine hooks, got " .. n)
 assert(hooks["/Script/Engine.GameplayStatics:BeginDeferredActorSpawnFromClass#dlg.trader-spawn"], "spawn subscriber")
 local bad = 0
 for _, l in ipairs(logs) do if l:find("^err") then print(l); bad = bad + 1 end end

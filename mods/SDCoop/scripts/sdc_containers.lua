@@ -50,6 +50,7 @@
 --   STUCK_S stops blinking (RemoveRequestByUID(uid, false)) and is reported.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local ctx = require("sdc_ctx")
@@ -102,9 +103,7 @@ local ZERO = { A = 0, B = 0, C = 0, D = 0 }
 
 local function on() return cfg.get("container_moves_reliable") ~= false end
 
-local function guid_str(g)
-    return string.format("%d:%d:%d:%d", g.A, g.B, g.C, g.D)
-end
+local guid_str = util.guid_str
 
 local function guid_of(s)
     local a, b, c, d = tostring(s or ""):match("^(%-?%d+):(%-?%d+):(%-?%d+):(%-?%d+)$")
@@ -112,12 +111,7 @@ local function guid_of(s)
     return { A = tonumber(a), B = tonumber(b), C = tonumber(c), D = tonumber(d) }
 end
 
-local function param(p)
-    if not p then return nil end
-    local ok, v = pcall(function() return p:get() end)
-    if ok then return v end
-    return nil
-end
+local param = util.param
 
 local function list_of(arr)
     local out = {}

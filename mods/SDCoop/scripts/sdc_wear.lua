@@ -53,6 +53,7 @@
 -- role and the own character). Config client_durability_from_host.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
@@ -86,12 +87,7 @@ local function say(n, fmt, ...)
     if n <= INFO_LINES then log.info(fmt, ...) else log.debug(fmt, ...) end
 end
 
-local function get(p)
-    if p == nil then return nil end
-    local ok, v = pcall(function() return p:get() end)
-    if ok then return v end
-    return nil
-end
+local get = util.param
 
 local function guid_str(g)
     if g == nil then return nil end

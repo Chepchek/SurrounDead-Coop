@@ -127,6 +127,7 @@
 -- FindAllOf only for the join snapshot (specific classes, once per join).
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
@@ -446,15 +447,8 @@ local function client_ready()
     return S ~= nil and S.role == "client" and S.client ~= nil and S.client.acked == true
 end
 
-local function get(p)
-    if p == nil then return nil end
-    local ok, v = pcall(function() return p:get() end)
-    if ok then return v end
-    return nil
-end
-
 local function obj(p)
-    local v = get(p)
+    local v = util.param(p)
     if ue.valid(v) then return v end
     return nil
 end
@@ -654,18 +648,6 @@ local function v3(t)
     return { X = x, Y = y, Z = z }
 end
 
-local function d2(a, b)
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return dx * dx + dy * dy + dz * dz
-end
-
-local function loc_str(l) return string.format("%.0f,%.0f,%.0f", l.X, l.Y, l.Z) end
-local function parse_loc(s)
-    local x, y, z = tostring(s or ""):match("^(%-?[%d%.]+),(%-?[%d%.]+),(%-?[%d%.]+)$")
-    if not x then return nil end
-    return { X = tonumber(x), Y = tonumber(y), Z = tonumber(z) }
-end
-
 local function load_object(path)
     local o = ue.find_object(path)
     if o then return o end
@@ -786,7 +768,7 @@ local function nearest_player(a)
         if ue.valid(p) and ue.valid(ue.prop(p, "Controller")) then
             local pl = ue.location(p)
             if pl then
-                local d = d2(l, pl)
+                local d = util.dist_sq(l, pl)
                 if d < bestd then best, bestd = p, d end
             end
         end
@@ -831,7 +813,7 @@ function IX.on_horde_dead(c)
     local near = {}
     if at then
         for _, e in ipairs(ctx.live_players()) do
-            local d = d2(e.loc, at)
+            local d = util.dist_sq(e.loc, at)
             if d <= IX.HORDE_NEAR_CM * IX.HORDE_NEAR_CM then
                 near[#near + 1] = string.format("%s %.0f m", e.remote and ue.short(e.pc) or "the host", math.sqrt(d) / 100)
             end
@@ -988,7 +970,7 @@ local function on_player_drop(c, info_p, _, actor_p)
     if not remote_pc(pc) then return end
     local until_t = grant_until[addr(pc) or -1]
     if not until_t or clock() > until_t then return end
-    local info = get(info_p)
+    local info = util.param(info_p)
     local da = info and ue.try(function() return info[F_ITEMID] end)
     local n = math.floor(num(info and ue.try(function() return info[F_COUNT] end), 1))
     local drop = obj(actor_p)
@@ -1148,7 +1130,7 @@ function CB.key_of(o)
     local l = ue.location(o)
     local cls = ue.class_name(o)
     if not l or cls == "" then return nil end
-    return CB.PREFIX .. cls .. CB.PREFIX .. loc_str(l)
+    return CB.PREFIX .. cls .. CB.PREFIX .. util.loc_str(l)
 end
 
 -- A container as named on the wire: its level path, or @Class@x,y,z.
@@ -1160,7 +1142,7 @@ end
 
 function CB.parse(k)
     local cls, l = tostring(k):match("^@([%w_]+)@(.+)$")
-    local loc = l and parse_loc(l)
+    local loc = l and util.parse_loc(l)
     if not loc then return nil end
     return cls, loc
 end
@@ -1173,7 +1155,7 @@ function CB.box_of(id)
     local best, bestd = nil, CB.MATCH * CB.MATCH
     local function consider(o)
         local l = ue.location(o)
-        local d = l and d2(l, loc)
+        local d = l and util.dist_sq(l, loc)
         if d and d <= bestd then best, bestd = o, d end
     end
     for p in pairs(CB.live) do
@@ -1211,7 +1193,7 @@ function CB.near(cls, loc)
     if not b then return nil end
     local best, bestd = nil, CB.MATCH * CB.MATCH
     for k, e in pairs(b) do
-        local d = d2(e.loc, loc)
+        local d = util.dist_sq(e.loc, loc)
         if d <= bestd then best, bestd = k, d end
     end
     return best
@@ -1263,7 +1245,7 @@ function CB.apply_known(o, why)
         M.stats.camp_applied = M.stats.camp_applied + 1
         CB.logged = CB.logged + 1
         local line = string.format("world: camp container %s (%s) at %s %s here as on the host (%s)", ue.short(o), cls,
-            loc_str(l), e.l and "searched" or "unlocked", why or "")
+            util.loc_str(l), e.l and "searched" or "unlocked", why or "")
         if CB.logged <= 40 then log.info("%s", line) else log.debug("%s", line) end
     end
     return changed == true
@@ -2658,7 +2640,7 @@ function PW.has_allaccess()
 end
 
 function PW.option_name(opt_p)
-    local o = get(opt_p)
+    local o = util.param(opt_p)
     if o == nil then return "" end
     return ue.str(ue.try(function() return o.TagName end))
 end
@@ -2991,7 +2973,7 @@ end
 -- (FinishSpawningActor, SetObjectPropertyByName...) do nothing.
 function PF.block_spawner(wco, wcls, class_p)
     if not on(PF.BLOCK_KEY[PF.BLOCK_SPAWNERS[wcls]] or "world_prefabs") or not PF.world_is_client(wco) then return end
-    local cls = get(class_p)
+    local cls = util.param(class_p)
     local cname = ue.valid(cls) and ue.short(cls) or "?"
     if not PF.block_class(class_p) then
         log.err_throttled("world.prefab-block", "world: cannot block the client's own spawn of %s by %s", cname, ue.short(wco))
@@ -3026,7 +3008,7 @@ end
 -- (BP_Marker_C @1124) stays.
 function PF.block_wave(wco, class_p)
     if not on("world_objects") or not PF.world_is_client(wco) then return end
-    local cls = get(class_p)
+    local cls = util.param(class_p)
     local cname = ue.valid(cls) and ue.short(cls) or "?"
     if cname == "BP_Marker_C" then return end
     if not PF.block_class(class_p) then return end
@@ -3038,7 +3020,7 @@ end
 
 local function on_spawn(_, wco_p, class_p, tf_p)
     if not wco_p or not class_p then return end
-    local wco = get(wco_p)
+    local wco = util.param(wco_p)
     if not ue.valid(wco) then return end
     local wcls = ue.class_name(wco)
     if (wcls == "BP_EventManager_C" or wcls:find("^AirdropAircraft")) and is_host() then EV.on_spawn_by(wcls, class_p) end
@@ -3048,12 +3030,12 @@ local function on_spawn(_, wco_p, class_p, tf_p)
     local role = S and S.role
     if role ~= "host" and role ~= "client" then return end
     if not wcls:find("Pickup", 1, true) then return end   -- a melee weapon's swing
-    local cls = get(class_p)
+    local cls = util.param(class_p)
     if not ue.valid(cls) then return end
     local cname = ue.try(function() return cls:GetFName():ToString() end) or ""
     local kind = (cname:find("^BP_HarvestableObject_Tree") and "t") or (cname:find("^BP_HarvestableObject_Rocks") and "r")
     if not kind then return end
-    local tf = get(tf_p)
+    local tf = util.param(tf_p)
     local loc = tf and v3(ue.try(function() return tf.Translation end))
     pending_harv = { t = clock(), loc = loc, kind = kind }
     if role == "client" then
@@ -3121,11 +3103,11 @@ function HV.instance(ism, loc, hint)
     hint = tonumber(hint)
     if hint and hint >= 0 then
         local l = HV.inst_loc(ism, hint)
-        if l and d2(l, loc) <= lim then
+        if l and util.dist_sq(l, loc) <= lim then
             M.stats.fol_idx = M.stats.fol_idx + 1
             return hint, "index"
         end
-        why[#why + 1] = l and string.format("index %d is %.0f cm away", hint, math.sqrt(d2(l, loc)))
+        why[#why + 1] = l and string.format("index %d is %.0f cm away", hint, math.sqrt(util.dist_sq(l, loc)))
             or string.format("index %d not readable", hint)
     end
     local ok, arr = pcall(function() return ism:GetInstancesOverlappingSphere(loc, FOL_RADIUS, true) end)
@@ -3138,7 +3120,7 @@ function HV.instance(ism, loc, hint)
             local l = HV.inst_loc(ism, i)
             if l then
                 nread = nread + 1
-                local d = d2(l, loc)
+                local d = util.dist_sq(l, loc)
                 if d <= bestd then best, bestd = i, d end
             end
         end
@@ -3153,12 +3135,12 @@ function HV.instance(ism, loc, hint)
 end
 
 local function host_record_fol(ism_path, loc)
-    local key = ism_path .. "|" .. loc_str(loc)
+    local key = ism_path .. "|" .. util.loc_str(loc)
     if fol_seen[key] then return false end
     fol_seen[key] = true
     local l = fol_removed[ism_path]
     if not l then l = {}; fol_removed[ism_path] = l end
-    l[#l + 1] = loc_str(loc)
+    l[#l + 1] = util.loc_str(loc)
     return true
 end
 
@@ -3189,7 +3171,7 @@ function HV.find(kind, loc, since)
     local function consider(a)
         local l = ue.location(a)
         if l then
-            local d = d2(l, loc)
+            local d = util.dist_sq(l, loc)
             if d <= bestd then best, bestd = a, d end
         end
     end
@@ -3264,12 +3246,12 @@ function HV.flush()
     if next(HV.out) == nil then return end
     for k, e in pairs(HV.out) do
         local n = math.min(e.hits, 40)
-        if to_host("WHHIT", e.kind, loc_str(e.loc), tostring(n), loc_str(e.at)) then
+        if to_host("WHHIT", e.kind, util.loc_str(e.loc), tostring(n), util.loc_str(e.at)) then
             M.stats.hits_sent = M.stats.hits_sent + 1
             local c = (HV.logged[k] or 0) + 1
             HV.logged[k] = c
             local line = string.format("world: own hit on the host's %s %s at %s: x%d (%d trace hit(s)) sent to the host",
-                e.kind == "r" and "rock" or "tree", e.name, loc_str(e.loc), n, e.n)
+                e.kind == "r" and "rock" or "tree", e.name, util.loc_str(e.loc), n, e.n)
             if c <= 2 then log.info("%s", line) else log.debug("%s", line) end
         end
     end
@@ -3323,11 +3305,11 @@ end
 function HV.hit_msg(f, pc)
     if not is_host() or not on("world_harvest") then return end
     local kind = (f[1] == "r") and "r" or "t"
-    local loc = parse_loc(f[2])
+    local loc = util.parse_loc(f[2])
     if not loc then return end
     local hits = math.floor(num(f[3], 1))
     if hits < 1 then hits = 1 elseif hits > 40 then hits = 40 end
-    local at = parse_loc(f[4]) or loc
+    local at = util.parse_loc(f[4]) or loc
     local k = addr(pc) or -1
     local now = clock()
     local r = HV.rate[k]
@@ -3357,7 +3339,7 @@ function HV.wait_pass(now)
         elseif pc and now < w.till then
             keep[#keep + 1] = w
         else
-            log.info("world: %s's hit at %s dropped: no %s there on the host", w.name, loc_str(w.loc), w.kind == "r" and "rock" or "tree")
+            log.info("world: %s's hit at %s dropped: no %s there on the host", w.name, util.loc_str(w.loc), w.kind == "r" and "rock" or "tree")
         end
     end
     HV.wait = keep
@@ -3370,7 +3352,7 @@ function HV.dress_add(ip, loc)
     local now = clock()
     HV.dress_due = 0
     for _, r in ipairs(HV.recs) do
-        if r.ip == ip and d2(r.loc, loc) < 4 then r.t = now return end
+        if r.ip == ip and util.dist_sq(r.loc, loc) < 4 then r.t = now return end
     end
     if #HV.recs >= HV.REC_MAX then table.remove(HV.recs, 1) end
     HV.recs[#HV.recs + 1] = { ip = ip, loc = loc, t = now }
@@ -3379,7 +3361,7 @@ end
 function HV.rec_near(l)
     local best, bestd = nil, HV.MATCH * HV.MATCH
     for _, r in ipairs(HV.recs) do
-        local d = d2(r.loc, l)
+        local d = util.dist_sq(r.loc, l)
         if d <= bestd then best, bestd = r, d end
     end
     return best
@@ -3464,7 +3446,7 @@ function HV.dress_pass(now)
                         e.dressed = true
                         M.stats.dressed = M.stats.dressed + 1
                         local line = string.format("world: the host's %s %s at %s shown here (mesh %s)",
-                            e.kind == "r" and "rock" or "tree", ue.short(a), loc_str(l), tostring(what))
+                            e.kind == "r" and "rock" or "tree", ue.short(a), util.loc_str(l), tostring(what))
                         local first_rock = e.kind == "r" and not HV.rock_shown
                         if first_rock then HV.rock_shown = true end
                         if M.stats.dressed <= 5 or first_rock then log.info("%s", line) else log.debug("%s", line) end
@@ -3473,7 +3455,7 @@ function HV.dress_pass(now)
                         if ok == false and not e.warned then
                             e.warned = true
                             log.warn("world: the host's %s at %s cannot be shown here: %s", e.kind == "r" and "rock" or "tree",
-                                loc_str(l), tostring(what))
+                                util.loc_str(l), tostring(what))
                         end
                     end
                 end
@@ -3545,14 +3527,9 @@ HV.F = {
 HV.ZERO = { A = 0, B = 0, C = 0, D = 0 }
 HV.cnt = { sent = 0, heard = 0, stack = 0, slot = 0, none = 0, miss = 0, wait = 0, late = 0 }
 
-function HV.gs(g) return string.format("%d:%d:%d:%d", g.A, g.B, g.C, g.D) end
+HV.gs = util.guid_str
 
-function HV.gt(s)
-    local a, b, c, d = tostring(s or ""):match("^(%-?%d+):(%-?%d+):(%-?%d+):(%-?%d+)$")
-    if not a then return nil end
-    return { A = math.tointeger(tonumber(a)), B = math.tointeger(tonumber(b)), C = math.tointeger(tonumber(c)),
-             D = math.tointeger(tonumber(d)) }
-end
+HV.gt = util.guid_of
 
 function HV.say(line, warn)
     HV.spot_logged = HV.spot_logged + 1
@@ -3864,7 +3841,7 @@ end
 -- Read now as values; HV.on_try_add sends it.
 function HV.on_pending_ref(_, info_p, _, out_p, stack_p)
     if not S or S.role ~= "client" or not on("world_harvest") then return end
-    local info = get(info_p)
+    local info = util.param(info_p)
     local da = info and ue.try(function() return info[F_ITEMID] end)
     local name = ue.valid(da) and ue.short(da) or nil
     if not name or not HV.SPOT_ITEMS[name] then return end
@@ -3875,7 +3852,7 @@ function HV.on_pending_ref(_, info_p, _, out_p, stack_p)
         local cont = ue.prop(slot, "ContainerMother")
         local cname = ue.str(ue.prop(cont, "ContainerName"))
         if cname == "" then cname = ue.short(cont) end
-        if get(stack_p) == true then
+        if util.param(stack_p) == true then
             s.kind, s.uid = "s", ue.try(HV.gs, ue.prop(slot, "ItemUniqueID"))
             s.where = string.format("onto its stack in %s slot %s", cname, tostring(ue.prop(slot, "SlotIndex")))
         else
@@ -3906,11 +3883,11 @@ function HV.on_try_add(c, _, item_p, count_p, added_p)
         HV.into = nil
         local comp = c and c:get()
         if addr(ue.try(function() return comp:GetOwner() end)) ~= i.k then return end
-        if get(added_p) ~= true then pcall(function() added_p:set(true) end) end
+        if util.param(added_p) ~= true then pcall(function() added_p:set(true) end) end
         return
     end
     if S.role ~= "client" then return end
-    local n = math.floor(num(get(count_p), 0))
+    local n = math.floor(num(util.param(count_p), 0))
     HV.last_add = { name = name, n = n, t = clock() }
     local s = HV.spot
     HV.spot = nil
@@ -3973,8 +3950,8 @@ end
 function HV.on_client_add(c, info_p, _, comp_p)
     if not S or S.role ~= "client" then return end
     local comp = c and c:get()
-    if addr(get(comp_p)) ~= addr(comp) then return end   -- (a world container's item, sdc_containers)
-    local it = get(info_p)
+    if addr(util.param(comp_p)) ~= addr(comp) then return end   -- (a world container's item, sdc_containers)
+    local it = util.param(info_p)
     local name = it and ue.try(function() return ue.short(it[HV.F.INFO][F_ITEMID]) end)
     if not name or not HV.SPOT_ITEMS[name] then return end
     local u = ue.try(function() return HV.gs(it[HV.F.USID]) end)
@@ -3989,14 +3966,14 @@ end
 -- world resource (WSPOT s).
 function HV.on_client_count(c, _, uid_p, count_p)
     if not S or S.role ~= "client" or next(HV.spot_sent) == nil then return end
-    local u = ue.try(function() return HV.gs(get(uid_p)) end)
+    local u = ue.try(function() return HV.gs(util.param(uid_p)) end)
     local t = u and HV.spot_sent[u]
     if not t then return end
     HV.spot_sent[u] = nil
     if clock() - t > HV.SPOT_S then return end
     local shown = HV.shown(c and c:get(), u)
     HV.say(string.format("world: the host counted a world resource onto stack %s: x%s; on this screen %s", u,
-        tostring(get(count_p)), shown and ("yes (" .. shown .. ")") or "NO"), not shown)
+        tostring(util.param(count_p)), shown and ("yes (" .. shown .. ")") or "NO"), not shown)
 end
 
 -- ---------------------------------------------------------------------------
@@ -4020,7 +3997,7 @@ local function on_hit_foliage(c, obj_p, at_p, comp_p, inst_p, hits_p)
             end
         elseif applying == 0 and who and locally_controlled(who) and ue.role(target) ~= ue.ROLE_AUTHORITY then
             -- the host's harvestable: its count is the host's
-            HV.relay(target, HV.vec(get(at_p)), math.floor(num(get(hits_p), 1)))
+            HV.relay(target, HV.vec(util.param(at_p)), math.floor(num(util.param(hits_p), 1)))
         end
         return
     end
@@ -4031,19 +4008,19 @@ local function on_hit_foliage(c, obj_p, at_p, comp_p, inst_p, hits_p)
     local ism = obj(comp_p)
     local ip = path_of(ism)
     if not ip or not level_actor(ue.try(function() return ism:GetOwner() end)) then return end
-    local idx = tonumber(get(inst_p))
+    local idx = tonumber(util.param(inst_p))
     local idx_s = idx and string.format("%d", idx) or ""
     if role == "host" then
         HV.prime_actor(HV.find(ph.kind, ph.loc, ph.t - 0.5))
         if host_record_fol(ip, ph.loc) then
-            Q.all_now("WFOL", pack(ip), loc_str(ph.loc), idx_s)
+            Q.all_now("WFOL", pack(ip), util.loc_str(ph.loc), idx_s)
             M.stats.fol_sent = M.stats.fol_sent + 1
         end
     elseif applying == 0 and who and locally_controlled(who) then
         HV.dress_add(ip, ph.loc)
-        if to_host("WHARV", pack(ip), loc_str(ph.loc), ph.kind, idx_s) then M.stats.harv_requests = M.stats.harv_requests + 1 end
+        if to_host("WHARV", pack(ip), util.loc_str(ph.loc), ph.kind, idx_s) then M.stats.harv_requests = M.stats.harv_requests + 1 end
         local line = string.format("world: own cut of a %s at %s (instance %s): the host's harvestable comes",
-            ph.kind == "r" and "rock" or "tree", loc_str(ph.loc), idx_s)
+            ph.kind == "r" and "rock" or "tree", util.loc_str(ph.loc), idx_s)
         if M.stats.harv_requests <= 5 then log.info("%s", line) else log.debug("%s", line) end
     else
         HV.dress_add(ip, ph.loc)   -- another player's swing seen here: the host's harvestable comes too
@@ -4086,31 +4063,31 @@ end
 local function harv_msg(f, pc)
     if not is_host() or not on("world_harvest") then return end
     local ip = unpack_path(f[1])
-    local loc = parse_loc(f[2])
+    local loc = util.parse_loc(f[2])
     local kind = (f[3] == "r") and "r" or "t"
     local hint = tonumber(f[4])
     if not loc then return end
     local what = kind == "t" and "tree" or "rock"
     local who = ue.short(pc)
     ue.delay("world-harv", HARV_WAIT_MS, function()
-        if fol_seen[ip .. "|" .. loc_str(loc)] then
-            log.debug("world: %s's cut of a %s at %s: the host's own trace cut it already", who, what, loc_str(loc))
+        if fol_seen[ip .. "|" .. util.loc_str(loc)] then
+            log.debug("world: %s's cut of a %s at %s: the host's own trace cut it already", who, what, util.loc_str(loc))
             return
         end
         local ism = find(ip)
         if not ism then
-            log.warn("world: %s cut a %s at %s: its foliage component is not loaded on the host (%s)", who, what, loc_str(loc), ip)
+            log.warn("world: %s cut a %s at %s: its foliage component is not loaded on the host (%s)", who, what, util.loc_str(loc), ip)
             return
         end
         local idx, how = HV.instance(ism, loc, hint)
         if not idx then
-            log.warn("world: %s cut a %s at %s that the host cannot find: %s", who, what, loc_str(loc), tostring(how))
+            log.warn("world: %s cut a %s at %s that the host cannot find: %s", who, what, util.loc_str(loc), tostring(how))
             return
         end
         local ok, made = host_harvest(ism, idx, kind)
         if ok then
             M.stats.harv_host = M.stats.harv_host + 1
-            if host_record_fol(ip, loc) then Q.all_now("WFOL", pack(ip), loc_str(loc), string.format("%d", idx)) end
+            if host_record_fol(ip, loc) then Q.all_now("WFOL", pack(ip), util.loc_str(loc), string.format("%d", idx)) end
             log.info("world: %s cut a %s the host's trace missed: done on the host (%s, instance %d found by %s)",
                 who, what, tostring(made), idx, tostring(how))
         else
@@ -4125,7 +4102,7 @@ local function fol_apply(ip, loc, hint)
     local idx, how = HV.instance(ism, loc, hint)
     if not idx then
         -- normally this machine's own swing removed it already
-        local line = string.format("world: felled instance at %s not removed here (%s)", loc_str(loc), tostring(how))
+        local line = string.format("world: felled instance at %s not removed here (%s)", util.loc_str(loc), tostring(how))
         if M.stats.fol_miss <= 3 then log.info("%s", line) else log.debug("%s", line) end
         return false
     end
@@ -4137,7 +4114,7 @@ end
 -- WFOL|ism|x,y,z|instance index   (host -> clients)
 local function fol_msg(f)
     if S.role ~= "client" or not on("world_harvest") then return end
-    local ip, loc = unpack_path(f[1]), parse_loc(f[2])
+    local ip, loc = unpack_path(f[1]), util.parse_loc(f[2])
     if not loc then return end
     HV.dress_add(ip, loc)
     local hint = tonumber(f[3])
@@ -4149,7 +4126,7 @@ local function fols_msg(f)
     local ip = unpack_path(f[1])
     local n = 0
     for _, s in ipairs(split(f[2], ";")) do
-        local loc = parse_loc(s)
+        local loc = util.parse_loc(s)
         if loc then
             HV.dress_add(ip, loc)
             local r = fol_apply(ip, loc)
@@ -4357,7 +4334,7 @@ end
 
 function RI.key_of(o)
     local l = ue.location(o)
-    return l and (RI.PREFIX .. loc_str(l)) or nil
+    return l and (RI.PREFIX .. util.loc_str(l)) or nil
 end
 
 -- An infestation (or barrel) as named on the wire: its level path, or ~R~x,y,z.
@@ -4375,13 +4352,13 @@ function RI.is_key(k) return type(k) == "string" and k:sub(1, #RI.PREFIX) == RI.
 -- The object a key names here (nil when it is not here / not yet).
 function RI.find(k)
     if not RI.is_key(k) then return find(unpack_path(k)) end
-    local loc = parse_loc(k:sub(#RI.PREFIX + 1))
+    local loc = util.parse_loc(k:sub(#RI.PREFIX + 1))
     if not loc then return nil end
     local best, bestd = nil, RI.MATCH * RI.MATCH
     local function consider(a)
         local l = ue.location(a)
         if l then
-            local d = d2(l, loc)
+            local d = util.dist_sq(l, loc)
             if d <= bestd then best, bestd = a, d end
         end
     end
@@ -4423,7 +4400,7 @@ end
 local function mesh_path(m) return ue.valid(m) and ue.path(m) or "" end
 
 function RI.item(r)
-    return string.format("%s>%s>%s>%s", loc_str(r.loc), r.nm or "", r.dm or "", r.d and "1" or "0")
+    return string.format("%s>%s>%s>%s", util.loc_str(r.loc), r.nm or "", r.dm or "", r.d and "1" or "0")
 end
 
 -- Host: this random nest replicates from now on (the camps' way).
@@ -4448,7 +4425,7 @@ function RI.host_add(a)
     RI.host[key] = r
     M.stats.rinf = M.stats.rinf + 1
     to_clients("WRINF", RI.item(r))
-    log.info("world: random infestation %s at %s replicates to the clients (%s%s)", r.name, loc_str(r.loc),
+    log.info("world: random infestation %s at %s replicates to the clients (%s%s)", r.name, util.loc_str(r.loc),
         r.nm:match("([^%./]+)$") or "default mesh", r.d and ", destroyed" or "")
     return true
 end
@@ -4497,9 +4474,9 @@ function RI.msg(f)
     local n = 0
     for _, e in ipairs(split(f[1], ";")) do
         local ls, nm, dm, d = e:match("^([^>]*)>([^>]*)>([^>]*)>([01])$")
-        local loc = parse_loc(ls)
+        local loc = util.parse_loc(ls)
         if loc then
-            local key = RI.PREFIX .. loc_str(loc)
+            local key = RI.PREFIX .. util.loc_str(loc)
             local r = RI.recs[key] or {}
             r.loc, r.nm, r.dm, r.d, r.t = loc, nm, dm, (d == "1") or r.d == true, clock()
             RI.recs[key] = r
@@ -4512,7 +4489,7 @@ end
 
 -- Client: a WINF for a random nest (destroyed on the host).
 function RI.mark_destroyed(key)
-    local loc = parse_loc(key:sub(#RI.PREFIX + 1))
+    local loc = util.parse_loc(key:sub(#RI.PREFIX + 1))
     if not loc then return end
     local r = RI.recs[key] or { loc = loc, t = clock() }
     r.d = true
@@ -4523,7 +4500,7 @@ end
 function RI.rec_near(l)
     local best, bestd = nil, RI.MATCH * RI.MATCH
     for key, r in pairs(RI.recs) do
-        local d = d2(r.loc, l)
+        local d = util.dist_sq(r.loc, l)
         if d <= bestd then best, bestd = key, d end
     end
     return best
@@ -4580,7 +4557,7 @@ function RI.client_pass(now)
                 if RI.dressed[addr(a) or -1] ~= want then
                     RI.dress(a, key, r)
                     M.stats.rinf_shown = M.stats.rinf_shown + 1
-                    log.info("world: the host's random infestation at %s shown here (%s, %s)", loc_str(l),
+                    log.info("world: the host's random infestation at %s shown here (%s, %s)", util.loc_str(l),
                         tostring((r.nm or ""):match("([^%./]+)$") or "default mesh"), r.d and "destroyed" or "standing")
                 end
             end
@@ -4637,7 +4614,7 @@ end
 -- BP_EventManager.SetBloodMoon(BloodMoon?), post, host.
 function EV.on_blood_moon(c, on_p)
     if not is_host() or not on("world_objects") then return end
-    local v = get(on_p) == true
+    local v = util.param(on_p) == true
     EV.moon = v
     M.stats.moon = M.stats.moon + 1
     to_clients("WBMOON", v and "1" or "0")
@@ -4764,7 +4741,7 @@ end
 
 function EV.where(a)
     local l = ue.try(function() return a:K2_GetActorLocation() end)
-    return l and v3(l) and loc_str(v3(l)) or "?"
+    return l and v3(l) and util.loc_str(v3(l)) or "?"
 end
 
 -- A crate's mesh (it is what falls, rolls and is looted): world location, rotation.
@@ -4783,7 +4760,7 @@ end
 
 function EV.crate_where(a)
     local l = EV.crate_tf(a)
-    return l and loc_str(l) or EV.where(a)
+    return l and util.loc_str(l) or EV.where(a)
 end
 
 -- BP_EventManager.AirdropSpawn (post, host): the next timer is set 1 s later.
@@ -4832,7 +4809,7 @@ end
 
 -- BeginDeferredActorSpawnFromClass by the manager / a plane (host, from on_spawn).
 function EV.on_spawn_by(wcls, class_p)
-    local cls = get(class_p)
+    local cls = util.param(class_p)
     local cname = ue.valid(cls) and ue.short(cls) or ""
     if wcls == "BP_EventManager_C" and cname:find("^AirdropAircraft") then
         EV.ad.plane_t = clock()
@@ -4903,7 +4880,7 @@ function EV.crate_track(a)
     if not c then
         local r = v3(ue.try(function() return a:K2_GetActorLocation() end))
         if not r then return nil end
-        c = { o = a, key = loc_str(r), st = "fall", next = clock() + 3 }
+        c = { o = a, key = util.loc_str(r), st = "fall", next = clock() + 3 }
         EV.crates[p] = c
     end
     return c
@@ -4913,7 +4890,7 @@ end
 function EV.crate_send(c, flag)
     local loc, rot = EV.crate_tf(c.o)
     if not loc then return false end
-    to_clients("WCRATE", c.key, loc_str(loc), string.format("%.1f,%.1f,%.1f", rot.Pitch, rot.Yaw, rot.Roll), flag)
+    to_clients("WCRATE", c.key, util.loc_str(loc), string.format("%.1f,%.1f,%.1f", rot.Pitch, rot.Yaw, rot.Roll), flag)
     c.sent = loc
     M.stats.crate_sent = M.stats.crate_sent + 1
     return true, loc
@@ -4939,18 +4916,18 @@ function EV.crate_pass(now)
         elseif now >= c.next then
             local loc = EV.crate_tf(c.o)
             if loc then
-                local still = c.last ~= nil and d2(loc, c.last) < 9
+                local still = c.last ~= nil and util.dist_sq(loc, c.last) < 9
                 c.last = loc
                 if c.st == "rest" then
                     -- pushed (a zombie, a blast): wait until it stops again
-                    if not still or (c.sent and d2(loc, c.sent) > 400) then c.st, c.next = "land", now + 1
+                    if not still or (c.sent and util.dist_sq(loc, c.sent) > 400) then c.st, c.next = "land", now + 1
                     else c.next = now + 5 end
                 elseif still then
                     -- (a crate without a hit event - in a tree, on a roof - stops too)
                     c.st, c.next = "rest", now + 5
                     local ok = EV.crate_send(c, "s")
                     local line = string.format("airdrop: crate %s settled at %s: its place sent to %d client(s)",
-                        ue.short(c.o), loc_str(loc), #remote_pcs())
+                        ue.short(c.o), util.loc_str(loc), #remote_pcs())
                     if ok and M.stats.crate_sent <= 30 then log.info("%s", line) else log.debug("%s", line) end
                 else
                     c.next = now + (c.st == "fall" and 3 or 1)
@@ -4969,7 +4946,7 @@ function EV.crate_snapshot(pc)
         local loc, rot
         if c then loc, rot = EV.crate_tf(c.o) end
         if loc then
-            items[#items + 1] = table.concat({ c.key, loc_str(loc),
+            items[#items + 1] = table.concat({ c.key, util.loc_str(loc),
                 string.format("%.1f,%.1f,%.1f", rot.Pitch, rot.Yaw, rot.Roll), c.st == "fall" and "f" or "s" }, "!")
         end
     end
@@ -4980,13 +4957,13 @@ end
 
 -- Client: the host's copy of a crate, by its root (the drop point), within 1.5 m.
 function EV.crate_find(key)
-    local k = parse_loc(key)
+    local k = util.parse_loc(key)
     if not k then return nil end
     local best, bd = nil, 150 * 150
     for _, a in ipairs(ue.find_all("Master_AirdropContainer_C")) do
         if ue.valid(a) and ue.role(a) ~= ue.ROLE_AUTHORITY then
             local r = v3(ue.try(function() return a:K2_GetActorLocation() end))
-            local d = r and d2(r, k)
+            local d = r and util.dist_sq(r, k)
             if d and d < bd then best, bd = a, d end
         end
     end
@@ -5010,8 +4987,8 @@ function EV.crate_apply(a, w, why)
     w.path = path_of(a)
     M.stats.crate_snapped = M.stats.crate_snapped + 1
     local line = string.format("airdrop: the host's crate %s placed here as on the host at %s (%s, was %s, %.1f m off)%s%s",
-        ue.short(a), loc_str(w.loc), w.flag == "f" and "falling" or (w.flag == "l" and "landed" or "settled"),
-        was and loc_str(was) or "?", was and math.sqrt(d2(was, w.loc)) / 100 or -1,
+        ue.short(a), util.loc_str(w.loc), w.flag == "f" and "falling" or (w.flag == "l" and "landed" or "settled"),
+        was and util.loc_str(was) or "?", was and math.sqrt(util.dist_sq(was, w.loc)) / 100 or -1,
         w.flag ~= "f" and ", its physics off" or "", why and (" (" .. why .. ")") or "")
     if M.stats.crate_snapped <= 30 then log.info("%s", line) else log.debug("%s", line) end
     return ok
@@ -5030,10 +5007,10 @@ end
 -- join snapshot's list WCRATE|root!mesh!rot!flag;...
 function EV.crate_msg(f)
     if S.role ~= "client" or not on("world_prefabs") then return end
-    if f[2] ~= nil then return EV.crate_one(f[1], parse_loc(f[2]), f[3], f[4]) end
+    if f[2] ~= nil then return EV.crate_one(f[1], util.parse_loc(f[2]), f[3], f[4]) end
     for _, e in ipairs(split(f[1], ";")) do
         local key, loc, rot, flag = e:match("^([^!]+)!([^!]+)!([^!]*)!([lsf])$")
-        if key then EV.crate_one(key, parse_loc(loc), rot, flag) end
+        if key then EV.crate_one(key, util.parse_loc(loc), rot, flag) end
     end
 end
 
@@ -5048,7 +5025,7 @@ function EV.crate_check()
             else
                 local loc = EV.crate_tf(a)
                 local sim = ue.try(function() return m:IsSimulatingPhysics() end) == true
-                if sim or (loc and d2(loc, w.loc) > 400) then EV.crate_apply(a, w, "moved again here") end
+                if sim or (loc and util.dist_sq(loc, w.loc) > 400) then EV.crate_apply(a, w, "moved again here") end
             end
         end
     end
@@ -5165,7 +5142,7 @@ local function on_damage_object(c, dmg_p, causer_p)
         return
     end
     local key = RI.key(o)   -- level path, or ~R~x,y,z for the host's random nest
-    local dmg = num(get(dmg_p), 0)
+    local dmg = num(util.param(dmg_p), 0)
     if key and dmg > 0 then
         if #pending_dmg > 16 then pending_dmg = {} end
         pending_dmg[#pending_dmg + 1] = { key = key, dmg = dmg, t = clock() }
@@ -5352,25 +5329,25 @@ function MN.runtime(p)
 end
 
 function MN.item(e)
-    return string.format("%s>%s>%s", e.c, e.p and pack(e.p) or "", e.loc and loc_str(e.loc) or "")
+    return string.format("%s>%s>%s", e.c, e.p and pack(e.p) or "", e.loc and util.loc_str(e.loc) or "")
 end
 
 function MN.parse(s)
     local c, p, l = tostring(s or ""):match("^([wb])>([^>]*)>([^>]*)$")
     if not c then return nil end
-    local e = { c = c, p = p ~= "" and unpack_path(p) or nil, loc = parse_loc(l) }
+    local e = { c = c, p = p ~= "" and unpack_path(p) or nil, loc = util.parse_loc(l) }
     if not e.p and not e.loc then return nil end
     return e
 end
 
 function MN.label(e)
-    return e.p and (e.p:match("([^%.]+)$") or e.p) or string.format("%s at %s", MN.SHORT[e.c], e.loc and loc_str(e.loc) or "?")
+    return e.p and (e.p:match("([^%.]+)$") or e.p) or string.format("%s at %s", MN.SHORT[e.c], e.loc and util.loc_str(e.loc) or "?")
 end
 
 function MN.same(a, b)
     if a.c ~= b.c then return false end
     if a.p and b.p then return a.p == b.p end
-    return a.loc ~= nil and b.loc ~= nil and d2(a.loc, b.loc) <= MN.MATCH * MN.MATCH
+    return a.loc ~= nil and b.loc ~= nil and util.dist_sq(a.loc, b.loc) <= MN.MATCH * MN.MATCH
 end
 
 -- Client: remember a mine gone off here; true if it already had.
@@ -5418,7 +5395,7 @@ function MN.find(e, unknown)
     for _, a in ipairs(ue.find_all(MN.SHORT[e.c])) do
         local l = MN.live(a, unknown) and ue.location(a) or nil
         if l then
-            local d = d2(l, e.loc)
+            local d = util.dist_sq(l, e.loc)
             if d <= bestd then best, bestd = a, d end
         end
     end
@@ -5510,7 +5487,7 @@ function MN.show(e)
     end
     M.stats.mines_fx = M.stats.mines_fx + 1
     log.info("world: the host's mine %s exploded; its copy is gone here (the host's destroy came first): %s at %s",
-        MN.label(e), MN.effects(e.loc), loc_str(e.loc))
+        MN.label(e), MN.effects(e.loc), util.loc_str(e.loc))
 end
 
 -- WMINE|items (host -> client: shown here; client -> host: set off here too).
@@ -5591,7 +5568,7 @@ function MN.flush()
     end
     M.stats.mines = M.stats.mines + #list
     log.info("world: %d mine(s) exploded on the host (%s%s): WMINE to %d client(s) in %d message(s), %d client(s) beyond %.0f m",
-        #list, MN.label(list[1]), list[1].loc and (" at " .. loc_str(list[1].loc)) or ", place unreadable: by name", #order,
+        #list, MN.label(list[1]), list[1].loc and (" at " .. util.loc_str(list[1].loc)) or ", place unreadable: by name", #order,
         msgs, #pcs - #order, (range + (snd.MARGIN or 500)) / 100)
 end
 
@@ -5609,7 +5586,7 @@ end
 local function on_infest_destroyed(c, _, load_p)
     if not on("world_objects") then return end
     local i = c and c:get()
-    if get(load_p) == true then return end
+    if util.param(load_p) == true then return end
     local key = RI.key(i)   -- level path, or ~R~x,y,z for a random nest
     if not key then return end
     if S.role == "client" then
@@ -5720,7 +5697,7 @@ function IX.share(i, key)
     local r2 = IX.radius_cm() ^ 2
     local function near(pawn)
         local l = ue.location(pawn)
-        return at ~= nil and l ~= nil and d2(l, at) <= r2
+        return at ~= nil and l ~= nil and util.dist_sq(l, at) <= r2
     end
     local names = {}
     if fin and near(ue.local_pawn()) then
@@ -5918,8 +5895,8 @@ function IX.wave_target(wco, a)
         local pawn = nil
         if h.pc == false then pawn = ue.local_pawn() elseif remote_pc(h.pc) then pawn = ue.pawn_of(h.pc) end
         local l = pawn and not ctx.is_dead_player(pawn) and ue.location(pawn)
-        if l and d2(l, at) <= IX.WAVE_HITTER_CM * IX.WAVE_HITTER_CM then
-            IX.wave_note(wco, pawn, "the last to hit it", math.sqrt(d2(l, at)))
+        if l and util.dist_sq(l, at) <= IX.WAVE_HITTER_CM * IX.WAVE_HITTER_CM then
+            IX.wave_note(wco, pawn, "the last to hit it", math.sqrt(util.dist_sq(l, at)))
             return h.pc
         end
     end
@@ -6077,15 +6054,15 @@ function MV.finish(key, who)
     local l, r = ue.location(bld), MV.rot_of(bld)
     if not l then return false end
     local turned = r and mv.rot and math.abs((r.Yaw - mv.rot.Yaw + 180) % 360 - 180) > 0.5
-    if d2(l, mv.old) < 1 and not turned then return false end   -- not moved: a new building
+    if util.dist_sq(l, mv.old) < 1 and not turned then return false end   -- not moved: a new building
     MV.moving[key] = nil
     pcall(function() bld:ForceNetUpdate() end)
     local rs = r and string.format("%.2f,%.2f,%.2f", r.Pitch, r.Yaw, r.Roll) or ""
     local ls = string.format("%.1f,%.1f,%.1f", l.X, l.Y, l.Z)
-    Q.all_now("WMOVE", mv.cls, loc_str(mv.old), ls, rs)
+    Q.all_now("WMOVE", mv.cls, util.loc_str(mv.old), ls, rs)
     M.stats.moves = M.stats.moves + 1
     log.info("world: %s moved %s from %s to %s (yaw %.0f): it replicates its movement, WMOVE to %d client(s)",
-        who, mv.name, loc_str(mv.old), loc_str(l), r and r.Yaw or 0, #remote_pcs())
+        who, mv.name, util.loc_str(mv.old), util.loc_str(l), r and r.Yaw or 0, #remote_pcs())
     return true
 end
 
@@ -6098,21 +6075,21 @@ function MV.apply(cls, m)
         if ue.valid(a) then
             local l = ue.location(a)
             if l then
-                if d2(l, m.new) < 25 then there = true end
-                local d = d2(l, m.old)
+                if util.dist_sq(l, m.new) < 25 then there = true end
+                local d = util.dist_sq(l, m.old)
                 if d < bestd then best, bestd = a, d end
             end
         end
     end
     if there then
-        log.info("world: moved %s already stands at %s here (its movement replicated)", cls, loc_str(m.new))
+        log.info("world: moved %s already stands at %s here (its movement replicated)", cls, util.loc_str(m.new))
         return true
     end
     if not best then return false end
     local rot = m.rot or MV.rot_of(best) or { Pitch = 0, Yaw = 0, Roll = 0 }
     local ok = apply(function() best:K2_SetActorLocationAndRotation(m.new, rot, false, {}, true) end)
     M.stats.moves_applied = M.stats.moves_applied + 1
-    log.info("world: %s moved here from %s to %s as on the host%s", ue.short(best), loc_str(m.old), loc_str(m.new),
+    log.info("world: %s moved here from %s to %s as on the host%s", ue.short(best), util.loc_str(m.old), util.loc_str(m.new),
         ok and "" or " - FAILED")
     return true
 end
@@ -6120,11 +6097,11 @@ end
 -- WMOVE|class|old x,y,z|new x,y,z|pitch,yaw,roll   (host -> clients)
 function MV.move_msg(f)
     if S.role ~= "client" or not on("world_build") then return end
-    local cls, old, new = f[1], parse_loc(f[2]), parse_loc(f[3])
+    local cls, old, new = f[1], util.parse_loc(f[2]), util.parse_loc(f[3])
     if type(cls) ~= "string" or cls == "" or not old or not new then return end
     local m = { old = old, new = new, rot = MV.parse_rot(f[4]) }
     if not MV.apply(cls, m) then
-        log.info("world: moved %s not here near %s yet: retried", cls, loc_str(old))
+        log.info("world: moved %s not here near %s yet: retried", cls, util.loc_str(old))
         later("move", cls, m, 20)
     end
 end
@@ -6201,7 +6178,7 @@ local function ground_take_ask(pr)
     local loc = ue.location(pr)
     if not loc then return end
     gt_at[k] = now
-    if net.send_to_host("GTAKE", ue.class_name(pr), loc_str(loc), ue.path(da)) then
+    if net.send_to_host("GTAKE", ue.class_name(pr), util.loc_str(loc), ue.path(da)) then
         M.stats.ground_take_sent = M.stats.ground_take_sent + 1
     end
 end
@@ -6342,7 +6319,7 @@ end
 -- (PF.stop_volume): a blocked spawn alone left its loop running for good.
 function PF.on_spawn_ai(_, wco_p, class_p)
     if not wco_p or not class_p or not on("world_prefabs") then return end
-    local wco = get(wco_p)
+    local wco = util.param(wco_p)
     if not ue.valid(wco) or not ue.class_name(wco):find("^BP_AISpawningVolume_") then return end
     -- a camp's own volume (child actor, runtime); placed ones are the AI modules'
     if not ue.is_runtime_spawned(wco) or not PF.world_is_client(wco) then return end
@@ -6620,7 +6597,7 @@ function PF.on_camp_timer(c)
     PF.camps[p] = { loc = l, r = r, name = ue.short(sp), paid = {} }
     PF.ncamps = PF.ncamps + 1
     local line = string.format("world: camp of %s at %s: its discovery XP goes to every player who comes within %.0f m",
-        ue.short(sp), loc_str(l), r / 100)
+        ue.short(sp), util.loc_str(l), r / 100)
     if PF.ncamps <= 8 then log.info("%s", line) else log.debug("%s", line) end
 end
 
@@ -6659,7 +6636,7 @@ function PF.camp_pass()
         if e.remote then
             local who, sk = nil, nil
             for p, cp in pairs(PF.camps) do
-                local d = d2(e.loc, cp.loc)
+                local d = util.dist_sq(e.loc, cp.loc)
                 if d < cp.r * cp.r then
                     if not who then who, sk = PF.player_key(e.pc) end
                     if not PF.camp_paid(cp, who, sk, e.pc) then
@@ -6895,8 +6872,8 @@ function LK.set_text(tb, s) tb:SetText(FText(s)) end
 function LK.on_amount(c, n_p)
     if S.role ~= "client" or not on("world_containers") then return end
     local n = LK.count()
-    if type(get(n_p)) == "number" then pcall(function() n_p:set(n) end) end
-    LK.show(get(c), n)
+    if type(util.param(n_p)) == "number" then pcall(function() n_p:set(n) end) end
+    LK.show(util.param(c), n)
 end
 
 -- LockpickUI.BreakLockpick (post, client; its timer every 0.1 s of a wrong
@@ -6992,10 +6969,10 @@ function LK.on_dur(c, uid_p, minus_p, destroy_p)
     local comp = c and c:get()
     local owner = comp and ue.try(function() return comp:GetOwner() end)
     if not owner or not locally_controlled(owner) then return end
-    local u = guid_str(get(uid_p))
-    local m = num(get(minus_p), 0)
+    local u = guid_str(util.param(uid_p))
+    local m = num(util.param(minus_p), 0)
     if u == "" or m <= 0 then return end
-    LK.dur = { u = u, m = m, destroy = get(destroy_p) == true, t = clock() }
+    LK.dur = { u = u, m = m, destroy = util.param(destroy_p) == true, t = clock() }
 end
 
 -- BP_LockedDoor.FindCrowbar / BP_MASTER_ToolRequiredContainer.FindItem /
@@ -7113,7 +7090,7 @@ function LK.keypad_made(d, ch)
     if ue.prop(d, "OpenedInThisInstance?") == true then return false end
     local dl, cl = ue.location(d), ue.location(ch)
     if not (dl and cl) then return true end
-    if d2(dl, cl) >= 500 * 500 then return false end
+    if util.dist_sq(dl, cl) >= 500 * 500 then return false end
     local fw = v3(ue.try(function() return d:GetActorForwardVector() end))
     if not fw then return true end
     return (cl.X - dl.X) * fw.X + (cl.Y - dl.Y) * fw.Y + (cl.Z - dl.Z) * fw.Z >= 0
@@ -7127,7 +7104,7 @@ end
 function LK.on_keypad_server(c, _, by_p)
     if not is_host() or not on("world_doors") then return end
     local d = c and c:get()
-    local ch = get(by_p)
+    local ch = util.param(by_p)
     local pc = player_of_character(ch)
     if not pc or not level_actor(d) then return end
     local closed = 0
@@ -7269,10 +7246,10 @@ function LK.aim_who(wco, a)
     end
     local pawn = ue.pawn_of(e.pc)
     local pl, ol = ue.location(pawn), ue.location(wco)
-    if not pl or not ol or d2(pl, ol) > LK.AIM_CM * LK.AIM_CM then return nil end
+    if not pl or not ol or util.dist_sq(pl, ol) > LK.AIM_CM * LK.AIM_CM then return nil end
     -- (the host standing nearer to it: the host's own use)
     local hl = ue.location(ue.local_pawn())
-    if hl and d2(hl, ol) < d2(pl, ol) then return nil end
+    if hl and util.dist_sq(hl, ol) < util.dist_sq(pl, ol) then return nil end
     LK.redir[a] = clock()
     M.stats.scopes = M.stats.scopes + 1
     return e.pc
@@ -7287,7 +7264,7 @@ end
 -- check did for a remote player goes to that player.
 function LK.on_scan(c, actor_p)
     local s = c and c:get()
-    local pc = player_of_character(get(actor_p))
+    local pc = player_of_character(util.param(actor_p))
     if not pc or not level_actor(s) then return end
     local p = path_of(s)
     if ue.prop(s, "Unlocked?") ~= true and ue.prop(s, "KeycardRequired?") == true then
@@ -7311,7 +7288,7 @@ end
 -- asked for player 0: keycard door @3219-3810, hangar door @2499-3090).
 function LK.on_kdoor_mc(d, actor_p)
     if not PW.is_card_door(d) then return end
-    local pc = player_of_character(get(actor_p))
+    local pc = player_of_character(util.param(actor_p))
     local p = path_of(d)
     if not pc or not p or not LK.redirected(d) then return end
     Q.now(pc, "WPXP", pack(p), "200", "1")
@@ -7973,7 +7950,7 @@ end
 -- Test access (mock harness).
 M._t = {
     hooks = HOOKS, kind_of_class = kind_of_class, pack = pack, unpack = unpack_path,
-    parse_loc = parse_loc, parse_guid = parse_guid, split = split, send_list = send_list,
+    parse_loc = util.parse_loc, parse_guid = parse_guid, split = split, send_list = send_list,
     hitters = function() return hitters end, pending = function() return pending end,
     fol_removed = function() return fol_removed end, resolver = resolver,
     on_open_container = on_open_container, loot_msg = loot_msg, loots_msg = loots_msg,

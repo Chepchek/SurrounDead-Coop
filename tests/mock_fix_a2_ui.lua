@@ -183,7 +183,7 @@ for _, k in ipairs({ "f_name", "steam_later", "steam_off", "steam_no_steam", "st
 end
 ok(i18n.TOAST_EXACT["Мод включил серверную часть Steam. Перезапустите игру через Steam один раз и снова откройте мир для друзей."] == nil,
     "unused Steam toast translation removed")
-ok(log.TEXT.you_died == nil and i18n.SAY_CLASS.you_died == nil and i18n.SAY.en.you_died == nil, "you_died removed")
+ok(log.TEXT.you_died == nil and i18n.SAY.en.you_died == nil, "you_died removed")
 for _, k in ipairs({ "btn_looks_new", "char_made", "char_made_named", "char_sex_female", "char_sex_male", "char_none", "char_off" }) do
     ok(i18n.STR.ru[k] ~= nil and i18n.STR.en[k] ~= nil, "new string RU + EN: " .. k)
 end

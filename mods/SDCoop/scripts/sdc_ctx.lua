@@ -84,7 +84,7 @@ local function fast_addr(o)
     return nil
 end
 
--- [PERF] "ctx:" (sdc_perf.report, sdcoop_bench): where the hooks' time goes.
+-- [PERF] "ctx:" (sdc_perf.report): where the hooks' time goes.
 -- Counters, every player_for cache miss and every redirect timed whole, and
 -- the reading of the context object and its address (2 engine calls: the
 -- part no Lua change can remove) timed on every 4th call.
@@ -861,13 +861,6 @@ function M.tick_client(on)
     end
     M.client_mode = on
     M.active = on
-end
-
--- sdcoop_bench floor (sdc_bench): the player-0 hooks registered without a
--- remote player (they stay registered, inactive, as after any co-op game).
-function M.install_hooks()
-    install()
-    return #hooks
 end
 
 -- [PERF] "ctx:" for the window since the last call (sdc_perf.report), or nil

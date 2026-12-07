@@ -77,6 +77,7 @@
 -- wallet, a med bag) are dropped at the player's feet by sdc_place's rescue.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local ctx = require("sdc_ctx")
@@ -149,23 +150,8 @@ local GAIN_WINDOW = 6           -- s around a use request in which the host acce
 local GAIN_MAX = 12             -- items one use may give (a loot box gives several)
 local STALE_PENDING = 20        -- s a pending slot may wait for the host before it is removed
 
--- "A:B:C:D" of an FGuid (BP struct). Shared with sdc_items / sdc_damage /
--- sdc_dialogue; raises on a value that is not a GUID.
-local function guid_str(g)
-    return string.format("%d:%d:%d:%d", g.A, g.B, g.C, g.D)
-end
-M.guid_str = guid_str
-
 local function guid_tbl(g)
     return { A = g.A, B = g.B, C = g.C, D = g.D }
-end
-
--- "A:B:C:D" -> FGuid table (integers), nil when it is not one.
-local function guid_of(s)
-    local a, b, c, d = tostring(s or ""):match("^(%-?%d+):(%-?%d+):(%-?%d+):(%-?%d+)$")
-    if not a then return nil end
-    return { A = math.tointeger(tonumber(a)), B = math.tointeger(tonumber(b)), C = math.tointeger(tonumber(c)),
-             D = math.tointeger(tonumber(d)) }
 end
 
 -- Items a use gives, where the client's screen put them (one table: the main
@@ -206,16 +192,7 @@ local function item_name(da)
     return (ue.short(da):gsub("^DA_", ""))
 end
 
--- A hook parameter's value, nil when it cannot be read (no closure per
--- call). Shared with sdc_quests / sdc_dialogue / sdc_throw.
 local function p_get(p) return p:get() end
-local function param(p)
-    if p == nil then return nil end
-    local ok, v = pcall(p_get, p)
-    if ok then return v end
-    return nil
-end
-M.param = param
 
 -- Array (param value or property) -> Lua list of element values.
 local function list_of(arr)
@@ -379,9 +356,9 @@ end
 
 local function rd_dur(info) return info[F_DUR].X end
 local function rd_index(item) return item[F_INDEX] end
-local function rd_cuid(cont) return guid_str(cont[F_CONT_UID]) end
+local function rd_cuid(cont) return util.guid_str(cont[F_CONT_UID]) end
 local function sub_cb(_, s)
-    if W.sub == nil then W.sub = guid_str(s:get()[F_SUB_ID]) end
+    if W.sub == nil then W.sub = util.guid_str(s:get()[F_SUB_ID]) end
     return true   -- only the first one is used (UE4SS stops a ForEach on true)
 end
 local function rd_sub(item) item[F_SUBS]:ForEach(sub_cb) end
@@ -468,7 +445,7 @@ end
 local eq_list = nil
 local function eq_cb(k, v)
     local key, val = k:get(), v:get()
-    eq_list[#eq_list + 1] = { tag = ue.str(key.TagName), g = guid_str(val) }
+    eq_list[#eq_list + 1] = { tag = ue.str(key.TagName), g = util.guid_str(val) }
 end
 local function rd_equipment(helper) helper.EquipmentUIDs:ForEach(eq_cb) end
 
@@ -514,12 +491,12 @@ local function scan_container(w, out, depth, seen, grids, want)
     if not k or seen[k] then return end
     seen[k] = true
     if grids then
-        local g = ue.try(function() return guid_str(ue.prop(w, "ContainerID")) end)
+        local g = ue.try(function() return util.guid_str(ue.prop(w, "ContainerID")) end)
         if g and g ~= "0:0:0:0" then grids[g] = true end
     end
     for _, slot in ipairs(list_of(ue.prop(w, "ArrayOfItems"))) do
         if ue.valid(slot) then
-            local ok, uid = pcall(function() return guid_str(slot.ItemUniqueID) end)
+            local ok, uid = pcall(function() return util.guid_str(slot.ItemUniqueID) end)
             if ok and uid ~= "0:0:0:0" and not out[uid] and (not want or want[uid]) then
                 out[uid] = { n = ue.prop(slot, "ItemCount"), name = item_name(ue.prop(slot, "JigDataAsset")),
                              da = ue.prop(slot, "JigDataAsset"), slot = slot, where = ue.try(slot_where, slot, w) or "?" }
@@ -681,16 +658,16 @@ local function on_pending_ref(c, _, _, out_p, stack_p)
     local a = gate.armed
     gate.armed = nil
     local own = own_jig_comp(c)
-    local reserved = param(out_p)
-    if ue.valid(reserved) and param(stack_p) ~= true then
-        local u = ue.try(function() return guid_str(reserved.ItemUniqueID) end)
+    local reserved = util.param(out_p)
+    if ue.valid(reserved) and util.param(stack_p) ~= true then
+        local u = ue.try(function() return util.guid_str(reserved.ItemUniqueID) end)
         if u then placeholders[u] = now end
     end
     -- (another component: a station's own inventory, from its single-player code)
     if not own or not a or now - a.at > SAME_CLICK then
         if own then gate.local_add = now end
-        local slot = param(out_p)
-        gate.local_slot = { slot = ue.valid(slot) and slot or nil, stack = param(stack_p) == true, at = now }
+        local slot = util.param(out_p)
+        gate.local_slot = { slot = ue.valid(slot) and slot or nil, stack = util.param(stack_p) == true, at = now }
         if not ue.valid(slot) then gate.local_drop = now end
         return
     end
@@ -718,7 +695,7 @@ local function ghost_components(w)
     local me = ue.local_pawn()
     local want, us = { left = 0 }, {}
     for i, g in ipairs(uids) do
-        local u = ue.try(guid_str, g)
+        local u = ue.try(util.guid_str, g)
         us[i] = u or false
         if u and not want[u] then want[u] = true; want.left = want.left + 1 end
     end
@@ -743,7 +720,7 @@ local function on_check_ingredients(ui, c, proceed_p)
     local k = addr(w)
     if not k then return end
     widgets[k] = { w = w, ui = ui, at = os.clock() }
-    if param(proceed_p) ~= true then return end
+    if util.param(proceed_p) ~= true then return end
     -- the inventory is being resynced (a slot held another item): the screen
     -- cannot say what the components are, so no request goes out
     if os.clock() < craft_pause_until then
@@ -804,8 +781,8 @@ local function on_craft_answer(c, _, added_p, ok_p, uids_p, counts_p)
     if S.role ~= "client" then return end
     local comp = own_jig_comp(c)
     if not comp then return end
-    local success = param(ok_p) == true
-    local added = param(added_p)
+    local success = util.param(ok_p) == true
+    local added = util.param(added_p)
     local item = added and ue.try(function() return item_name(added[F_INFO][F_ITEMID]) end) or "?"
     local count = added and ue.try(function() return added[F_INFO][F_COUNT] end)
     -- the game's own local add (JigTryAddItemSomewhere on this machine)
@@ -819,19 +796,19 @@ local function on_craft_answer(c, _, added_p, ok_p, uids_p, counts_p)
         return
     end
     M.stats.crafts_answered = M.stats.crafts_answered + 1
-    local uids = list_of(param(uids_p))
-    local counts = list_of(param(counts_p))
+    local uids = list_of(util.param(uids_p))
+    local counts = list_of(util.param(counts_p))
     -- only the answer's components and the added item are looked up (one property per slot)
     local want = { left = 0 }
     local function want_uid(u)
         if u and not want[u] then want[u] = true; want.left = want.left + 1 end
     end
-    for _, g in ipairs(uids) do want_uid(ue.try(function() return guid_str(g) end)) end
-    want_uid(added and ue.try(function() return guid_str(added[F_USID]) end))
+    for _, g in ipairs(uids) do want_uid(ue.try(function() return util.guid_str(g) end)) end
+    want_uid(added and ue.try(function() return util.guid_str(added[F_USID]) end))
     local view = client_view(comp, nil, want)
     local parts, wrong = {}, 0
     for i, g in ipairs(uids) do
-        local u = ue.try(function() return guid_str(g) end) or "?"
+        local u = ue.try(function() return util.guid_str(g) end) or "?"
         local want = counts[i]
         local have = view[u]
         local shown = have and have.n or 0
@@ -857,7 +834,7 @@ local function on_craft_answer(c, _, added_p, ok_p, uids_p, counts_p)
     -- under the UID of item B, and dropping / using "A" acts on B. The slot
     -- goes and the host sends the real item again (RESEND).
     local added_da = added and ue.try(function() return added[F_INFO][F_ITEMID] end)
-    local added_u = added and ue.try(function() return guid_str(added[F_USID]) end)
+    local added_u = added and ue.try(function() return util.guid_str(added[F_USID]) end)
     local resynced = false
     if success and ue.valid(added_da) and added_u and added_u ~= "0:0:0:0" then
         local e = view[added_u] or client_view(comp, nil, { [added_u] = true, left = 1 })[added_u]
@@ -916,12 +893,12 @@ local function spot_of(ls)
     if not ls then return "?", "", "" end
     local slot = ls.slot
     if ls.stack then
-        local u = slot and ue.try(function() return guid_str(slot.ItemUniqueID) end)
+        local u = slot and ue.try(function() return util.guid_str(slot.ItemUniqueID) end)
         if u and u ~= "0:0:0:0" then return "s", u, "" end
         return "?", "", ""
     end
     if not slot then return "n", "", "" end
-    local g = ue.try(function() return guid_str(ue.prop(ue.prop(slot, "ContainerMother"), "ContainerID")) end)
+    local g = ue.try(function() return util.guid_str(ue.prop(ue.prop(slot, "ContainerMother"), "ContainerID")) end)
     if not g or g == "0:0:0:0" then return "?", "", "" end
     return "c", g, tostring(ue.prop(slot, "SlotIndex") or "")
 end
@@ -967,8 +944,8 @@ local function on_local_add(c, _, item_p, count_p)
     local ls = gate.local_slot
     gate.local_slot = nil
     if ls and now - ls.at > SAME_CALL then ls = nil end
-    local da = param(item_p)
-    local count = math.floor(tonumber(param(count_p)) or 0)
+    local da = util.param(item_p)
+    local count = math.floor(tonumber(util.param(count_p)) or 0)
     if not ue.valid(da) or count <= 0 then return end
     local comp = own_jig_comp(c)
     if not comp then
@@ -1031,15 +1008,15 @@ end
 local function on_client_add(c, info_p, _, comp_p, pending_p)
     if S.role ~= "client" then return end
     local comp = own_jig_comp(c)
-    if not comp or addr(param(comp_p)) ~= addr(comp) then return end
-    local pend = ue.try(function() return guid_str(param(pending_p)) end)
+    if not comp or addr(util.param(comp_p)) ~= addr(comp) then return end
+    local pend = ue.try(function() return util.guid_str(util.param(pending_p)) end)
     if pend and pend ~= "0:0:0:0" then return end
-    local it = param(info_p)
-    local u = it and ue.try(function() return guid_str(it[F_USID]) end)
+    local it = util.param(info_p)
+    local u = it and ue.try(function() return util.guid_str(it[F_USID]) end)
     if not u or u == "0:0:0:0" then return end
     local name = ue.try(function() return item_name(it[F_INFO][F_ITEMID]) end) or "?"
     local n = ue.try(function() return it[F_INFO][F_COUNT] end)
-    local mother = ue.try(function() return guid_str(it[F_MOTHER]) end) or "?"
+    local mother = ue.try(function() return util.guid_str(it[F_MOTHER]) end) or "?"
     local slot_i = ue.try(function() return it[F_SLOT] end)
     local now = os.clock()
     -- the item the host sent again is here: the screen is in step again and
@@ -1091,9 +1068,9 @@ end
 local dur_sent = 0
 local function on_client_set_dur(c, uid_p, dur_p, updated_p)
     if S.role ~= "client" or cfg.get("client_durability_from_host") == false then return end
-    if param(updated_p) == true or not own_jig_comp(c) then return end
-    local u = ue.try(function() return guid_str(param(uid_p)) end)
-    local x = ue.try(function() return tonumber(param(dur_p).X) end)
+    if util.param(updated_p) == true or not own_jig_comp(c) then return end
+    local u = ue.try(function() return util.guid_str(util.param(uid_p)) end)
+    local x = ue.try(function() return tonumber(util.param(dur_p).X) end)
     if not u or not x then return end
     net.send_to_host("SETDUR", wire.uid_enc(u), wire.num(x, 3))
     pcall(function() updated_p:set(true) end)
@@ -1109,7 +1086,7 @@ end
 -- drop made - its only proof that the item lies on the ground.
 local function on_local_drop(c, _, _, actor_p)
     if S.role == "host" then
-        if place.dropping then place.note_drop(param(actor_p)) end
+        if place.dropping then place.note_drop(util.param(actor_p)) end
         return
     end
     if S.role ~= "client" or os.clock() - gate.local_drop > SAME_CALL then return end
@@ -1117,7 +1094,7 @@ local function on_local_drop(c, _, _, actor_p)
     local pawn = c and c:get()
     if not is_player_character(pawn) or not is_locally_controlled(pawn) then return end
     if cfg.get("item_gains_from_host") == false then return end
-    local a = param(actor_p)
+    local a = util.param(actor_p)
     if not ue.valid(a) or ue.role(a) ~= ue.ROLE_AUTHORITY then return end
     local name = ue.short(a)
     pcall(function() a:K2_DestroyActor() end)
@@ -1138,7 +1115,7 @@ local function check_stale_pending(now)
     local live = {}
     for _, slot in ipairs(list_of(ue.prop(comp, "PendingRequests"))) do
         if ue.valid(slot) then
-            local u = ue.try(function() return guid_str(slot.ItemUniqueID) end)
+            local u = ue.try(function() return util.guid_str(slot.ItemUniqueID) end)
             if u then
                 live[u] = true
                 local e = pending_seen[u]
@@ -1208,11 +1185,11 @@ local function on_craft_request(c, station_p, index_p, uids_p)
     local before = k and ledger[k]
     local after = server_items(comp)
     if k then ledger[k] = after end
-    local station = param(station_p)
-    local uids = list_of(param(uids_p))
+    local station = util.param(station_p)
+    local uids = list_of(util.param(uids_p))
     local parts, known, consumed = {}, 0, 0
     for _, g in ipairs(uids) do
-        local u = ue.try(function() return guid_str(g) end) or "?"
+        local u = ue.try(function() return util.guid_str(g) end) or "?"
         local pre = before and before[u]
         local post = after[u]
         if pre then known = known + 1 end
@@ -1237,7 +1214,7 @@ local function on_craft_request(c, station_p, index_p, uids_p)
     local where = unresolved and "a station the host does not have (the player's recipe list was used)"
         or ue.class_name(owner_of(station))
     local line = string.format("consume: %s crafted at %s (recipe %s): %d component(s) [%s], new: %s",
-        ue.short(owner), where, tostring(param(index_p)), #uids, table.concat(parts, "; "),
+        ue.short(owner), where, tostring(util.param(index_p)), #uids, table.concat(parts, "; "),
         #new > 0 and table.concat(new, ", ") or "none")
     if unresolved and before and consumed == 0 and #outputs > 0 and cfg.get("craft_needs_components") ~= false then
         local back = {}
@@ -1291,7 +1268,7 @@ local function on_inventory_rpc(c, ...)
     if S.role ~= "host" then return end
     renew_ledger(c and c:get())
     for i = 1, select("#", ...) do
-        local v = param((select(i, ...)))
+        local v = util.param((select(i, ...)))
         if type(v) == "userdata" and ue.valid(v) and ue.class_name(v):find("JigComponent", 1, true) then renew_ledger(v) end
     end
 end
@@ -1339,7 +1316,7 @@ local function on_consume_item(c, info_p)
     if S.role ~= "host" then return end
     local pawn = c and c:get()
     if not ue.valid(pawn) then return end
-    local info = param(info_p)
+    local info = util.param(info_p)
     local da = info and ue.try(function() return info[F_ITEMID] end)
     last_ci = { at = os.clock(), pawn = addr(pawn), name = ue.short(pawn), item = item_name(da) }
     if not is_remote_character(pawn) or not ue.valid(da) then return end
@@ -1439,13 +1416,13 @@ function GAIN.walk(comp, only)
     local ok, err = pcall(function()
         comp.MainJigContainers:ForEach(function(_, c)
             local cont = c:get()
-            local gu = guid_str(cont[F_CONT_UID])
+            local gu = util.guid_str(cont[F_CONT_UID])
             grids[gu] = true
             if only and not only[gu] then return end
             cont[F_ITEMS]:ForEach(function(_, e)
                 local item = e:get()
                 local info = item[F_INFO]
-                items[#items + 1] = { item = item, uid = guid_str(item[F_USID]), grid = gu, slot = item[F_SLOT],
+                items[#items + 1] = { item = item, uid = util.guid_str(item[F_USID]), grid = gu, slot = item[F_SLOT],
                                       n = math.floor(tonumber(info[F_COUNT]) or 0), name = item_name(info[F_ITEMID]) }
             end)
         end)
@@ -1457,7 +1434,7 @@ end
 function GAIN.subs(item)
     local out = {}
     pcall(function()
-        item[F_SUBS]:ForEach(function(_, s) out[#out + 1] = guid_str(s:get()[F_SUB_ID]) end)
+        item[F_SUBS]:ForEach(function(_, s) out[#out + 1] = util.guid_str(s:get()[F_SUB_ID]) end)
     end)
     return out
 end
@@ -1501,7 +1478,7 @@ function GAIN.onto_stack(comp, da, n, u)
     if want > max then
         return nil, string.format("its stack %s is full here (%d + %d > %d)", u, st.n, n, max), st.grid
     end
-    local g = guid_of(u)
+    local g = util.guid_of(u)
     -- (ItemUID, NewCount: OldCount is a local of the function)
     local ok, err = pcall(function() comp:ServerUpdateCountByUID(g, want) end)
     local now_n = nil
@@ -1542,7 +1519,7 @@ end
 -- when it was added but could not be told: never a second copy), or nil and
 -- why not.
 function GAIN.into_grid(comp, da, n, grid, atts)
-    local g = guid_of(grid)
+    local g = util.guid_of(grid)
     if not g then return nil, "no grid in its world" end
     local want = { [grid] = true }
     local before, grids, read = GAIN.walk(comp, want)
@@ -1570,7 +1547,7 @@ function GAIN.into_grid(comp, da, n, grid, atts)
         local id = ue.try(function() return a[A_ID] end)
         local an = math.max(1, math.floor(tonumber(ue.try(function() return a[A_MIN] end)) or 1))
         local idx = math.floor(tonumber(ue.try(function() return a[A_INDEX] end)) or 0)
-        local sg = guid_of(subs[idx + 1])
+        local sg = util.guid_of(subs[idx + 1])
         if not ue.valid(id) then
             parts[#parts + 1] = "?: no item"
         elseif not sg then
@@ -1646,12 +1623,12 @@ function GAIN.last_way(pawn, comp, da, count)
     end)
     place.drop_failed(da)
     if ok and added.Added == true then
-        local grid = ue.try(function() return guid_str(to.AddedToUID or to) end) or "?"
+        local grid = ue.try(function() return util.guid_str(to.AddedToUID or to) end) or "?"
         -- in a grid its window refuses: hidden there, and its kind cannot be
         -- dropped now (the drop just failed) - the player is told so
         if place.grid_refuses(comp, grid, da) then
             place.tell(ue.prop(pawn, "Controller"), ue.path(da), count, place.owner_path(comp, grid), "stuck",
-                ue.try(function() return guid_str(uid.ItemUID or uid) end))
+                ue.try(function() return util.guid_str(uid.ItemUID or uid) end))
             return "added by the plugin's add into grid " .. grid .. ", whose window does not show it; the player was told"
         end
         return "added by the plugin's add into grid " .. grid
@@ -1726,7 +1703,7 @@ local function on_lost_msg(f, pc)
     if not is_remote_character(pawn) then return end
     local comp = ue.prop(pawn, "BP_JigMultiplayer")
     local u = wire.uid_dec(f[1]) or ""
-    local g = guid_of(u)
+    local g = util.guid_of(u)
     if not ue.valid(comp) or not g or u == "0:0:0:0" then return end
     local key = tostring(addr(pawn)) .. "|" .. u
     local now = os.clock()
@@ -1799,7 +1776,7 @@ local function on_resend_msg(f, pc)
             c:get()[F_ITEMS]:ForEach(function(_, it)
                 if not found then
                     local item = it:get()
-                    if guid_str(item[F_USID]) == u then found = item end
+                    if util.guid_str(item[F_USID]) == u then found = item end
                 end
             end)
         end)
@@ -1823,7 +1800,7 @@ function M.host_drop_report(c, uid_p, count_p, target_p)
     if not ue.valid(comp) then return end
     local owner = owner_of(comp)
     if not is_remote_character(owner) then return end
-    local target = param(target_p)
+    local target = util.param(target_p)
     if not ue.valid(target) then target = comp end
     local k = addr(target)
     walking.touch(target)
@@ -1831,16 +1808,16 @@ function M.host_drop_report(c, uid_p, count_p, target_p)
     local before = k and ledger[k]
     local after = server_items(target)
     if before then ledger[k] = after end
-    local u = ue.try(function() return guid_str(param(uid_p)) end) or "?"
+    local u = ue.try(function() return util.guid_str(util.param(uid_p)) end) or "?"
     local pre, post = before and before[u], after[u]
     if before and not pre then
         log.warn("consume: %s asked to drop uid %s x%s, which is not in their inventory here: nothing dropped",
-            ue.short(owner), u, tostring(param(count_p)))
+            ue.short(owner), u, tostring(util.param(count_p)))
         return
     end
     drops_logged = drops_logged + 1
     local line = string.format("consume: %s dropped %s x%s (uid %s: %s here before, %s after)", ue.short(owner),
-        (pre and pre.id) or (post and post.id) or "?", tostring(param(count_p)), u, pre and tostring(pre.n) or "?",
+        (pre and pre.id) or (post and post.id) or "?", tostring(util.param(count_p)), u, pre and tostring(pre.n) or "?",
         post and tostring(post.n) or "none")
     if drops_logged <= 30 then log.info("%s", line) else log.debug("%s", line) end
 end
@@ -1927,14 +1904,14 @@ local function on_host_add(c, comp_p, item_p, count_p, added_p)
     local wn = world_drops()
     local by_world = wn ~= host_add.world_seen
     host_add.world_seen = wn
-    if param(added_p) == true then return end
-    local comp = param(comp_p)
+    if util.param(added_p) == true then return end
+    local comp = util.param(comp_p)
     if not ue.valid(comp) then comp = c and c:get() end
     if not ue.valid(comp) then return end
     local pawn = owner_of(comp)
     if not is_remote_character(pawn) or cfg.get("host_adds_to_inventory") == false then return end
-    local da = param(item_p)
-    local n = math.floor(tonumber(param(count_p)) or 0)
+    local da = util.param(item_p)
+    local n = math.floor(tonumber(util.param(count_p)) or 0)
     if not ue.valid(da) or n <= 0 then return end
     if by_world then
         log.debug("consume: %s x%d for %s: the world module took its drop", item_name(da), n, ue.short(pawn))
@@ -1977,7 +1954,7 @@ local function item_durability(comp, u)
             c:get()[F_ITEMS]:ForEach(function(_, it)
                 if not found then
                     local item = it:get()
-                    if guid_str(item[F_USID]) == u then
+                    if util.guid_str(item[F_USID]) == u then
                         local d = item[F_INFO][F_DUR]
                         found = { g = guid_tbl(item[F_USID]), x = tonumber(d.X) or 0, y = tonumber(d.Y) or 0,
                                   id = item_name(item[F_INFO][F_ITEMID]) }
@@ -2087,7 +2064,7 @@ local function on_remove_request(c, target_p, uid_p, amount_p)
     if not ue.valid(comp) then return end
     local owner = owner_of(comp)
     if not is_remote_character(owner) then return end
-    local target = param(target_p)
+    local target = util.param(target_p)
     if not ue.valid(target) then target = comp end
     local k = addr(target)
     walking.touch(target)
@@ -2095,10 +2072,10 @@ local function on_remove_request(c, target_p, uid_p, amount_p)
     local before = k and ledger[k]
     local after = server_items(target)
     if before then ledger[k] = after end
-    local u = ue.try(function() return guid_str(param(uid_p)) end) or "?"
+    local u = ue.try(function() return util.guid_str(util.param(uid_p)) end) or "?"
     local pre, post = before and before[u], after[u]
     log.info("consume: %s used up %s x%s (uid %s: %s here before, %s after)", ue.short(owner),
-        (pre and pre.id) or (post and post.id) or "?", tostring(param(amount_p)), u, pre and tostring(pre.n) or "?",
+        (pre and pre.id) or (post and post.id) or "?", tostring(util.param(amount_p)), u, pre and tostring(pre.n) or "?",
         post and tostring(post.n) or "none")
     note_use(owner)
 end
@@ -2126,7 +2103,7 @@ local function on_consume_request(c, target_p, uid_p, amount_p)
     if not ue.valid(comp) then return end
     local owner = owner_of(comp)
     if not is_remote_character(owner) then return end
-    local target = param(target_p)
+    local target = util.param(target_p)
     if not ue.valid(target) then target = comp end
     local k = addr(target)
     -- only the player's own inventory has a snapshot; an item used from a
@@ -2136,7 +2113,7 @@ local function on_consume_request(c, target_p, uid_p, amount_p)
     local before = k and ledger[k]
     local after = server_items(target)
     if k and ledger[k] then ledger[k] = after end
-    local u = ue.try(function() return guid_str(param(uid_p)) end) or "?"
+    local u = ue.try(function() return util.guid_str(util.param(uid_p)) end) or "?"
     local pre = before and before[u]
     local post = after[u]
     local ci = last_ci
@@ -2157,16 +2134,16 @@ local function on_consume_request(c, target_p, uid_p, amount_p)
     -- ClientUpdateCount removes the slot), and the use pays no item it gives.
     local ghost = before ~= nil and not pre and not post and not ci and addr(target) == addr(comp)
     if ghost then
-        local g = ue.try(function() return guid_tbl(param(uid_p)) end)
+        local g = ue.try(function() return guid_tbl(util.param(uid_p)) end)
         local ok, err = false, "no uid"
         if g then ok, err = pcall(function() comp:CLIENT_UpdateCount(comp, g, 0, { A = 0, B = 0, C = 0, D = 0 }) end) end
         log.warn("consume: %s used uid %s x%s, which is not in their inventory here (a slot left on their screen): nothing used; %s",
-            ue.short(owner), u, tostring(param(amount_p)),
+            ue.short(owner), u, tostring(util.param(amount_p)),
             ok and "the client was told it is gone (CLIENT_UpdateCount 0)" or ("telling the client FAILED: " .. tostring(err)))
         return
     end
     local line = string.format("consume: %s used %s x%s (uid %s: %s here before, %s after) -> %s", ue.short(owner),
-        (pre and pre.id) or (post and post.id) or (ci and ci.item) or "?", tostring(param(amount_p)), u,
+        (pre and pre.id) or (post and post.id) or (ci and ci.item) or "?", tostring(util.param(amount_p)), u,
         pre and tostring(pre.n) or (before and "? (newer than the snapshot)" or "?"), post and tostring(post.n) or "none",
         result)
     if wrong then
@@ -2200,54 +2177,6 @@ local function on_med_onrep(c, onrep)
     else
         pcall(function() ksl:K2_ClearTimer(med, e.timer) end)
     end
-end
-
--- ===========================================================================
--- Using items: client (log only, hooked with config debug_probes only:
--- Client_UpdateHealthUI runs on every health update)
--- ===========================================================================
-
-local function own_pawn_of(c)
-    local o = c and c:get()
-    if not ue.valid(o) then return nil end
-    if not is_player_character(o) then o = owner_of(o) end
-    if is_player_character(o) and is_locally_controlled(o) then return o end
-    return nil
-end
-
--- BP_PlayerCharacter.HotBarConsume(ItemRef), post (client): the request went out.
-local function on_hotbar_consume(c, slot_p)
-    if S.role ~= "client" or not log.probes_enabled or not own_pawn_of(c) then return end
-    local slot = param(slot_p)
-    if not ue.valid(slot) then return end
-    local u = ue.try(function() return guid_str(slot.ItemUniqueID) end) or "?"
-    local host, n = host_item_uids()
-    local known = "host copy unknown"
-    if host and n > 0 then known = host[u] ~= nil and "the host has it" or "NOT in the host's copy" end
-    log.info("consume: using %s from the hotbar (uid %s, x%s here, %s)", item_name(ue.prop(slot, "JigDataAsset")), u,
-        tostring(ue.prop(slot, "ItemCount")), known)
-end
-
-local function on_remove_effect_client(c, effects_p)
-    if S.role ~= "client" or not log.probes_enabled or not own_pawn_of(c) then return end
-    local names = {}
-    for _, n in ipairs(list_of(param(effects_p))) do names[#names + 1] = ue.str(n) end
-    if #names == 0 then return end
-    log.info("consume: the host cured [%s] on this character (this copy now: %s)", table.concat(names, ","),
-        med_flags(c:get()))
-end
-
-local last_health, health_logged = nil, -100
-local function on_health_ui(c, health_p)
-    if S.role ~= "client" or not log.probes_enabled or not own_pawn_of(c) then return end
-    local h = tonumber(param(health_p))
-    if not h then return end
-    local now = os.clock()
-    if last_health and h >= last_health + 3 and now - health_logged > 2 then
-        health_logged = now
-        log.info("consume: health from the host %.0f -> %.0f", last_health, h)
-    end
-    last_health = h
 end
 
 -- ===========================================================================
@@ -2435,7 +2364,7 @@ local function on_try_add(c, comp_p, item_p, count_p, added_p)
     if S.role == "client" then
         on_local_add(c, comp_p, item_p, count_p)
     elseif S.role == "host" then
-        walking.touch(param(comp_p))   -- (an add, wherever it ended up: that inventory is walked again)
+        walking.touch(util.param(comp_p))   -- (an add, wherever it ended up: that inventory is walked again)
         walking.touch(c and c:get())
         on_host_add(c, comp_p, item_p, count_p, added_p)
     end
@@ -2452,12 +2381,6 @@ local function try_hooks_client()
     try_hook(PLAYER_FN .. "JigMP_OnRequestDropItem", "use-local-drop", on_local_drop)
     try_hook(JIG_FN .. "ServerFunc_UpdateDurabilityByUID", "dur-client", on_client_set_dur)
     try_hook(JIG_FN .. "CLIENT_AddNewItem", "host-add-shown", on_client_add)
-    -- log only: with config debug_probes
-    if log.probes_enabled then
-        try_hook(PLAYER_FN .. "HotBarConsume", "use-hotbar", on_hotbar_consume)
-        try_hook(MEDICAL_FN .. "CLIENT_RemoveMedicalEffect", "med-cure-client", on_remove_effect_client)
-        try_hook(PLAYER_FN .. "Client_UpdateHealthUI", "med-health-client", on_health_ui)
-    end
 end
 
 -- BP_JigComponent.SERVER_RequestDataFromSave(JigMpCompRef), post (host): a
@@ -2470,7 +2393,7 @@ end
 -- sdc_persist's own load, which runs the rescue after its count check).
 function GAIN.on_load(c, comp_p)
     if S.role ~= "host" then return end
-    local comp = param(comp_p)
+    local comp = util.param(comp_p)
     if not ue.valid(comp) then comp = c and c:get() end
     if not ue.valid(comp) then return end
     walking.touch(comp)   -- (the player's own game loaded its inventory: SERVER_RequestDataFromSave)
@@ -2510,7 +2433,7 @@ end
 local function on_signal_params(c, ...)
     on_signal(c)
     for i = 1, select("#", ...) do
-        local v = param((select(i, ...)))
+        local v = util.param((select(i, ...)))
         if type(v) == "userdata" and ue.valid(v) and ue.class_name(v):find("JigComponent", 1, true) then walking.touch(v) end
     end
 end
@@ -2523,11 +2446,11 @@ local function on_dur_call(c, uid_p, _, destroy_p, out_p)
     if not ok or not ue.valid(comp) then return end
     local k = addr(comp)
     if not k or not walking.by[k] then return end
-    local out = param(out_p)
+    local out = util.param(out_p)
     local new = type(out) == "number" and out or (type(out) == "userdata" or type(out) == "table") and ue.try(function() return out.NewDur end)
         or nil
-    local u = ue.try(function() return guid_str(param(uid_p)) end)
-    if u and type(new) == "number" and param(destroy_p) ~= true then
+    local u = ue.try(function() return util.guid_str(util.param(uid_p)) end)
+    if u and type(new) == "number" and util.param(destroy_p) ~= true then
         walking.note_dur(comp, u, new)
     else
         M.stats.dur_unread = M.stats.dur_unread + 1   -- (the log's counters show whether the game gives the new value)
@@ -2964,7 +2887,6 @@ function M.reset()
     desync = { at = -100, last = nil, asked = {} }
     GHOST.at = {}
     walking.by, walking.gen = {}, walking.gen + 1
-    last_health = nil
     hook_at = -100   -- a new role: its hooks right away
     names, names_n = {}, 0
     GAIN.wait, GAIN.told, GAIN.lost_at = {}, {}, {}

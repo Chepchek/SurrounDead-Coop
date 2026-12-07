@@ -8,7 +8,6 @@
 local M = {
     tag = "SDCoop",
     debug_enabled = false,
-    probes_enabled = false,   -- heavy per-frame movement probes (config debug_probes)
     net_enabled = false,      -- every network message in the log (config debug_net)
     toast_sink = nil,
 }
@@ -269,8 +268,8 @@ end
 -- "game" | "mod"; sdc_ui sets mod_sink):
 --   "game" -> toast_sink: gameplay events, the game's own notification
 --             widget (sdc_lobby; the overlay where there is no HUD);
---   "mod"  -> mod_sink: the mod's toast in the panel's style (connection,
---             versions, saves, the mod's warnings and errors).
+--   "mod"  -> mod_sink: the mod's toast in the panel's style (the mod's own
+--             errors).
 M.classify = nil
 M.mod_sink = nil
 
@@ -336,6 +335,10 @@ M.TEXT = {
     admin_unbanned_one = { "%s is unbanned.", "%s разбанен." },
     -- who may join (sdc_admin: join_access, allowed_players, max_players); the host's notices
     access_ask        = { "%s wants to join: %s → World.", "%s хочет войти в мир: %s → «Мир»." },
+    access_ask_id     = { "%s says they are a player you know but can't prove it: %s → World.",
+                          "%s называется знакомым вам игроком, но не подтверждает это: %s → «Мир»." },
+    admin_ban_unproven = { "No ban: it was never proven that this really is %s, and the ban would hit the real player. The connection was dropped.",
+                           "Бан не выдан: не доказано, что это действительно %s, — он задел бы настоящего игрока. Игрока только отключили." },
     access_allowed    = { "%s was let in and added to the list.", "%s впущен и добавлен в список." },
     access_allowed_once = { "%s was let in (not added to the list: it never said who it is).",
                             "%s впущен (в список не добавлен: игрок так и не назвал себя)." },
@@ -352,7 +355,6 @@ M.TEXT = {
     -- the join password (join_access password)
     access_pw_wrong   = { "%s gave a wrong password: not let in (%d of %d).", "%s ввёл неверный пароль — не впущен (%d из %d)." },
     -- no network address (Steam, a local tunnel): tries are not counted
-    access_pw_wrong_nc = { "%s gave a wrong password: not let in.", "%s ввёл неверный пароль — не впущен." },
     access_pw_none    = { "%s gave no password: not let in.", "%s не ввёл пароль — не впущен." },
     access_pw_locked  = { "%s: too many wrong passwords, can't join for %d min.",
                           "%s: слишком много неверных паролей — вход закрыт на %d мин." },

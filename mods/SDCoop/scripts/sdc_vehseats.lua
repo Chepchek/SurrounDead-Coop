@@ -18,31 +18,26 @@
 --   (to tune it with sdcoop_seat).
 -- The seats that count for a player (layout): seat 1 always; seat 2 for the
 --   host and, with vehicle_passengers, for a client; seats 3+ only with
---   vehicle_seats on, a ready row (or vehicle_seats_untuned) and, for a
---   client, one that said it knows them (VENTER "s2": an older client gets
---   seats 1-2). "Seat N of M": M = the seats that count for that player, N =
---   its seat's place among them. A newcomer takes the first free one.
+--   vehicle_seats on and a ready row (or vehicle_seats_untuned). "Seat N of
+--   M": M = the seats that count for that player, N = its seat's place among
+--   them. A newcomer takes the first free one.
 -- The seat key (config vehicle_seat_key, G; the user, 13.11: a player stays
 --   where it sat and moves only by a key): a passenger's press takes it to
 --   the wheel when nobody drives, else to the next free seat after its own
 --   in its layout's order, round (M.next_idx); none free: a notice. When the
 --   driver gets out nobody is moved.
 -- Network (fields built and read here, sent by sdc_vehicles):
---   VSEAT|kind|name|idx|N|M|side|x|y|z|yaw|pose|exit|tell|sw: the host's
---     answer (an older client reads kind / name only; an older host sends
---     kind / name: seat 2, the mirror). tell "0": the same seat again, no
---     notice. sw "sw": the host takes the seat key (VSWITCH); an older host
---     sends no field 14, so the client knows its key does nothing there.
---   VSWITCH|x|y|z|class (client -> host): its seat key (an older host has no
---     handler: ignored). VSWR|kind[|M] (host -> a client that sent "sw" in
---     its VENTER): "wheel" = the driver left, the wheel is free (one notice);
+--   VSEAT|kind|name|idx|N|M|side|x|y|z|yaw|pose|exit|tell: the host's
+--     answer. tell "0": the same seat again, no notice.
+--   VSWITCH|x|y|z|class (client -> host): its seat key.
+--   VSWR|kind[|M] (host -> a passenger client):
+--     "wheel" = the driver left, the wheel is free (one notice);
 --     "full" = no free seat for its key (M seats); "taken|name" = name took
 --     the free wheel just before its press (it stays); "no" = could not
 --     move it. A VSEAT passenger with no name: nobody drives.
 --   VOCC|*|x|y|z|class|occ ...: the seats 2+ of a vehicle that has someone
 --     in a seat 3+, occ = "idx:id:side:x:y:z:yaw:pose;..." (id = PlayerId),
---     next to each VSTATE record of it; an older client has no handler for
---     it (sdc_net skips it). VSTATE itself is unchanged (field 12 = seat 2).
+--     next to each VSTATE record of it (VSTATE field 12 = seat 2).
 --   The geometry travels with the messages: a client places a seat from the
 --   host's numbers (no table needed there; a live tuning reaches everyone).
 -- sdcoop_seat (host, or single player): lists the seats of the vehicle the
@@ -135,8 +130,6 @@ M.TEXT = {
     veh_wheel_taken = { "%s already took the wheel.", "Руль уже занял %s." },
     veh_seat_free   = { "Seat %d of %d: nobody drives.", "Место %d из %d: руль свободен." },
     veh_switch_failed = { "Could not change seats.", "Не получилось пересесть." },
-    veh_switch_old_host = { "Seats cannot be changed: the host has an older version of the mod.",
-                            "Пересесть нельзя: у хоста старая версия мода." },
 }
 for k, v in pairs(M.TEXT) do
     if not log.TEXT[k] then log.TEXT[k] = v end
@@ -178,13 +171,13 @@ function M.valid_row(r)
 end
 
 -- The seats that count for one player in a vehicle of class cls.
--- opts: host (the host itself), cap (a client that knows seats 3+),
--- passengers (vehicle_passengers on). Returns { list, count, rank[idx] }.
+-- opts: host (the host itself), passengers (a client, vehicle_passengers
+-- on). Returns { list, count, rank[idx] }.
 function M.layout(cls, opts)
     opts = opts or {}
     local list = { 1 }
     if opts.host or opts.passengers then list[2] = 2 end
-    if #list == 2 and M.on() and (opts.host or opts.cap) then
+    if #list == 2 and M.on() then
         local untuned = M.untuned()
         for i, r in ipairs(M.rows(cls)) do
             if i + 2 > M.MAX then break end
@@ -270,15 +263,6 @@ function M.rear_listed(occ)
     return false
 end
 
--- The client in the lowest passenger seat: idx, key.
-function M.first(st)
-    local bi, bk = nil, nil
-    for idx, key in pairs(st.pax or EMPTY) do
-        if not bi or idx < bi then bi, bk = idx, key end
-    end
-    return bi, bk
-end
-
 function M.idx_of(st, key)
     for idx, k in pairs(st.pax or EMPTY) do
         if k == key then return idx end
@@ -344,10 +328,6 @@ function M.xf_geo(v, geo)
     return loc, rot
 end
 
-function M.xf(v, cls, idx)
-    return M.xf_geo(v, M.geo(cls, idx))
-end
-
 -- ---------------------------------------------------------------------------
 -- Network fields
 -- ---------------------------------------------------------------------------
@@ -376,21 +356,18 @@ local function geo_of(side, x, y, z, yaw, pose, exit)
 end
 
 -- VSEAT fields 3.. (after kind and name): idx, N, M, the seat's geometry,
--- tell ("0": the same seat again, no notice), "sw" (this host takes the
--- seat key).
+-- tell ("0": the same seat again, no notice).
 function M.vseat_fields(idx, n, m, geo, tell)
     geo = geo or M.SEAT1
     return { tostring(idx), tostring(n or idx), tostring(m or ""), geo.side, ns(geo.x), ns(geo.y), ns(geo.z),
-             ns(geo.yaw), geo.pose, geo.exit or ((geo.side == "R") and "p" or "d"), tell == false and "0" or "1", "sw" }
+             ns(geo.yaw), geo.pose, geo.exit or ((geo.side == "R") and "p" or "d"), tell == false and "0" or "1" }
 end
 
--- A VSEAT from the host: { idx, n, m, geo, tell, sw }, or nil (an older
--- host: kind and name only). sw: the host takes the seat key.
+-- A VSEAT from the host: { idx, n, m, geo, tell }, or nil (no seat number).
 function M.parse_vseat(f)
     local idx = int_in(f[3], 1, M.MAX)
     if not idx then return nil end
-    local p = { idx = idx, n = int_in(f[4], 1, M.MAX) or idx, m = int_in(f[5], 1, M.MAX), tell = f[13] ~= "0",
-                sw = f[14] == "sw" }
+    local p = { idx = idx, n = int_in(f[4], 1, M.MAX) or idx, m = int_in(f[5], 1, M.MAX), tell = f[13] ~= "0" }
     p.geo = geo_of(f[6], f[7], f[8], f[9], f[10], f[11], f[12])
     return p
 end
@@ -425,7 +402,6 @@ local function row_text(r)
     return string.format('{ side = "%s", x = %s, y = %s, z = %s, yaw = %s, pose = "%s", exit = "%s", ready = %s }',
         r.side, ns(r.x), ns(r.y), ns(r.z), ns(r.yaw), r.pose, r.exit, tostring(r.ready == true))
 end
-M.row_text = row_text
 
 -- The line of M.TABLE for a class, ready to paste.
 function M.table_line(cls)
@@ -473,9 +449,8 @@ function M.list(a, v, va, cls, st, reply)
         reply(string.format("  %d: %s%s", idx, idx <= 2 and (idx == 1 and "driver (the game's seat)" or "mirror of 1")
             or row_text(r), who and ("  <- " .. who) or ""))
     end
-    reply(string.format("  seats now: host %d, a new client %d, an older client %d",
-        M.layout(cls, { host = true }).count, M.layout(cls, { cap = true, passengers = cfg.get("vehicle_passengers") ~= false }).count,
-        M.layout(cls, { passengers = cfg.get("vehicle_passengers") ~= false }).count))
+    reply(string.format("  seats now: host %d, a client %d",
+        M.layout(cls, { host = true }).count, M.layout(cls, { passengers = cfg.get("vehicle_passengers") ~= false }).count))
 end
 
 function M.command(params, reply)

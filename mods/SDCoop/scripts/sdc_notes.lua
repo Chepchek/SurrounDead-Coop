@@ -83,6 +83,7 @@
 -- kept between calls (addresses and names only).
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
@@ -155,12 +156,7 @@ local clock = os.clock
 local function on(key) return cfg.get(key) ~= false end
 local function role() return S and S.role or nil end
 
-local function pget(p)
-    if p == nil then return nil end
-    local ok, v = pcall(function() return p:get() end)
-    if ok then return v end
-    return nil
-end
+local pget = util.param
 
 local function addr_of(o)
     if not ue.valid(o) then return nil end
@@ -353,7 +349,6 @@ local function asked_for(wco)
     end
     return pc, how
 end
-M.asked_for = asked_for
 
 -- Why a remote player's notice is not sent, or nil.
 local function skip_reason(cls, text, how)
@@ -366,7 +361,6 @@ local function skip_reason(cls, text, how)
     end
     return nil
 end
-M.skip_reason = skip_reason
 
 local function pc_name(pc)
     local r = S and S.remote and S.remote[ue.name(pc)]

@@ -33,7 +33,7 @@ local function stub()
         return f
     end })
 end
-local REAL = { sdc_world = true, sdc_log = true, sdc_config = true, sdc_npc = true, sdc_items = true }
+local REAL = { sdc_util = true, sdc_world = true, sdc_log = true, sdc_config = true, sdc_npc = true, sdc_items = true }
 table.insert(package.searchers, 2, function(name)
     if REAL[name] or not name:match("^sdc_") then return nil end
     return function() return stub() end

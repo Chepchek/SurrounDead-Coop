@@ -76,6 +76,7 @@
 -- function sdc_world hooks too (UE4SS 3.0.1 adds it to the first).
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
@@ -133,12 +134,7 @@ local function on()
     return cfg.get("world_sync") ~= false and cfg.get("world_poi_clear") ~= false
 end
 
-local function pget(p)
-    if p == nil then return nil end
-    local ok, v = pcall(function() return p:get() end)
-    if ok then return v end
-    return nil
-end
+local pget = util.param
 
 local function addr(o)
     if not ue.valid(o) then return nil end
@@ -156,16 +152,9 @@ local function v3(t)
     return nil
 end
 
-local function d2(a, b)
-    if not a or not b then return math.huge end
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return dx * dx + dy * dy + dz * dz
-end
+local d2 = util.dist_sq_or_huge
 
-local function fmt_loc(l)
-    if not l then return "?" end
-    return string.format("%.0f,%.0f,%.0f", l.X, l.Y, l.Z)
-end
+local fmt_loc = util.loc_text
 
 -- level actor names ("BP_POIManager_C_127"); never a class default object
 local function id_ok(id)

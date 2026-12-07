@@ -87,7 +87,6 @@ local st = {
 -- [path] = the object's state at the level's start, the first one seen in
 -- this game run (level constants: never reset)
 local start = {}
-M.start = start
 
 local function in_menu(S) return S ~= nil and S.in_menu == true end
 

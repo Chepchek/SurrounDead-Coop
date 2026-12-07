@@ -28,6 +28,7 @@
 --     attachment wear (applied on the host): sdc_wear (all driven from here).
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
@@ -133,11 +134,7 @@ local function attach_parent(a)
     return ue.try(function() return a:GetAttachParentActor() end)
 end
 
-local function dist2(a, b)
-    if not a or not b then return math.huge end
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return dx * dx + dy * dy + dz * dz
-end
+local dist2 = util.dist_sq_or_huge
 
 local function all_pickups()
     local out = {}
@@ -379,7 +376,7 @@ end
 -- which also exists only on the host (a client keeps its inventory in UI
 -- widgets), so the host sends the durability of every equipped item too, and
 -- the client's GetDurability is corrected after it ran (see install()).
-local guid_str = consume.guid_str
+local guid_str = util.guid_str
 
 -- The tick's one walk of the player's inventory (sdc_consume.inventory; in
 -- `pass` when sdc_consume.host_player took it this tick), or a walk now.
@@ -743,7 +740,6 @@ end
 -- Client: BP_JigMultiplayer.GetDurability(UID, out NewDur) searched the empty
 -- MainJigContainers and gave 0; give it the host's value instead, or the one
 -- the own item actor carries (the host's map may be missing for this character).
-local dur_fixes = 0
 -- What the hook saw and decided on its last call (the self test prints it), and the first calls in the log: whether
 -- the hook runs at all for the game's own swing / shot is the question a log of a real session has to answer
 -- (17.11: it does not run inside a call made from Lua - the self test's DurabilityCheck - so only a real one tells).
@@ -814,7 +810,6 @@ local function fix_durability(c, ...)
     local okm, minus = pcall(wear.own_minus, u)
     if okm and type(minus) == "number" and minus > 0 then want = math.max(0, want - minus) end
     local ok, err = pcall(function() out_p:set(want) end)
-    dur_fixes = dur_fixes + 1
     if uid_slot[u] then last_dur[u] = want end
     local from_src = (dur_fixes_by[src] or 0) + 1
     dur_fixes_by[src] = from_src
@@ -1887,45 +1882,6 @@ function M.client_tick()
         ghost_log.pending, ghost_log.at = 0, os.time()
     end
 end
-
--- Debug: where the head, the head bone and head items are, relative to each
--- character (compare the same character on host and client).
-local function rel(v, base)
-    if not v or not base then return "?" end
-    local ok, s = pcall(function() return string.format("%.1f,%.1f,%.1f", v.X - base.X, v.Y - base.Y, v.Z - base.Z) end)
-    return ok and s or "?"
-end
-
-function M.debug_head_report(tag)
-    for _, p in ipairs(ue.find_all("BP_PlayerCharacter_C")) do
-        local base = ue.location(p)
-        local mesh = ue.prop(p, "Mesh")
-        local bone = nil
-        for _, b in ipairs({ "head", "Head", "neck_01" }) do
-            bone = ue.try(function() return mesh:GetSocketLocation(FName(b)) end)
-            if bone and (bone.X ~= 0 or bone.Y ~= 0) then break end
-        end
-        local head = ue.prop(p, "Head")
-        local head_loc = ue.try(function() return head:K2_GetComponentLocation() end)
-        log.info("headdbg %s %s local=%s fp=%s headbone=%s headmesh=%s hidden=%s leader=%s anim=%s", tag, ue.short(p),
-            tostring(is_locally_controlled(p)), tostring(ue.prop(p, "PlayerInFirstPerson?")),
-            rel(bone, base), rel(head_loc, base), tostring(ue.prop(head, "bHiddenInGame")),
-            ue.short(ue.prop(head, "LeaderPoseComponent")), ue.short(ue.try(function() return mesh:GetAnimInstance() end)))
-        for _, it in pairs(equipped_of(p)) do
-            if HEAD_SLOTS[it.slot] then
-                local a = it.actor
-                local root = ue.prop(a, "RootComponent")
-                local rl, rr, rs = ue.prop(root, "RelativeLocation"), ue.prop(root, "RelativeRotation"), ue.prop(root, "RelativeScale3D")
-                log.info("headdbg %s   %s %s socket=%s world=%s rel=%s rot=%s scale=%s hidden=%s role=%d", tag, it.slot:gsub("Jig.PlayerSlot.", ""),
-                    ue.short(a), ue.str(ue.try(function() return a:GetAttachParentSocketName() end)),
-                    rel(ue.location(a), base), rel(rl, { X = 0, Y = 0, Z = 0 }),
-                    rr and ue.try(function() return string.format("%.1f,%.1f,%.1f", rr.Pitch, rr.Yaw, rr.Roll) end) or "?",
-                    rel(rs, { X = 0, Y = 0, Z = 0 }), tostring(ue.prop(a, "bHidden")), ue.role(a))
-            end
-        end
-    end
-end
-
 
 function M.reset()
     equip_sig = {}

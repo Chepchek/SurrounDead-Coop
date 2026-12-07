@@ -334,7 +334,7 @@ check(st and st.args[2] == "late", "morning while waiting: late sent (" .. args_
 check(toasted("Наступило утро — вы встаёте."), "morning: notification")
 check(not wm2._p.__inview, "morning: the sleep window closed")
 
--- ------------------------------------------------------------ H. the older rule
+-- ------------------------------------------------------------ H. any player's sleep skips the night
 print("H. coop_sleep_all off")
 reset_round(2100)
 T = T + 30
@@ -342,23 +342,12 @@ cfg.values.coop_sleep_all = false
 handlers.SLEEP({ "2" }, rpc)
 st = sent_kind("BED", "sleepst")
 check(st and st.args[2] == "off", "client told: off")
-check(#transitions == 1 and transitions[1].to == 650, "older rule: the client's sleep skips the night")
+check(#transitions == 1 and transitions[1].to == 650, "off: the client's sleep skips the night")
 sent = {}
 press_sleep()
-check(#transitions == 2, "older rule: the host's own sleep not held")
+check(#transitions == 2, "off: the host's own sleep not held")
 check(sent_kind("MSG", "bed_slept") ~= nil, "client told the host sleeps")
 cfg.values.coop_sleep_all = nil
-
--- ------------------------------------------------------------ I. an older client
-print("I. older client (SLEEP without a version)")
-reset_round(2100)
-T = T + 30
-handlers.SLEEP({}, rpc)
-check(#transitions == 0, "an older client alone: no skip")
-check(logged("an older mod") ~= nil, "logged as an older mod")
-T = T + 21
-loops.respawn()
-check(logged("no longer counts as asleep") ~= nil, "its sleep ends after 20 s")
 
 -- ------------------------------------------------------------ J. hurt while waiting
 print("J. hurt in bed")
@@ -403,13 +392,9 @@ for _, sm in ipairs(sent) do if sm.kind == "BED" then beds[#beds + 1] = sm end e
 local hm = beds[1]
 check(hm and hm.to == rpc and args_of(hm) == "sleepst|hurt|0|2|Friend|out",
     "the hurt client is told first: hurt (" .. args_of(hm) .. ")")
--- the mods up to 0.10.0 have no "hurt" (they ignore it): "off" closes their window
-local om = beds[2]
-check(om and om.to == rpc and args_of(om) == "sleepst|off|0|0|Friend|hurt",
-    "then 'off' (event hurt) to the same client, for older mods (" .. args_of(om) .. ")")
-local wm3 = beds[3]
+local wm3 = beds[2]
 check(wm3 and args_of(wm3) == "sleepst|wait|0|2|Friend|out", "then the count: wait 0/2 (" .. args_of(wm3) .. ")")
-check(#beds == 3, "nothing else to the clients (" .. #beds .. " BED messages)")
+check(#beds == 2, "nothing else to the clients (" .. #beds .. " BED messages)")
 check(logged("Friend was hurt while asleep %(health 99 %-> 70 on the host%)") ~= nil, "host log: who was hurt, health")
 -- the client's own SLEEP x afterwards (it saw the hit on its HUD too): nothing more
 sent = {}
@@ -493,13 +478,13 @@ sent = {}
 hud._p.SleepUI:Exit()
 m = sent_kind("SLEEP")
 check(m and m.args[1] == "x", "client: Esc sends SLEEP x")
--- an older host never answers
+-- no answer from the host
 reset_round(2200)
 T = T + 30
 press_sleep()
 T = T + 7
 loops.respawn()
-check(logged("no answer from the host") ~= nil, "client: an older host's silence ends the waiting")
+check(logged("no answer from the host") ~= nil, "client: the host's silence ends the waiting")
 
 -- ------------------------------------------------------------ K2. the client hurt in bed (its HUD)
 -- A client's own MedicalComponent does not replicate (13.11: 100/100 on every
@@ -574,29 +559,14 @@ handlers.BED({ "sleepst", "hurt", "0", "2", "Friend", "out" })
 check(not kw3._p.__inview, "client: the host's 'hurt' closes the sleep window")
 check(toasted("Вы теряете здоровье — вы проснулись."), "client: 'you are losing health: you wake up' on screen")
 check(respawn.status_line():find("waiting_here=false", 1, true) ~= nil, "client: no longer waiting")
--- what follows it from the host: "off" (event hurt) for older mods, then the count
-handlers.BED({ "sleepst", "off", "0", "0", "Friend", "hurt" })
+-- what follows it from the host: the count
 handlers.BED({ "sleepst", "wait", "0", "2", "Friend", "out" })
-check(#toasts == 1, "client: 'hurt', 'off', the count: the words once (" .. #toasts .. ")")
-check(logged("coop_sleep_all off") == nil, "client: the 'off' after 'hurt' is not taken for the host's rule")
+check(#toasts == 1, "client: 'hurt', the count: the words once (" .. #toasts .. ")")
 check(sent_kind("SLEEP") == nil, "client: no SLEEP x after the host's 'hurt' (the host already knows)")
 T = T + 5
 loops.respawn()
 run_delayed()
 check(hud._p.SleepUI == kw3, "client: no waiting window again after the host's 'hurt'")
--- the same messages as an older mod (up to 0.10.0) takes them: it has no
--- "hurt" state and ignores it; the "off" after it closes its window
-local kw5 = client_in_bed(2330)
-toasts, sent, lines = {}, {}, {}
-handlers.BED({ "sleepst", "off", "0", "0", "Friend", "hurt" })
-handlers.BED({ "sleepst", "wait", "0", "2", "Friend", "out" })
-check(not kw5._p.__inview, "older mod's view (no 'hurt'): the 'off' closes the sleep window")
-check(respawn.status_line():find("waiting_here=false", 1, true) ~= nil, "older mod's view: no longer waiting in bed")
-check(logged("no longer waiting in bed: hurt") ~= nil, "the 'off' after a hurt is logged as the hurt")
-T = T + 5
-loops.respawn()
-run_delayed()
-check(hud._p.SleepUI == kw5, "older mod's view: no waiting window again")
 -- the host's 'hurt' reaching a dead client (its own tick has not seen the death yet)
 local kw6 = client_in_bed(2340)
 toasts = {}

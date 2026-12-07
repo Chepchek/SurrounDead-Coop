@@ -285,6 +285,12 @@ check(cfg.get("join_password") == PW, "the footer's Save does not touch it")
 UI.world_pw._text = PW
 -- a wrong password: recently turned away
 local n_idx = 0
+-- every player has its own key, as its mod shows it right before the id
+local early = admin.on_early_id
+admin.on_early_id = function(r, name, sid)
+    r.client_key = r.client_key or string.format("%032d", tonumber(sid) % 1000000000)
+    return early(r, name, sid)
+end
 local function join(key)
     n_idx = n_idx + 1
     local pc = mkpc(key, 2)

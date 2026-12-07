@@ -74,9 +74,9 @@ local function net_log(kind)
     return log.debug_enabled and (log.net_enabled or not FREQUENT[kind])
 end
 
--- Kinds whose fields never go to the log (sdc_admin's JPW: a join password;
--- sdc_chat's CHAT / CHATM: what players write and their names).
-M.SECRET = { JPW = true, CHAT = true, CHATM = true }
+-- Kinds whose fields never go to the log (sdc_admin's JPW: a join password,
+-- IDKEY: a player's key; sdc_chat's CHAT / CHATM: what players write and their names).
+M.SECRET = { JPW = true, IDKEY = true, CHAT = true, CHATM = true }
 local function shown(kind, msg)
     if M.SECRET[kind] then return M.PREFIX .. SEP .. kind .. SEP .. "<hidden>" end
     return msg
@@ -746,7 +746,7 @@ function M.congested(pc)
     return lane ~= nil and (lane.stalled or lane.infl >= M.BUDGET.infl_soft) or false
 end
 
--- How many connection lanes exist (tests, [PERF]).
+-- How many connection lanes exist (tests).
 function M.lane_count()
     local n = 0
     for _ in pairs(lanes) do n = n + 1 end

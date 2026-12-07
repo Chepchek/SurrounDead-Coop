@@ -24,10 +24,6 @@
 -- cache misses, redirects and their ms, the argument-read floor per call);
 -- before it, how fast the world ran here (sdc_speed: game speed, dilation,
 -- world time lost to hitches, pauses, how far apart the 1 s timer ran).
--- Hooks are counted by kind (M.reg: Blueprint / native / new-object). Debug
--- switch perf_bench_no_bp_hooks: the mod registers NO Blueprint hook (UE4SS
--- then skips its search after every Blueprint call) - a single-player A/B
--- measurement with sdcoop_bench (sdc_bench); co-op does not work so.
 --
 -- wrap_register_hook() must run before any module registers a hook (main.lua
 -- calls it first).
@@ -88,7 +84,6 @@ end
 -- mod work. `nested` = it ran inside another hook (sdc_perf.current before it);
 -- a call inside a scheduled task (sdc_ue.running) counts in that task.
 local SPIKE_MS = 4
-M.SPIKE_MS = SPIKE_MS
 M.work_ms = 0            -- mod work since the last frame (outermost calls)
 local fr = { n = 0, max = 0, over = 0, over16 = 0 }
 function M.note_call(rec, ms, nested)
@@ -137,113 +132,6 @@ local function wrap(fn, rec)
     end
 end
 
--- ---------------------------------------------------------------------------
--- Hooks registered, by kind (sdcoop_bench, [PERF] in bench mode)
--- ---------------------------------------------------------------------------
--- UE4SS keeps two kinds (LuaMod.cpp RegisterHook): a native UFunction
--- (FUNC_Native) gets its own pre/post hook, called only for that function; a
--- Blueprint function goes into one list (m_script_hook_callbacks) that UE4SS
--- searches after EVERY Blueprint function call in the game while the list is
--- not empty (a lock, a vector of the function's names, a linear search).
-M.reg = { bp = 0, native = 0, notify = 0, skipped_bp = 0, failed = 0 }
-local FUNC_NATIVE = 0x00000400
-local kind_cache = {}   -- [path] = "bp" | "native"
-local function m_flags(f) return f:GetFunctionFlags() end
-local function m_isvalid(o) return o:IsValid() end
-
--- "bp" | "native" for a hook path: the UFunction's own flags, else by path
--- (/Script/ = C++; the mod hooks no Blueprint events of C++ classes).
-function M.hook_kind(path)
-    path = tostring(path)
-    local k = kind_cache[path]
-    if k then return k end
-    if type(StaticFindObject) == "function" then
-        local okf, f = pcall(StaticFindObject, path)
-        if okf and f ~= nil then
-            local okv, valid = pcall(m_isvalid, f)
-            if okv and valid == true then
-                local okg, flags = pcall(m_flags, f)
-                if okg and math.type(flags) == "integer" then
-                    k = (flags & FUNC_NATIVE) ~= 0 and "native" or "bp"
-                end
-            end
-        end
-    end
-    k = k or (path:sub(1, 8) == "/Script/" and "native" or "bp")
-    kind_cache[path] = k
-    return k
-end
-
--- Debug switch perf_bench_no_bp_hooks: read once, at the first hook after
--- config.ini was loaded (all of the mod's hooks come after it), then fixed
--- for the session. sdc_config's SCHEMA key; before that key exists there,
--- the line in config.ini itself.
-local bench_flag = nil
-local function ini_flag(path, key)
-    local f = path and io.open(path, "r")
-    if not f then return false end
-    local v = false
-    for line in f:lines() do
-        local k, val = line:match("^%s*([%w_]+)%s*=%s*(%S*)")
-        if k == key then
-            val = val:lower()
-            v = val == "true" or val == "1" or val == "yes" or val == "on"
-        end
-    end
-    f:close()
-    return v
-end
-
-function M.bench_no_bp()
-    if bench_flag ~= nil then return bench_flag end
-    local cfg = package.loaded["sdc_config"]
-    if type(cfg) ~= "table" or not cfg.path then return false end   -- config not loaded yet
-    local known = false
-    for _, s in ipairs(type(cfg.SCHEMA) == "table" and cfg.SCHEMA or {}) do
-        if s[1] == "perf_bench_no_bp_hooks" then known = true break end
-    end
-    local ok, v
-    if known then
-        ok, v = pcall(cfg.get, "perf_bench_no_bp_hooks")
-        v = ok and v == true
-    else
-        ok, v = pcall(ini_flag, cfg.path, "perf_bench_no_bp_hooks")
-        v = ok and v == true
-    end
-    bench_flag = v
-    if v then
-        log.warn("perf: BENCH MODE (perf_bench_no_bp_hooks = true): the mod registers none of its Blueprint hooks this"
-            .. " session, so UE4SS skips its per-Blueprint-call hook search; co-op does not work in this mode")
-        local ue = package.loaded["sdc_ue"]
-        if type(ue) == "table" and type(ue.delay) == "function" then
-            pcall(ue.delay, "bench-mode-toast", 20000, function()
-                log.toast("Режим замера: перехваты Blueprint мода выключены (perf_bench_no_bp_hooks). Кооператив в этом"
-                    .. " режиме не работает - после замера выключите настройку.", "warn", 12,
-                    "bench mode: the mod's Blueprint hooks are off (perf_bench_no_bp_hooks)")
-            end)
-        end
-    end
-    return v
-end
-
--- sdc_ue.hook_native and the RegisterHook wrapper: true = do not register
--- this one (a Blueprint function while the bench switch is on).
-function M.bench_skip(path)
-    if M.hook_kind(path) ~= "bp" or not M.bench_no_bp() then return false end
-    M.reg.skipped_bp = M.reg.skipped_bp + 1
-    if M.reg.skipped_bp <= 3 then
-        log.info("perf: bench mode: Blueprint hook %s not registered", short(path))
-    end
-    return true
-end
-
--- An engine hook registered (sdc_ue.hook_native calls this for its own).
-function M.note_hook_registered(path)
-    local k = M.hook_kind(path)
-    M.reg[k] = (M.reg[k] or 0) + 1
-    return k
-end
-
 function M.wrap_register_hook()
     if M.wrapped then return end
     M.wrapped = true
@@ -251,32 +139,16 @@ function M.wrap_register_hook()
         local orig = RegisterHook
         M.raw_register_hook = orig   -- sdc_ue.hook_native times its subscribers itself
         RegisterHook = function(path, pre, post, ...)
-            -- bench mode: a Blueprint hook is not registered; the caller
-            -- sees ids as from UE4SS (no module unregisters hooks)
-            if M.bench_skip(path) then return -1, -1 end
             local rec = record(path)
-            local r1, r2 = orig(path, wrap(pre, rec), wrap(post, rec), ...)
-            rec.kind = M.note_hook_registered(path)
-            return r1, r2
+            return orig(path, wrap(pre, rec), wrap(post, rec), ...)
         end
     end
     if type(NotifyOnNewObject) == "function" then
         local orig = NotifyOnNewObject
         NotifyOnNewObject = function(path, fn, ...)
             local rec = record("new " .. tostring(path))
-            rec.kind = "notify"
-            local r = table.pack(orig(path, wrap(fn, rec), ...))
-            M.reg.notify = M.reg.notify + 1
-            return table.unpack(r, 1, r.n)
+            return orig(path, wrap(fn, rec), ...)
         end
-    end
-    -- sdcoop_bench (sdc_bench): its console command and per-frame sampling
-    local okb, bench = pcall(require, "sdc_bench")
-    if okb and type(bench) == "table" and type(bench.install) == "function" then
-        local oki, err = pcall(bench.install, M)
-        if not oki then log.warn("perf: sdcoop_bench not installed: %s", tostring(err)) end
-    elseif not okb then
-        log.warn("perf: sdc_bench not loaded: %s", tostring(bench))
     end
 end
 
@@ -295,8 +167,8 @@ end
 --     has not run in the game yet: opt-in (lua_gc = generational).
 -- None of these comes near a second: a full stop-the-world collection of the
 -- client's largest heap (88 MB) measured ~140 ms.
--- Frame spikes (tests/gcwork/test_gcpace.lua; a 19 MB model with 32000 live
--- tables, 12 KB of garbage per frame, 12000 frames; os.clock steps of 1 ms):
+-- Frame spikes (a 19 MB model with 32000 live tables, 12 KB of garbage per
+-- frame, 12000 frames; os.clock steps of 1 ms):
 --   incremental 150/200: 76-96 frames of 4 ms or more, worst 23-45 ms, p99.9
 --     17-19 ms. One sits at the end of every cycle (heap 29 -> 20 MB within
 --     one or two frames: the sweep and the atomic phase of a step whose work
@@ -305,16 +177,6 @@ end
 --     ~2 s (25-30 per 60 s window).
 --   generational 20/100: 55 frames of 4 ms or more, worst 41-56 ms (the
 --     major collections): no better.
---   "paced" (EXPERIMENTAL, opt-in with lua_gc = paced; the in-game A/B of 14.11 lost: steps of 26-50 ms,
---     host heap +38 MB in one window, no fewer long frames; the model below does not show it): the automatic collector is stopped and the
---     frame loop (M.frame) runs collectgarbage("step") with a small step
---     (2^8 bytes) for PACE_BUDGET_MS of every frame, from the moment the heap
---     passes lua_gc_pause % of the live data until the cycle ends: worst 3-4
---     ms, 0-4 frames of 4 ms or more, same total work. os.clock has 1 ms
---     steps, so the loop also stops after PACE_MAX_STEPS steps; when the
---     collector falls behind (heap 2.5x / 4x the live data) the budget grows
---     x3 / x8, and M.gc_watch (the 1 s task) catches up if the frame loop
---     stood still.
 M.gc_mode = "incremental"
 M.gc_desc = "incremental"
 M.gc_pause = 200
@@ -331,42 +193,25 @@ local function canary()
 end
 canary()
 
--- "paced": the frame loop drives the collector (see above)
-local PACE_BUDGET_MS = 1.0
-local PACE_MAX_STEPS = 400
-local PACE_STEP_LOG2 = 8
-local pace = { on = false, want = false, stalled = 0, last_frames = -1, active = false, base_kb = nil, start = 1.5, frames = 0, ms = 0, max = 0, cycles = 0 }
-M.pace = pace
-
 function M.set_gc_mode(mode, pause, stepmul)
     mode = tostring(mode or "")
-    if mode ~= "generational" and mode ~= "incremental" and mode ~= "paced" then return false end
+    if mode ~= "generational" and mode ~= "incremental" then return false end
     local ok, prev
-    if mode == "incremental" or mode == "paced" then
+    if mode == "incremental" then
         -- 0 / nil = keep Lua's value
         pause, stepmul = math.floor(tonumber(pause) or 0), math.floor(tonumber(stepmul) or 0)
         if pause < 0 or pause > 1000 then pause = 0 end
         if stepmul < 0 or stepmul > 1000 then stepmul = 0 end
-        ok, prev = pcall(collectgarbage, "incremental", pause, stepmul, mode == "paced" and PACE_STEP_LOG2 or 0)
+        ok, prev = pcall(collectgarbage, "incremental", pause, stepmul, 0)
         if ok then
             M.gc_pause = pause > 0 and pause or M.gc_pause
             M.gc_desc = string.format("%s %d/%d", mode, M.gc_pause, stepmul > 0 and stepmul or 100)
-            if mode == "paced" then
-                -- only recorded here: the collector is stopped by the first frame of the frame loop
-                -- (M.frame), so a main.lua that dies before that loop exists never leaves it stopped
-                pace.want, pace.on, pace.active = true, false, false
-                pace.start = math.max(1.1, M.gc_pause / 100)
-                M.gc_desc = M.gc_desc .. string.format(" paced %.1f ms/frame", PACE_BUDGET_MS)
-            else
-                pace.want, pace.on = false, false
-                pcall(collectgarbage, "restart")
-            end
+            pcall(collectgarbage, "restart")
         end
     else
         ok, prev = pcall(collectgarbage, "generational", 10, 100)
         if ok then
             M.gc_desc = "generational 10/100"
-            pace.want, pace.on = false, false
             pcall(collectgarbage, "restart")
         end
     end
@@ -377,68 +222,6 @@ function M.set_gc_mode(mode, pause, stepmul)
         log.warn("perf: Lua collector %s refused: %s", mode, tostring(prev))
     end
     return ok
-end
-
--- "paced": a share of this frame for the collector, from the moment a cycle is
--- due until it ends. `budget_ms` = more (or less) than a normal frame's share.
-local function gc_pace(budget_ms)
-    local kb = collectgarbage("count")
-    local base = pace.base_kb
-    if not base then pace.base_kb = kb; return end
-    if not pace.active then
-        if kb < base * pace.start then return end
-        pace.active = true
-    end
-    if not budget_ms then
-        budget_ms = PACE_BUDGET_MS
-        -- behind: the heap far above where this cycle began
-        if kb > base * 4 then budget_ms = budget_ms * 8 elseif kb > base * 2.5 then budget_ms = budget_ms * 3 end
-    end
-    local t0 = clock()
-    local n = 0
-    repeat
-        n = n + 1
-        if collectgarbage("step", 0) then
-            pace.active, pace.cycles = false, pace.cycles + 1
-            pace.base_kb = collectgarbage("count")
-            M.gc_cycles_paced = pace.cycles
-            break
-        end
-    until n >= PACE_MAX_STEPS or (clock() - t0) * 1000 >= budget_ms
-    local ms = (clock() - t0) * 1000
-    pace.frames, pace.ms = pace.frames + 1, pace.ms + ms
-    if ms > pace.max then pace.max = ms end
-end
-
--- a driver that failed hands the collector back to Lua
-local function pace_failed(err)
-    pace.on, pace.want = false, false
-    pcall(collectgarbage, "restart")
-    M.gc_mode, M.gc_desc = "incremental", "incremental (paced driver failed)"
-    log.err("perf: paced Lua collector failed, automatic collector back on: %s", tostring(err))
-end
-
--- main.lua's 1 s task: the collector must not stand still when the frame loop
--- does (a long load): a heap far above the live data is collected here.
-function M.gc_watch()
-    if not pace.on then return end
-    -- the frame loop stood still for 3 calls (3 s): the collector goes back to Lua; the first
-    -- frame after that stops it again (pace.want)
-    if M.frames == pace.last_frames then
-        pace.stalled = pace.stalled + 1
-        if pace.stalled >= 3 then
-            pace.on, pace.want, pace.stalled = false, true, 0
-            pcall(collectgarbage, "restart")
-            log.warn("perf: no frame for 3 s: the automatic Lua collector is back on until frames run again")
-            return
-        end
-    else
-        pace.stalled, pace.last_frames = 0, M.frames
-    end
-    if not pace.base_kb then return end
-    if collectgarbage("count") < pace.base_kb * 3 then return end
-    local ok, err = pcall(gc_pace, 20)
-    if not ok then pace_failed(err) end
 end
 
 -- One incremental collector step, timed (sdc_diag, once a second): only in
@@ -455,9 +238,7 @@ function M.gc_step_sample()
     if ms > gc_steps.max then gc_steps.max = ms end
 end
 
--- Every frame (main.lua's per-frame loop). sdcoop_bench sets bench_frame for
--- the length of its window only.
-M.bench_frame = nil
+-- Every frame (main.lua's per-frame loop).
 function M.frame()
     M.frames = M.frames + 1
     -- slow hooks are written here, not inside the hook: a print there is a
@@ -476,17 +257,6 @@ function M.frame()
     if w > fr.max then fr.max = w end
     if w >= SPIKE_MS then fr.over = fr.over + 1 end
     if w >= 16 then fr.over16 = fr.over16 + 1 end
-    if pace.want and not pace.on then
-        pace.want = false
-        pcall(collectgarbage, "stop")
-        pace.on, pace.active, pace.base_kb, pace.stalled = true, false, collectgarbage("count"), 0
-    end
-    if pace.on then
-        local okp, err = pcall(gc_pace)
-        if not okp then pace_failed(err) end
-    end
-    local bf = M.bench_frame
-    if bf then bf() end
 end
 
 local function top(list, n)
@@ -591,13 +361,6 @@ local function build(why, tasks, commit)
     -- collector: cycles finished in the window, worst sampled step
     local cycles = M.gc_cycles - (win.gc_cycles or M.gc_cycles)
     local step = gc_steps.n > 0 and string.format(", step max %.0f ms", gc_steps.max) or ""
-    -- paced collector: frames it worked in this window, its time, the worst frame's share
-    if pace.on then
-        local pw = win.pace or { frames = 0, ms = 0 }
-        step = step .. string.format(", paced: %d frames %.0f ms, worst %.1f ms", pace.frames - pw.frames,
-            pace.ms - pw.ms, pace.max)
-        if commit then win.pace = { frames = pace.frames, ms = pace.ms }; pace.max = 0 end
-    end
     -- UE4SS.log writes in the window (sdc_log): rate, time, the slowest one
     local lw = win.log or { n = 0, bytes = 0, ms = 0, slow = 0 }
     local wn, wb, wms = (writes.n or 0) - lw.n, (writes.bytes or 0) - lw.bytes, (writes.ms or 0) - lw.ms
@@ -635,9 +398,6 @@ local function build(why, tasks, commit)
         local oks, s = pcall(sp.window_text, commit)
         if oks and s then ctxs = " | " .. s .. ctxs end
     end
-    if M.reg.skipped_bp > 0 then
-        ctxs = ctxs .. string.format(" | BENCH MODE: %d Blueprint hooks not registered", M.reg.skipped_bp)
-    end
     local line = string.format("[PERF] %s %.0fs: fps=%.0f | mod hooks %.1fms/s: %s | mod tasks %.1fms/s: %s"
         .. " | worst calls: %s | mod work per frame: %s | parts: %s | msgs in: %s | FindAllOf: %s | lua heap %.1f MB (%+.1f, gc %s, %d cycles%s)"
         .. " | log writes %.1f/s %.1f KB/s %.1fms/s, max %.0f ms%s%s%s%s",
@@ -674,15 +434,10 @@ end
 -- counted once by its entries (raw next, at most COUNT_CAP each). One line
 -- with the biggest ones, so a growing cache shows its name in the log. A few
 -- ms, every 10th [PERF] window.
--- The same line counts this mod's Lua registry: UE4SS takes a registry
--- reference (luaL_ref) to every table passed for an out parameter of a
--- UFunction call (LuaUObject.cpp, the __call of a UFunction). The build we
--- ship (4fb9b61) releases it right after the call (luaL_unref); older UE4SS
--- 3.0.1 builds did not, and every such call then kept its table (an
--- FHitResult, an actor list) for the whole session. The references held
--- (slots minus luaL_ref's free list) must stay flat; and a probe call with
--- out parameters (KismetMathLibrary.BreakVector, pure math) must leave the
--- count as it was ("released") - "KEPT" means this UE4SS keeps them.
+-- The same line counts this mod's Lua registry: the references held (slots
+-- minus luaL_ref's free list) must stay flat - UE4SS takes one for every
+-- table passed for an out parameter of a UFunction call and releases it
+-- after the call.
 -- (Process memory - working set, private bytes - has no API reachable from
 -- Lua here: no UE4SS global and no Blueprint function returns it.)
 -- The same UE4SS call never destroys its parameter block either (zeroed,
@@ -719,39 +474,12 @@ local function registry_refs()
     return n, free, math.max(0, n - REG_FREELIST - free)
 end
 
-local function m_break_vector(kml, out) kml:BreakVector({ X = 1, Y = 2, Z = 3 }, out, out, out) end
-
--- One UFunction call with three out parameters: how many registry references
--- it left behind (0 = released), or nil when it could not run.
-function M.outparam_probe()
-    local ue = package.loaded["sdc_ue"]
-    local kml = type(ue) == "table" and type(ue.find_object) == "function"
-        and ue.find_object("/Script/Engine.Default__KismetMathLibrary") or nil
-    if not kml then return nil, "no KismetMathLibrary" end
-    local _, _, before = registry_refs()
-    if not before then return nil, "no registry" end
-    local out = {}
-    local ok, err = pcall(m_break_vector, kml, out)
-    local _, _, after = registry_refs()
-    if not ok then return nil, tostring(err) end
-    return after - before, out.X
-end
-
 local function registry_text()
     local n, free, used = registry_refs()
     if not n then return "lua registry: not readable" end
     local grow = reg_prev and string.format(", %+d since the last [MEM]", used - reg_prev) or ""
     reg_prev = used
-    local kept, info = M.outparam_probe()
-    local probe
-    if kept == nil then
-        probe = "out-param probe n/a (" .. tostring(info) .. ")"
-    elseif kept == 0 then
-        probe = "out-param references released"
-    else
-        probe = string.format("out-param references KEPT (+%d from one call: this UE4SS leaks every out-parameter table)", kept)
-    end
-    return string.format("lua registry %d slots, %d free, %d references held%s; %s", n, free, used, grow, probe)
+    return string.format("lua registry %d slots, %d free, %d references held%s", n, free, used, grow)
 end
 M.registry_refs = registry_refs
 

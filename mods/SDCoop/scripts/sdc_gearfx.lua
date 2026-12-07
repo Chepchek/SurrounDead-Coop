@@ -78,6 +78,7 @@
 -- the broadcast that now reaches CheckAttachments (refit below).
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local pawnstate = require("sdc_pawnstate")
 local items = require("sdc_items")
@@ -107,7 +108,6 @@ local FX_PARTS = {
     BP_SmallTacticalLightLocalAttachment_C = { "SpotLight" },
     BP_TacticalLightLocalAttachment_C = { "SpotLight" },
 }
-M.FX_PARTS = FX_PARTS
 local HOST_STATE_RPC = "/Game/JigSInventory/Jigsaw/Pickup/BP_JigPickupComponent.BP_JigPickupComponent_C:SERVER_UpdateAttachmentState"
 local LASER_RANGE = 5000      -- LaserEndPoint: forward vector * 5000
 local CAM_NEAR = 1500         -- host: the owner's camera counts when this close to its eyes ...
@@ -171,12 +171,8 @@ local function forward(r)
     local p, y = math.rad(r.Pitch), math.rad(r.Yaw)
     return { X = math.cos(p) * math.cos(y), Y = math.cos(p) * math.sin(y), Z = math.sin(p) }
 end
-M.forward = forward
 
-local function dist2(a, b)
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return dx * dx + dy * dy + dz * dz
-end
+local dist2 = util.dist_sq
 
 -- ---------------------------------------------------------------------------
 -- Holster gate: light / laser parts only for the weapon in hand
@@ -298,7 +294,6 @@ local function set_shown(pawn, weapon, m, show, why)
     end
     return changed
 end
-M.set_shown = set_shown
 
 -- One character: every light / laser module shown for the weapon in hand only.
 local function pass_pawn(p, pk, active, why)
@@ -453,7 +448,6 @@ local function aim_ray(pawn, start)
     if br then return eye, br, "base aim (RemoteViewPitch + actor yaw)" end
     return nil
 end
-M.aim_ray = aim_ray
 
 -- LaserEndPoint with the owner's aim: trace along the aim, then from the beam
 -- start to that point (the first thing in between wins).
@@ -482,7 +476,6 @@ local mine_n = 0
 -- AWAY_S; then looked up again (the gate loop may be down, an address can be
 -- reused).
 local AWAY_S = 0.5
-M.AWAY_S = AWAY_S
 local function note_away(ak, srec, now)
     local off = gate.away[ak]
     if off then
@@ -627,7 +620,6 @@ local REFIT_LOG_INFO = 30     -- refit lines at info level, then debug
 local REFIT_SEEN_MAX = 256    -- remembered weapons (by address + full name; no wrappers kept)
 
 local refit = { seen = {}, n = 0, hooked = false, logged = 0 }
-M.refit = refit
 
 -- Modules in the weapon's replicated RepAttachments.
 local function rep_modules(comp)

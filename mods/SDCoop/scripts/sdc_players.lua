@@ -24,6 +24,7 @@
 --   * the server's ClientRestart on a client starts the own setup at once.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
@@ -44,11 +45,7 @@ function M.init(state, session_api)
     S, api = state, session_api
 end
 
-local function dist(a, b)
-    if not a or not b then return math.huge end
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return math.sqrt(dx * dx + dy * dy + dz * dz)
-end
+local dist = util.dist_or_huge
 
 local function is_dead(pawn)
     return ue.valid(pawn) and ue.prop(pawn, "PlayerDead?") == true

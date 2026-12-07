@@ -23,6 +23,7 @@
 -- Log only; nothing in the game is changed.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 
@@ -47,16 +48,9 @@ local function n0(v)
     return string.format("%.0f", v)
 end
 
-local function loc_str(l)
-    if not l then return "?" end
-    return string.format("%.0f,%.0f,%.0f", l.X, l.Y, l.Z)
-end
+local loc_str = util.loc_text
 
-local function dist(a, b)
-    if not a or not b then return nil end
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return math.sqrt(dx * dx + dy * dy + dz * dz)
-end
+local dist = util.dist_or_nil
 
 local function ping_of(pc)
     local ps = ue.prop(pc, "PlayerState")

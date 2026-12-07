@@ -116,6 +116,7 @@
 -- callback returns nothing and never throws.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
@@ -132,42 +133,20 @@ local S = nil   -- sdc_session.state
 
 -- The vehicle radio (config vehicle_radio): its own module, given this
 -- module's pieces in M.install and run from tick / reset / the handlers (a
--- field, not a local: this chunk is at Lua's 200-locals limit).
+-- field, not a local: Lua allows 200 locals per chunk).
 M.radio = require("sdc_vehradio")
 -- The seats of a vehicle (config vehicle_seats): the table per class, the
 -- seat a newcomer gets, where it is, the seat messages' fields, the host's
 -- console command sdcoop_seat (a field too).
 M.vseats = require("sdc_vehseats")
-
--- ---------------------------------------------------------------------------
--- Constants
--- ---------------------------------------------------------------------------
-
-local VEH_CLASS = "BP_VehicleMaster_C"
-local VEH_PATH = "/Game/Blueprints/Vehicles/BP_VehicleMaster.BP_VehicleMaster_C"
-local CHAR_CLASS = "BP_PlayerCharacter_C"
-local CHAR_PATH = "/Game/Blueprints/BP_PlayerCharacter.BP_PlayerCharacter_C"
-local SPAWNER_CLASSES = { "BP_VehicleSpawner_C", "BP_VehicleUniqueSpawner_C" }
-local TRADER_CLASS = "BP_VehicleTraderSpawner_C"
-local TRADER_PATH = "/Game/Inventory/Traders/Traders/BP_VehicleTraderSpawner.BP_VehicleTraderSpawner_C"
-local SIT_MONTAGE = "/Game/Character/Anims/Interaction/Chr_SitInCar_Montage.Chr_SitInCar_Montage"
-local AIO_EVENT = "BndEvt__BP_MPLootContainer_AIOSubject_K2Node_ComponentBoundEvent_0_OnOptimizationUpdate__DelegateSignature"
-local DRIVE_TAGS = { "ScaresAnimals", "Player", "AI", "BanditCanAttack", "MilitaryCanAttack" }   -- @8004..8431
-
-local ECC_PAWN, ECC_CAMERA = 2, 4
-local ECR_IGNORE, ECR_BLOCK = 0, 2
-local KEEP_WORLD = 1
-local MOVE_WALKING = 1
-local PUSH_FORCE = 4e7          -- Interact_PushVehicle @12585
-local SCOPE_S = 1.0             -- our own calls + the BP's 0.1 s delayed VehicleInteraction
-local HOST_WINDOW_S = 0.6       -- the host's own interaction with a client-driven vehicle
-local RELEASE_S = 1.5           -- sdc_ctx caches player_for per second
-local MATCH_M = 2500            -- cm: host / client copies of one vehicle
-local NEAR_M = 1500             -- cm: a player acting on a vehicle stands this close (host copies)
-local STATE_EVERY_S = 10
-local CAP_EVERY_S = 10
-local PENDING_S = 4
-local PUSH_COOLDOWN_S = 2
+-- The classes, numbers and game pieces under all of it (sdc_vehcore): the
+-- most used ones as locals, the rest through C.
+local C = require("sdc_vehcore")
+local addr, parent_vehicle, apply, enabled = C.addr, C.parent_vehicle, C.apply, C.enabled
+local on, f0, fuel_of, health_of = C.on, C.f0, C.fuel_of, C.health_of
+local set_requires, seat_transform, locally_controlled, vehicle_by = C.set_requires, C.seat_transform, C.locally_controlled, C.vehicle_by
+local vehicle_at, discover, socket_loc, char_out = C.vehicle_at, C.discover, C.socket_loc, C.char_out
+local hook_self, cur, sit = C.hook_self, C.cur, C.sit
 
 local TEXT = {
     veh_full        = { "No free seat in this vehicle.", "В машине нет свободного места." },
@@ -185,407 +164,6 @@ for k, v in pairs(TEXT) do
 end
 
 -- ---------------------------------------------------------------------------
--- Small helpers
--- ---------------------------------------------------------------------------
-
-local function on(key) return cfg.get(key) ~= false end
-local function enabled() return on("vehicle_sync") end
-
-local function num(v)
-    if type(v) == "number" then return v end
-    return tonumber(v)
-end
-
-local function addr(o)
-    if o == nil then return nil end
-    return ctx.addr(o)
-end
-
-local function vec(v)
-    if v == nil then return nil end
-    local x = ue.try(function() return v.X end)
-    local y = ue.try(function() return v.Y end)
-    local z = ue.try(function() return v.Z end)
-    if type(x) == "number" and type(y) == "number" and type(z) == "number" then return { X = x, Y = y, Z = z } end
-    return nil
-end
-
-local function d2(a, b)
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return dx * dx + dy * dy + dz * dz
-end
-
-local function f0(x) return string.format("%.0f", tonumber(x) or 0) end
-
-local function safe(name, fn)
-    return function(...)
-        local ok, err = pcall(fn, ...)
-        if not ok then log.err_throttled("veh." .. name, "vehicles: %s: %s", name, tostring(err)) end
-    end
-end
-
-local function get(p)
-    if p == nil then return nil end
-    local ok, v = pcall(function() return p:get() end)
-    if ok then return v end
-    return nil
-end
-
-local logged = {}
-local function info_once(key, msg, ...)
-    if logged[key] then return end
-    logged[key] = true
-    log.info(msg, ...)
-end
-
--- Guard for our own calls into the game's vehicle functions: their hooks
--- (post) see them and must not report them as player actions.
-local applying = 0
-local function apply(fn)
-    applying = applying + 1
-    local ok, err = pcall(fn)
-    applying = applying - 1
-    return ok, err
-end
-
--- ---------------------------------------------------------------------------
--- Discovery (one FindAllOf per tick; objects are used only until the next)
--- ---------------------------------------------------------------------------
-
-local cur = { list = {}, by = {}, at = -100 }
-
-local cls_of = {}   -- [address] = { s = short name, cls = class name } (a class never changes)
-
-local function discover(force)
-    local t = os.clock()
-    if not force and t - cur.at < 0.25 then return end
-    local list, by, cls = {}, {}, {}
-    for _, v in ipairs(ue.find_all(VEH_CLASS)) do
-        if ue.valid(v) then
-            local s = ue.short(v)
-            if s ~= "" and s ~= "<none>" and not s:find("^Default__") then
-                local a = addr(v)
-                if a then
-                    list[#list + 1] = v
-                    by[a] = v
-                    local c = cls_of[a]
-                    if not c or c.s ~= s then c = { s = s, cls = ue.class_name(v) } end
-                    cls[a] = c
-                end
-            end
-        end
-    end
-    cls_of = cls
-    cur = { list = list, by = by, at = t }
-end
-
--- The ticks refresh the list every 2 s (a vehicle bought / destroyed shows up
--- that much later; vehicle_by refreshes at once on a miss).
-local function discover_slow()
-    if os.clock() - cur.at >= 2 or os.clock() < cur.at then discover(true) end
-end
-
-local function vehicle_by(a, name)
-    if not a then return nil end
-    local v = cur.by[a]
-    if v and ue.valid(v) and ue.short(v) == name then return v end
-    discover(true)
-    v = cur.by[a]
-    if v and ue.valid(v) and ue.short(v) == name then return v end
-    return nil
-end
-
--- The copy of one vehicle on this machine: nearest, same class preferred.
--- (a packed VSTATE matches several records against one list: the location
--- in one call, the class from discover's cache; `nodisc`: the caller keeps
--- the list fresh itself)
-local function loc_xyz(v)
-    local l = v:K2_GetActorLocation()
-    return l.X, l.Y, l.Z
-end
-
-local function vehicle_at(x, y, z, cls, maxd, nodisc)
-    if not (x and y and z) then return nil end
-    if not nodisc then discover(false) end
-    local best, bestd = nil, (maxd or MATCH_M) ^ 2
-    for _, v in ipairs(cur.list) do
-        if ue.valid(v) then
-            local ok, lx, ly, lz = pcall(loc_xyz, v)
-            if ok and type(lx) == "number" and type(ly) == "number" and type(lz) == "number" then
-                local d = (lx - x) * (lx - x) + (ly - y) * (ly - y) + (lz - z) * (lz - z)
-                if cls and cls ~= "" then
-                    local c = cls_of[addr(v) or -1]
-                    if (c and c.cls or ue.class_name(v)) ~= cls then d = d * 4 + 1 end
-                end
-                if d <= bestd then best, bestd = v, d end
-            end
-        end
-    end
-    return best
-end
-
-local function chars()
-    local t = {}
-    -- (shared with the other ticks for a quarter second)
-    for _, c in ipairs(ue.find_all_recent(CHAR_CLASS) or {}) do
-        if ue.valid(c) and not ue.short(c):find("^Default__") then t[#t + 1] = c end
-    end
-    return t
-end
-
--- Address of the known vehicle a character is attached to, or nil.
-local function parent_vehicle(ch)
-    local p = ue.try(function() return ch:GetAttachParentActor() end)
-    if not ue.valid(p) then return nil end
-    local a = addr(p)
-    if a and cur.by[a] then return a end
-    return nil
-end
-
-local function locally_controlled(ch)
-    return ue.try(function() return ch:IsLocallyControlled() end) == true
-end
-
--- ---------------------------------------------------------------------------
--- The game's vehicle pieces
--- ---------------------------------------------------------------------------
-
-local function mcomp(v)
-    local m = ue.prop(v, "VehicleMovementComponent")
-    if ue.valid(m) then return m end
-    return nil
-end
-
--- true: the engine uses the replicated inputs (ReplicatedState); false: this
--- machine's own raw inputs (the game's setting).
-local function set_requires(v, want)
-    local m = mcomp(v)
-    if not m then return false end
-    if ue.prop(m, "bRequiresControllerForInputs") == want then return true end
-    pcall(function() m:SetRequiresControllerForInputs(want) end)
-    if ue.prop(m, "bRequiresControllerForInputs") ~= want then ue.set_prop(m, "bRequiresControllerForInputs", want) end
-    local ok = ue.prop(m, "bRequiresControllerForInputs") == want
-    if not ok then log.err_throttled("veh.requires", "vehicles: cannot set bRequiresControllerForInputs on %s", ue.short(v)) end
-    return ok
-end
-
-local function fuel_of(v)
-    local fc = ue.prop(v, "FuelComponent")
-    if not ue.valid(fc) then return nil, nil, nil end
-    return num(ue.prop(fc, "CurrentFuel")), num(ue.prop(fc, "MaxFuel")), fc
-end
-
-local function health_of(v)
-    local hc = ue.prop(v, "VehicleHealthComponent")
-    if not ue.valid(hc) then return nil, nil, nil end
-    return num(ue.prop(hc, "CurrentHealth")), num(ue.prop(hc, "MaxHealth")), hc
-end
-
-local function timer_active(o, fn)
-    local k = ue.ksl()
-    return k ~= nil and ue.try(function() return k:K2_IsTimerActive(o, fn) end) == true
-end
-
--- Timers by function name are the same timers the Blueprint sets with
--- bind(self.X) (K2_SetTimer / K2_ClearTimer find the same dynamic delegate).
-local function set_timer(o, fn, secs)
-    local k = ue.ksl()
-    if k then pcall(function() k:K2_SetTimer(o, fn, secs, true, false, 0, 0) end) end
-end
-
-local function clear_timer(o, fn)
-    local k = ue.ksl()
-    if k then pcall(function() k:K2_ClearTimer(o, fn) end) end
-end
-
-local function engine_sound(v, run)
-    local snd = ue.prop(v, "EngineSound")
-    if not ue.valid(snd) then return false end
-    local active = ue.try(function() return snd:IsActive() end) == true
-    if run then
-        -- A FadeOut (the game's exit @23409, its death in a vehicle @9456,
-        -- stop_services) keeps the component active until the sound has
-        -- faded, 2.5 s: GetPlayState() is then FadingOut (4). Started again
-        -- at once (Activate(true) restarts it): a car that keeps its driver
-        -- went quiet for ~3 s on the host after the host's refused get-in or
-        -- its exit as a passenger (up to 0.7.3).
-        if not active or ue.try(function() return snd:GetPlayState() end) == 4 then
-            pcall(function() snd:Activate(true) end)
-        end
-        if not timer_active(v, "VehicleSound") then set_timer(v, "VehicleSound", 0.2) end
-    else
-        if active then pcall(function() snd:FadeOut(2.5, 0, 0) end) end
-        clear_timer(v, "VehicleSound")
-    end
-    return true
-end
-
--- Mesh vs. characters, as Interact_GetInVehicle (@11074) / ExitVehicle (@304).
-local function set_collision(v, occupied)
-    local mesh = ue.prop(v, "Mesh")
-    if not ue.valid(mesh) then return end
-    for _, chan in ipairs({ ECC_PAWN, ECC_CAMERA }) do
-        local r = ue.try(function() return mesh:GetCollisionResponseToChannel(chan) end)
-        if occupied and r ~= ECR_IGNORE then
-            pcall(function() mesh:SetCollisionResponseToChannel(chan, ECR_IGNORE) end)
-        elseif not occupied and r == ECR_IGNORE then
-            pcall(function() mesh:SetCollisionResponseToChannel(chan, ECR_BLOCK) end)
-        end
-    end
-end
-
-local function tag_names(v)
-    local tags = ue.prop(v, "Tags")
-    if not tags then return nil, nil end
-    local names = {}
-    local ok = pcall(function()
-        tags:ForEach(function(_, el) names[#names + 1] = ue.str(el:get()) end)
-    end)
-    if not ok then return nil, nil end
-    return tags, names
-end
-
--- The tags the game adds while someone drives (AI targets the vehicle).
-local function ensure_tags(v)
-    local tags, names = tag_names(v)
-    if not tags then return end
-    local have = {}
-    for _, n in ipairs(names) do have[n] = true end
-    local n = #names
-    for _, t in ipairs(DRIVE_TAGS) do
-        if not have[t] then
-            n = n + 1
-            local i = n
-            if not pcall(function() tags[i] = FName(t) end) then return end
-        end
-    end
-end
-
-local function strip_tags(v)
-    local tags, names = tag_names(v)
-    if not tags then return end
-    local drop, keep, changed = {}, {}, false
-    for _, t in ipairs(DRIVE_TAGS) do drop[t] = true end
-    for _, n in ipairs(names) do
-        if drop[n] then changed = true else keep[#keep + 1] = n end
-    end
-    if not changed then return end
-    pcall(function()
-        tags:Empty()
-        for i, n in ipairs(keep) do tags[i] = FName(n) end
-    end)
-end
-
--- The sit montage. The host may load it once (a host that never ran an entry
--- itself); a client takes it only from memory (no synchronous load there: it
--- is in memory once that machine ran any get-in).
-local sit = { obj = nil, tried = false }
-local function sit_montage()
-    if sit.obj and ue.valid(sit.obj) then return sit.obj end
-    if S and S.role == "host" and not sit.tried then
-        sit.tried = true
-        ue.load_asset(SIT_MONTAGE, "vehicles")
-    end
-    sit.obj = ue.loaded_asset(SIT_MONTAGE, "vehicles")
-    return sit.obj
-end
-
--- A seat's pose (sdc_vehseats: "car" | "floor"): Chr_SittingFloor_Montage
--- for "floor" (the game's own sit-down pose, BP_PlayerCharacter @58424; same
--- loading rule as the sit montage; its Sitting? / regeneration branch is not
--- touched), Chr_SitInCar otherwise or when it is not in memory.
-sit.FLOOR = "/Game/Character/Anims/Interaction/Chr_SittingFloor_Montage.Chr_SittingFloor_Montage"
-function sit.pose(pose)
-    if pose == "floor" then
-        if not (sit.floor and ue.valid(sit.floor)) then
-            if S and S.role == "host" and not sit.floor_tried then
-                sit.floor_tried = true
-                ue.load_asset(sit.FLOOR, "vehicles")
-            end
-            sit.floor = ue.loaded_asset(sit.FLOOR, "vehicles")
-        end
-        if sit.floor and ue.valid(sit.floor) then return sit.floor end
-    end
-    return sit_montage()
-end
-
-local function playing_sit(ch)
-    local m = ue.try(function() return ch:GetCurrentMontage() end)
-    if not ue.valid(m) then return false, m end
-    local s = ue.short(m)
-    return s:find("SitInCar", 1, true) ~= nil or s:find("SittingFloor", 1, true) ~= nil, m
-end
-
-local function stop_sit(ch)
-    local yes, m = playing_sit(ch)
-    if yes then pcall(function() ch:StopAnimMontage(m) end) end
-end
-
--- Driver seat (PlayerLocation, as @11537) or its mirror across the vehicle's
--- centre line (the passenger seat the game does not have).
-local function seat_transform(v, passenger)
-    local pl = ue.prop(v, "PlayerLocation")
-    if not ue.valid(pl) then return nil, nil end
-    local loc = vec(ue.try(function() return pl:K2_GetComponentLocation() end))
-    local r = ue.try(function() return pl:K2_GetComponentRotation() end)
-    if not loc then return nil, nil end
-    local rot = {
-        Pitch = num(ue.try(function() return r.Pitch end)) or 0,
-        Yaw = num(ue.try(function() return r.Yaw end)) or 0,
-        Roll = 0,
-    }
-    if passenger then
-        local o = ue.location(v)
-        local rv = vec(ue.try(function() return v:GetActorRightVector() end))
-        if not (o and rv) then return nil, nil end
-        local s = (loc.X - o.X) * rv.X + (loc.Y - o.Y) * rv.Y + (loc.Z - o.Z) * rv.Z
-        loc = { X = loc.X - 2 * s * rv.X, Y = loc.Y - 2 * s * rv.Y, Z = loc.Z - 2 * s * rv.Z }
-    end
-    return loc, rot
-end
-
-local function socket_loc(v, name)
-    local mesh = ue.prop(v, "Mesh")
-    if not ue.valid(mesh) then return nil end
-    return vec(ue.try(function() return mesh:GetSocketLocation(FName(name)) end))
-end
-
--- A character out of a vehicle on this machine (the host's copy of it):
--- VehicleInteraction(false) as the character's own exit path (@88168).
-local function char_out(ch)
-    apply(function() ch:VehicleInteraction(false, nil) end)
-    local dc = ue.prop(ch, "VehicleDrivingComponent")
-    if ue.valid(dc) then ue.set_prop(dc, "Vehicle", nil) end
-    if ue.prop(ch, "InVehicle?") == true then ue.set_prop(ch, "InVehicle?", false) end
-end
-
--- ExitVehicle's tail after Event_ExitVehicle (@216..519). With someone left
--- inside (a passenger who takes the wheel) the vehicle keeps running.
-local function exit_tail(v, ch, still_occupied)
-    local cmc = ch and ue.prop(ch, "CharacterMovement")
-    if ue.valid(cmc) then pcall(function() cmc:SetMovementMode(MOVE_WALKING, 0) end) end
-    set_collision(v, still_occupied)
-    if still_occupied then return end
-    local m = mcomp(v)
-    if m then pcall(function() m:SetHandbrakeInput(true) end) end
-    local _, _, fc = fuel_of(v)
-    if fc then pcall(function() fc:StopSpendFuel() end) end
-end
-
--- Everything a driver keeps running (@7691..9142), without a character.
-local function stop_services(v, still_occupied)
-    engine_sound(v, false)
-    clear_timer(v, "CheckWater")
-    clear_timer(v, "Event_Noise")
-    local _, _, fc = fuel_of(v)
-    if fc then pcall(function() fc:StopSpendFuel() end) end
-    local m = mcomp(v)
-    if m then pcall(function() m:SetHandbrakeInput(true) end) end
-    set_collision(v, still_occupied)
-    if not still_occupied then strip_tags(v) end
-end
-
--- ---------------------------------------------------------------------------
 -- Host state
 -- ---------------------------------------------------------------------------
 
@@ -596,8 +174,7 @@ end
 --   dirty, sig, got, occ_got, sent_at, upd, push_at }
 local vs = {}
 -- seats[remote pc key] = { vaddr, vname, seat = "driver" | "passenger", idx (1
---   = driver; nil = 2), geo (its seat's geometry, a copy), cap (knows seats
---   3+: VENTER "s2"), at, accept }
+--   = driver; nil = 2), geo (its seat's geometry, a copy), at, accept }
 local seats = {}
 local watch_n = 0
 local outer_cache = {}
@@ -930,8 +507,8 @@ local function unweld(ch, v)
     local cap = ue.prop(ch, "CapsuleComponent")
     if ue.valid(cap) and ue.call(cap, "UnWeldFromParent") then return "unwelded" end
     local ok = pcall(function()
-        ch:K2_DetachFromActor(KEEP_WORLD, KEEP_WORLD, KEEP_WORLD)
-        ch:K2_AttachToActor(v, FName("None"), KEEP_WORLD, KEEP_WORLD, KEEP_WORLD, false)
+        ch:K2_DetachFromActor(C.KEEP_WORLD, C.KEEP_WORLD, C.KEEP_WORLD)
+        ch:K2_AttachToActor(v, FName("None"), C.KEEP_WORLD, C.KEEP_WORLD, C.KEEP_WORLD, false)
     end)
     return ok and "re-attached unwelded" or "unweld FAILED"
 end
@@ -950,17 +527,17 @@ function SEATK.cam(ch, r, want)
         local was = {}
         for _, part in ipairs(SEATK.CAM_PARTS) do
             local c = ue.prop(ch, part)
-            local cr = ue.valid(c) and ue.try(function() return c:GetCollisionResponseToChannel(ECC_CAMERA) end)
-            if type(cr) == "number" and cr ~= ECR_IGNORE then
+            local cr = ue.valid(c) and ue.try(function() return c:GetCollisionResponseToChannel(C.ECC_CAMERA) end)
+            if type(cr) == "number" and cr ~= C.ECR_IGNORE then
                 was[part] = cr
-                pcall(function() c:SetCollisionResponseToChannel(ECC_CAMERA, ECR_IGNORE) end)
+                pcall(function() c:SetCollisionResponseToChannel(C.ECC_CAMERA, C.ECR_IGNORE) end)
             end
         end
         r.cam = was
     elseif not want and r.cam ~= nil then
         for part, cr in pairs(r.cam) do
             local c = ue.prop(ch, part)
-            if ue.valid(c) then pcall(function() c:SetCollisionResponseToChannel(ECC_CAMERA, cr) end) end
+            if ue.valid(c) then pcall(function() c:SetCollisionResponseToChannel(C.ECC_CAMERA, cr) end) end
         end
         r.cam = nil
     end
@@ -986,9 +563,9 @@ local function seat_mark(ch, v, va, label, is_local, pose, crowd)
     if ue.valid(mesh) then
         if not is_local then
             local cur_r = ue.try(function() return mesh:GetCollisionResponseToChannel(SEATK.vis) end)
-            if type(cur_r) == "number" and cur_r ~= ECR_IGNORE then
+            if type(cur_r) == "number" and cur_r ~= C.ECR_IGNORE then
                 if r.vis == nil then r.vis = cur_r end
-                pcall(function() mesh:SetCollisionResponseToChannel(SEATK.vis, ECR_IGNORE) end)
+                pcall(function() mesh:SetCollisionResponseToChannel(SEATK.vis, C.ECR_IGNORE) end)
             end
         end
         if host and not is_local and ue.prop(mesh, "bOnlyAllowAutonomousTickPose") == true then
@@ -1008,7 +585,7 @@ local function seat_mark(ch, v, va, label, is_local, pose, crowd)
                     label, r.vname, ue.short(sm), r.sit_n, ue.valid(m) and ue.short(m) or "nothing")
             end
         elseif not sm then
-            info_once("nosit", "vehicles: pose: Chr_SitInCar_Montage not loaded here; seated players keep their pose")
+            C.info_once("nosit", "vehicles: pose: Chr_SitInCar_Montage not loaded here; seated players keep their pose")
         end
     end
     if fresh then
@@ -1019,7 +596,7 @@ local function seat_mark(ch, v, va, label, is_local, pose, crowd)
         log.info("vehicles: pose: %s seated in %s here (attach: %s; interact trace: %s; pose tick: %s; sit montage: %s)",
             label, r.vname, tostring(r.unwelded or "replicated"),
             is_local and "own player" or (r.vis ~= nil and "opened" or "unchanged"),
-            r.tickpose ~= nil and "forced on" or "engine's", playing_sit(ch) and "playing" or "missing")
+            r.tickpose ~= nil and "forced on" or "engine's", C.playing_sit(ch) and "playing" or "missing")
     end
 end
 
@@ -1038,8 +615,8 @@ local function seat_clear(ca, r, ch, label)
             end
         end
     end
-    local was = playing_sit(ch)
-    stop_sit(ch)
+    local was = C.playing_sit(ch)
+    C.stop_sit(ch)
     log.info("vehicles: pose: %s out of %s here (sit montage %s; interact trace / pose tick restored)",
         label, r.vname, was and "stopped" or "already off")
 end
@@ -1100,7 +677,7 @@ end
 -- -> MC_StopMontage): the sit montage of a player who got out ends on every
 -- other machine too (IncludeLocal false: the exit already stopped it here).
 local function stop_sit_everywhere(ch)
-    local sm = sit_montage()
+    local sm = C.sit_montage()
     if ch and sm then pcall(function() ch:StopMontage(sm, false) end) end
     -- (a floor seat's pose: only once that montage was in use here)
     if ch and sit.floor and ue.valid(sit.floor) then pcall(function() ch:StopMontage(sit.floor, false) end) end
@@ -1167,7 +744,7 @@ local function resolve(wco, a0)
     -- (the host's key press is read at most once per call: ~10 engine reads)
     local press = nil
     if st.scope_key and t < (st.scope_till or 0) then
-        local take = applying > 0
+        local take = C.applying > 0
         if not take then
             press = host_interacting(a, true)
             take = not press
@@ -1179,12 +756,12 @@ local function resolve(wco, a0)
     end
     if press == nil then press = host_interacting(a, true) end
     if press then
-        st.host_till = t + HOST_WINDOW_S
+        st.host_till = t + C.HOST_WINDOW_S
         return false
     end
     if st.driver_key then
         -- not pressing (just read): looking at it?
-        if host_interacting(a, false, true) then st.host_till = t + HOST_WINDOW_S end
+        if host_interacting(a, false, true) then st.host_till = t + C.HOST_WINDOW_S end
         if t < (st.host_till or 0) then return false end
         -- the host's own refuel / repair hold on it: UseGasCan / the repair
         -- kit (@1887 / @1923, Duration after the press) and the timer bar's
@@ -1249,7 +826,7 @@ end
 
 local function ensure_resolver()
     if not ctx.SCOPE_API then
-        info_once("noscope", "vehicles: sdc_ctx has no SCOPE_API: clients cannot drive through the host")
+        C.info_once("noscope", "vehicles: sdc_ctx has no SCOPE_API: clients cannot drive through the host")
         return false
     end
     if ctx.scope_resolver ~= my_resolver then
@@ -1282,7 +859,7 @@ end
 -- "beyond the last layer" (@28247) hides the mesh and turns the hit boxes
 -- off; the game's own handler with "visible" turns them back on.
 local function keep_awake(v, st)
-    local m = mcomp(v)
+    local m = C.mcomp(v)
     if m and ue.prop(m, "bUpdateOnlyIfRendered") == true then
         if st.upd == nil then st.upd = true end
         ue.set_prop(m, "bUpdateOnlyIfRendered", false)
@@ -1292,8 +869,8 @@ local function keep_awake(v, st)
     local hidden = ue.valid(mesh) and ue.try(function() return mesh:IsVisible() end) == false
     local nohits = ue.valid(hb) and ue.try(function() return hb:GetGenerateOverlapEvents() end) == false
     if hidden or nohits then
-        local ok = ue.call(v, AIO_EVENT, false, 0, true)
-        info_once("aio:" .. st.name, "vehicles: %s was optimized away on the host (hidden=%s hitbox off=%s): woken for its remote driver (ok=%s)",
+        local ok = ue.call(v, C.AIO_EVENT, false, 0, true)
+        C.info_once("aio:" .. st.name, "vehicles: %s was optimized away on the host (hidden=%s hitbox off=%s): woken for its remote driver (ok=%s)",
             st.name, tostring(hidden), tostring(nohits), tostring(ok))
     end
 end
@@ -1304,11 +881,11 @@ local function host_services(v)
     local fuel = fuel_of(v)
     local _, _, fc = fuel_of(v)
     local running = fuel ~= nil and fuel > 0
-    if running and ue.prop(v, "EngineOn?") ~= false then engine_sound(v, true) end
-    if not timer_active(v, "CheckWater") then set_timer(v, "CheckWater", 0.5) end
-    if fc and not timer_active(fc, "FuelSpend") then pcall(function() fc:StartFuelSpend() end) end
-    if running and not timer_active(v, "Event_Noise") then set_timer(v, "Event_Noise", 2) end
-    ensure_tags(v)
+    if running and ue.prop(v, "EngineOn?") ~= false then C.engine_sound(v, true) end
+    if not C.timer_active(v, "CheckWater") then C.set_timer(v, "CheckWater", 0.5) end
+    if fc and not C.timer_active(fc, "FuelSpend") then pcall(function() fc:StartFuelSpend() end) end
+    if running and not C.timer_active(v, "Event_Noise") then C.set_timer(v, "Event_Noise", 2) end
+    C.ensure_tags(v)
 end
 
 -- Interact_GetInVehicle creates a VehicleUI on the screen of the machine
@@ -1405,12 +982,9 @@ local function send_seat(pc, kind, extra, ...)
     if pc then net.send_to(pc, "VSEAT", kind, extra or "", ...) end
 end
 
--- The seats that count for remote player `key` in this vehicle (`cap`: it
--- knows seats 3+; nil = its record's).
-function SEATK.layout(st, key, cap)
-    local seat = key and seats[key]
-    if cap == nil then cap = seat and seat.cap end
-    return M.vseats.layout(st.cls, { cap = cap == true, passengers = on("vehicle_passengers") })
+-- The seats that count for a remote player in this vehicle.
+function SEATK.layout(st)
+    return M.vseats.layout(st.cls, { passengers = on("vehicle_passengers") })
 end
 
 -- Somebody besides remote player `key` sits in vehicle a.
@@ -1427,7 +1001,7 @@ end
 -- name - the client says "Seat N of M: nobody drives" (up to then the
 -- host's name, also with the host out of the car).
 function SEATK.tell_pass(pc, st, key, idx, geo, tell, driver_name)
-    local lay = SEATK.layout(st, key)
+    local lay = SEATK.layout(st)
     local seat = seats[key]
     local dn = driver_name or (st.driver_key and name_of(st.driver_key))
         or ((seat and host_seated(seat.vaddr) and st.host_seat ~= "passenger") and cfg.player_name()) or ""
@@ -1437,7 +1011,7 @@ end
 -- VSEAT driver: "Seat 1 of M" only in a car of more than 2 seats with
 -- somebody else in it (a driver alone is told nothing, as before).
 function SEATK.tell_driver(pc, st, key, a, tell)
-    local lay = SEATK.layout(st, key)
+    local lay = SEATK.layout(st)
     if tell == nil then tell = lay.count > 2 and SEATK.others(a, st, key) end
     send_seat(pc, "driver", "", table.unpack(M.vseats.vseat_fields(1, 1, lay.count, M.vseats.SEAT1, tell)))
 end
@@ -1460,7 +1034,7 @@ function SEATK.early_step(v, a, st, key, ch)
     if parent_vehicle(ch) ~= a then return end
     apply(function() ch:VehicleInteraction(true, v) end)
     st.scope_till = os.clock()
-    st.step_till = os.clock() + SCOPE_S
+    st.step_till = os.clock() + C.SCOPE_S
     log.info("vehicles: seat: the host sits in %s: the get-in's delayed step ran now for %s, its player-0 window closed (the host's own exit stays the host's)",
         st.name, name_of(key))
 end
@@ -1483,13 +1057,13 @@ function SEATK.step_seen(hp, st, in_seat)
         st.name, how)
 end
 
--- `cap`: the client knows seats 3+ (nil: as its record says); `tell`: nil =
--- SEATK.tell_driver decides, "later" = no VSEAT here (the caller sends it
--- once it checked the seat: SEATK.take_wheel). Returns the game's get-in's ok.
-host_seat_driver = function(key, pc, ch, v, st, why, cap, tell)
+-- `tell`: nil = SEATK.tell_driver decides, "later" = no VSEAT here (the
+-- caller sends it once it checked the seat: SEATK.take_wheel). Returns the
+-- game's get-in's ok.
+host_seat_driver = function(key, pc, ch, v, st, why, tell)
     local a = addr(v)
     st.driver_key = key
-    st.scope_key, st.scope_till = key, os.clock() + SCOPE_S
+    st.scope_key, st.scope_till = key, os.clock() + C.SCOPE_S
     st.released_till = nil
     recount_watch()
     pcall(function() v:SetOwner(pc) end)
@@ -1497,7 +1071,6 @@ host_seat_driver = function(key, pc, ch, v, st, why, cap, tell)
     seats[key] = seat
     seat.vaddr, seat.vname, seat.seat, seat.at = a, st.name, "driver", os.clock()
     seat.idx, seat.geo = 1, nil
-    if cap ~= nil then seat.cap = cap end
     M.vseats.drop(st, key)
     SEATK.took(st, name_of(key))
     hold_position(ch, seat)
@@ -1520,7 +1093,7 @@ host_seat_driver = function(key, pc, ch, v, st, why, cap, tell)
     end
     if host_attached(a) and not host_was then
         local hp = ue.local_pawn()
-        if hp then pcall(function() hp:K2_DetachFromActor(KEEP_WORLD, KEEP_WORLD, KEEP_WORLD) end) end
+        if hp then pcall(function() hp:K2_DetachFromActor(C.KEEP_WORLD, C.KEEP_WORLD, C.KEEP_WORLD) end) end
         log.err("vehicles: the game's entry for %s attached the HOST to %s; detached again", name_of(key), st.name)
     end
     -- the game welded the character: unweld now, so its seat replicates (a
@@ -1542,8 +1115,8 @@ host_seat_driver = function(key, pc, ch, v, st, why, cap, tell)
     return ok
 end
 
--- idx: the seat (2.., sdc_vehseats); cap: the client knows seats 3+.
-local function host_seat_passenger(key, pc, ch, v, st, driver_name, why, idx, cap)
+-- idx: the seat (2.., sdc_vehseats).
+local function host_seat_passenger(key, pc, ch, v, st, driver_name, why, idx)
     local a = addr(v)
     idx = idx or 2
     local geo = M.vseats.geo(st.cls, idx) or M.vseats.geo(st.cls, 2)
@@ -1556,7 +1129,6 @@ local function host_seat_passenger(key, pc, ch, v, st, driver_name, why, idx, ca
     seats[key] = seat
     seat.vaddr, seat.vname, seat.seat, seat.at = a, st.name, "passenger", os.clock()
     seat.idx, seat.geo = idx, geo
-    if cap ~= nil then seat.cap = cap end
     M.vseats.set(st, idx, key)
     hold_position(ch, seat)
     -- the game's driving state first (InVehicle?, its Vehicle): then the
@@ -1564,13 +1136,13 @@ local function host_seat_passenger(key, pc, ch, v, st, driver_name, why, idx, ca
     clear_area_flags(v, false)
     apply(function() ch:VehicleInteraction(true, v) end)
     -- not welded: a welded seat would not replicate (see "Seated characters")
-    pcall(function() ch:K2_AttachToActor(v, FName("None"), KEEP_WORLD, KEEP_WORLD, KEEP_WORLD, false) end)
+    pcall(function() ch:K2_AttachToActor(v, FName("None"), C.KEEP_WORLD, C.KEEP_WORLD, C.KEEP_WORLD, false) end)
     if loc then pcall(function() ch:K2_SetActorLocationAndRotation(loc, rot, false, {}, true) end) end
     local m = sit.pose(geo.pose)
     if m then pcall(function() ch:PlayMontage(m, 1.0) end) end
     clear_area_flags(v, false)
     if parent_vehicle(ch) == a then seat_mark(ch, v, a, name_of(key), false, geo.pose) end
-    set_collision(v, true)
+    C.set_collision(v, true)
     st.dirty = true
     M.stats.passengers = M.stats.passengers + 1
     SEATK.tell_pass(pc, st, key, idx, geo, true, driver_name)
@@ -1596,26 +1168,26 @@ function SEATK.take_wheel(v, a, st, key, pc, ch, idx)
     M.stats.promoted = M.stats.promoted + 1
     -- (its VSEAT driver only once the check passed: a client told "you now
     -- drive" and put back in its seat a moment later kept that wrong notice)
-    host_seat_driver(key, pc, ch, v, st, string.format("the passenger in seat %d takes the free wheel (its seat key)", idx), nil, "later")
+    host_seat_driver(key, pc, ch, v, st, string.format("the passenger in seat %d takes the free wheel (its seat key)", idx), "later")
     local near = M.vseats.NEAR * M.vseats.NEAR
     local l1, cl = seat_transform(v, false), ue.location(ch)
-    local ok_c = not (l1 and cl) or d2(l1, cl) <= near
+    local ok_c = not (l1 and cl) or util.dist_sq(l1, cl) <= near
     local h1 = h0 and ue.location(hp)
-    local ok_h = not (h0 and h1) or d2(h0, h1) <= near
+    local ok_h = not (h0 and h1) or util.dist_sq(h0, h1) <= near
     if ok_c and ok_h then
         SEATK.tell_driver(pc, st, key, a, nil)
         return true
     end
     log.err("vehicles: seat: the game's get-in for %s (seat %d of %s) did not seat it at the wheel (it is %s cm from the wheel, the host moved %s cm): undone, %s stays a passenger",
-        name_of(key), idx, st.name, l1 and cl and f0(math.sqrt(d2(l1, cl))) or "?", h0 and h1 and f0(math.sqrt(d2(h0, h1))) or "0",
+        name_of(key), idx, st.name, l1 and cl and f0(math.sqrt(util.dist_sq(l1, cl))) or "?", h0 and h1 and f0(math.sqrt(util.dist_sq(h0, h1))) or "0",
         name_of(key))
     st.driver_key, st.scope_key = nil, nil
-    st.released_till = os.clock() + RELEASE_S
+    st.released_till = os.clock() + C.RELEASE_S
     -- (the wheel free again: still waited for, SEATK.took)
     if waited then st.took_at, st.wheel_wait = nil, true end
     pcall(function() v:SetOwner(nil) end)
     set_requires(v, false)
-    local m = mcomp(v)
+    local m = C.mcomp(v)
     if m and st.upd ~= nil then ue.set_prop(m, "bUpdateOnlyIfRendered", st.upd) end
     st.upd = nil
     if seat then
@@ -1646,10 +1218,9 @@ end
 -- handbrake on (the collision stays the occupied car's) until somebody
 -- drives - a newcomer (the wheel is the first free seat) or a passenger with
 -- its seat key (SEATK.host_key / client_switch). The passengers are told
--- once: the host on its screen, a client that knows the key (VENTER "sw")
--- by VSWR wheel; an older client is not moved and not told (it gets out
--- and in again). A host passenger's own driving keys would still reach its
--- copy of a car nobody drives: held parked every frame (SEATK.hold_frame).
+-- once: the host on its screen, a client by VSWR wheel. A host passenger's
+-- own driving keys would still reach its copy of a car nobody drives: held
+-- parked every frame (SEATK.hold_frame).
 function SEATK.wheel_free(v, st, why)
     local a = addr(v)
     -- somebody holds the wheel (the host, beside which a remote driver record
@@ -1661,7 +1232,7 @@ function SEATK.wheel_free(v, st, why)
     local host_in_car = host_attached(a)
     if host_in_car and st.host_seat ~= "passenger" then return host_services(v) end
     if not (M.vseats.any(st) or host_in_car) then return end
-    stop_services(v, true)
+    C.stop_services(v, true)
     st.dirty = true
     st.wheel_wait = true   -- (SEATK.took)
     local told = {}
@@ -1675,14 +1246,14 @@ function SEATK.wheel_free(v, st, why)
         else
             local seat = seats[o.who]
             local pc = remote_pc_of(o.who)
-            if pc and seat and seat.sw then
+            if pc and seat then
                 net.send_to(pc, "VSWR", "wheel")
                 told[#told + 1] = name_of(o.who)
             end
         end
     end
     log.info("vehicles: seat: the driver left %s (%s): passengers %s stay in their seats; parked (engine off, handbrake on) until somebody drives (told: %s)",
-        st.name, tostring(why), SEATK.seats_text(st), #told > 0 and table.concat(told, ", ") or "nobody - older clients only")
+        st.name, tostring(why), SEATK.seats_text(st), #told > 0 and table.concat(told, ", ") or "nobody")
 end
 
 -- This machine's player (the host) told the wheel is free: with its seat
@@ -1705,7 +1276,7 @@ function SEATK.host_wheel(v, a, st, from)
     st.host_seat, st.host_idx, st.host_geo = "driver", nil, nil
     SEATK.took(st, cfg.player_name())
     SEATK.hold_va = nil
-    local m = mcomp(v)
+    local m = C.mcomp(v)
     if m then
         pcall(function() m:SetHandbrakeInput(false) end)
         pcall(function() m:SetBrakeInput(0) end)
@@ -1731,7 +1302,7 @@ end
 -- zombies walked through the empty car until the next get-in).
 function SEATK.park_empty(v, st, a)
     if st.driver_key or M.vseats.any(st) or host_attached(a) then return end
-    stop_services(v, false)
+    C.stop_services(v, false)
     st.dirty = true
     st.wheel_wait = nil
     log.info("vehicles: seat: %s: the last passenger out, nobody at the wheel: parked (engine off, handbrake on, collision back)", st.name)
@@ -1767,7 +1338,7 @@ local function host_unseat(key, why, opts)
         if v then
             local others = (st ~= nil and M.vseats.any(st)) or host_attached(seat.vaddr)
             if attached and can_redirect(pc) then
-                if st then st.scope_key, st.scope_till = key, os.clock() + SCOPE_S end
+                if st then st.scope_key, st.scope_till = key, os.clock() + C.SCOPE_S end
                 recount_watch()
                 ue.set_prop(v, "GetOutPasseenger", opts.side == "p")
                 -- Event_ExitVehicle removes self.VehicleUI (@23977): with the
@@ -1783,27 +1354,27 @@ local function host_unseat(key, why, opts)
                     log.info("vehicles: hud: the host's own panel %s kept on screen (%s's exit from %s took it)",
                         ue.short(host_ui), name_of(key), seat.vname)
                 end
-                exit_tail(v, ch, others)
+                C.exit_tail(v, ch, others)
             elseif attached then
                 -- no player-0 redirect: the same steps without the game's function
-                pcall(function() ch:K2_DetachFromActor(KEEP_WORLD, KEEP_WORLD, KEEP_WORLD) end)
+                pcall(function() ch:K2_DetachFromActor(C.KEEP_WORLD, C.KEEP_WORLD, C.KEEP_WORLD) end)
                 local loc = socket_loc(v, opts.side == "p" and "PassengerSide" or "DriverSide")
                 if loc then pcall(function() ch:K2_SetActorLocationAndRotation(loc, ue.rotation(ch), false, {}, false) end) end
-                stop_sit(ch)
-                stop_services(v, others)
-                exit_tail(v, ch, others)
+                C.stop_sit(ch)
+                C.stop_services(v, others)
+                C.exit_tail(v, ch, others)
             else
-                stop_services(v, others)
+                C.stop_services(v, others)
             end
-            clear_timer(v, "Event_Noise")
+            C.clear_timer(v, "Event_Noise")
             pcall(function() v:SetOwner(nil) end)
             set_requires(v, false)
-            local m = mcomp(v)
+            local m = C.mcomp(v)
             if m and st and st.upd ~= nil then ue.set_prop(m, "bUpdateOnlyIfRendered", st.upd) end
         end
         if st then
             st.driver_key, st.scope_key = nil, nil
-            st.released_till = os.clock() + RELEASE_S
+            st.released_till = os.clock() + C.RELEASE_S
             st.upd = nil
             st.dirty = true
         end
@@ -1811,7 +1382,7 @@ local function host_unseat(key, why, opts)
     else
         local idx = seat.idx or (st and M.vseats.idx_of(st, key)) or 2
         if attached and v then
-            pcall(function() ch:K2_DetachFromActor(KEEP_WORLD, KEEP_WORLD, KEEP_WORLD) end)
+            pcall(function() ch:K2_DetachFromActor(C.KEEP_WORLD, C.KEEP_WORLD, C.KEEP_WORLD) end)
             -- seat 2 at the passenger door (as before); a seat 3+ at its own
             -- door, moved back to its row (the other side when that is blocked)
             local loc, side_why = nil, nil
@@ -1822,9 +1393,9 @@ local function host_unseat(key, why, opts)
             loc = loc or socket_loc(v, "PassengerSide")
             if loc then pcall(function() ch:K2_SetActorLocationAndRotation(loc, ue.rotation(ch), false, {}, false) end) end
             if side_why then log.info("vehicles: seat: %s out of seat %d of %s at %s", name_of(key), idx, seat.vname, side_why) end
-            stop_sit(ch)
+            C.stop_sit(ch)
             local cmc = ue.prop(ch, "CharacterMovement")
-            if ue.valid(cmc) then pcall(function() cmc:SetMovementMode(MOVE_WALKING, 0) end) end
+            if ue.valid(cmc) then pcall(function() cmc:SetMovementMode(C.MOVE_WALKING, 0) end) end
         end
         if st and M.vseats.drop(st, key) then st.dirty = true end
         M.stats.exits = M.stats.exits + 1
@@ -1883,9 +1454,8 @@ end
 -- "driver", 1 | "passenger", idx | nil (no free seat). Every entry asks this
 -- one place. `host`: the host's own get-in, which the game has already run
 -- (the host is attached; a remote driver's record counts until the tick
--- ends it; the host's own seat does not count as taken). `cap`: the client
--- knows seats 3+ (VENTER "s2"; an older one gets seats 1-2).
-function SEATK.free_seat(a, st, host, cap)
+-- ends it; the host's own seat does not count as taken).
+function SEATK.free_seat(a, st, host)
     if host then
         if not st.driver_key then return "driver", 1 end
         local idx = M.vseats.free_idx(st, st.cls, { host = true })
@@ -1894,7 +1464,7 @@ function SEATK.free_seat(a, st, host, cap)
     end
     if not has_driver(a, st) then return "driver", 1 end
     if not on("vehicle_passengers") then return nil end
-    local idx = M.vseats.free_idx(st, st.cls, { cap = cap == true, passengers = true })
+    local idx = M.vseats.free_idx(st, st.cls, { passengers = true })
     if idx then return "passenger", idx end
     return nil
 end
@@ -1908,17 +1478,17 @@ local function demote_remote_driver(v, st, why)
     local pc = remote_pc_of(key)
     local ch = pc and ue.pawn_of(pc)
     st.driver_key, st.scope_key = nil, nil
-    st.released_till = os.clock() + RELEASE_S
+    st.released_till = os.clock() + C.RELEASE_S
     pcall(function() v:SetOwner(nil) end)
     set_requires(v, false)
-    local m = mcomp(v)
+    local m = C.mcomp(v)
     if m and st.upd ~= nil then ue.set_prop(m, "bUpdateOnlyIfRendered", st.upd) end
     st.upd = nil
     local seat = key and seats[key]
     local idx = seat and ch and parent_vehicle(ch) == a
-        and M.vseats.free_idx(st, st.cls, { cap = seat.cap == true, passengers = true }) or nil
+        and M.vseats.free_idx(st, st.cls, { passengers = true }) or nil
     if not idx then
-        if seat then host_unseat(key, why, { tell = true, reason = "full", count = SEATK.layout(st, key).count }) end
+        if seat then host_unseat(key, why, { tell = true, reason = "full", count = SEATK.layout(st).count }) end
         return
     end
     seat.seat, seat.idx, seat.geo = "passenger", idx, M.vseats.geo(st.cls, idx)
@@ -1943,11 +1513,11 @@ end
 -- The vehicle a message is about, on the host, near the sender.
 local function msg_vehicle(f, pc, i)
     i = i or 1
-    local v = vehicle_at(tonumber(f[i]), tonumber(f[i + 1]), tonumber(f[i + 2]), f[i + 3], MATCH_M)
+    local v = vehicle_at(tonumber(f[i]), tonumber(f[i + 1]), tonumber(f[i + 2]), f[i + 3], C.MATCH_M)
     if not v then return nil end
     local ch = ue.pawn_of(pc)
     local cl, vl = ch and ue.location(ch), ue.location(v)
-    if not (cl and vl) or d2(cl, vl) > NEAR_M * NEAR_M * 4 then return nil end
+    if not (cl and vl) or util.dist_sq(cl, vl) > C.NEAR_M * C.NEAR_M * 4 then return nil end
     return v
 end
 
@@ -1960,9 +1530,7 @@ function SEATK.seats_text(st)
     return #parts > 0 and table.concat(parts, ", ") or "-"
 end
 
--- VENTER|x|y|z|class[|s2[|sw]]: "s2" = the client knows seats 3+
--- (sdc_vehseats; an older client sends 4 fields and gets seats 1-2), "sw" =
--- it has the seat key (VSWITCH; it is told when the wheel is free).
+-- VENTER|x|y|z|class: a client's get-in.
 local function on_venter(f, pc)
     local key = sender(pc)
     if not key then return end
@@ -1971,20 +1539,17 @@ local function on_venter(f, pc)
     if SEATK.out_cold(ch) then return host_reject(pc, "downed") end
     if not ensure_resolver() then return host_reject(pc, "no scope api") end
     discover(true)
-    local v = vehicle_at(tonumber(f[1]), tonumber(f[2]), tonumber(f[3]), f[4], MATCH_M)
+    local v = vehicle_at(tonumber(f[1]), tonumber(f[2]), tonumber(f[3]), f[4], C.MATCH_M)
     if not v then return host_reject(pc, "vehicle not found") end
     local cl, vl = ue.location(ch), ue.location(v)
-    if not (cl and vl) or d2(cl, vl) > NEAR_M * NEAR_M then return host_reject(pc, "too far") end
+    if not (cl and vl) or util.dist_sq(cl, vl) > C.NEAR_M * C.NEAR_M then return host_reject(pc, "too far") end
     local a = addr(v)
     local st = state_for(a, v)
-    local cap = f[5] == "s2"
-    local sw = f[6] == "sw"
     local had = seats[key]
     if had and had.vaddr == a and parent_vehicle(ch) == a then
         -- its game ran the get-in again while it sits here (a second press
         -- with its in-vehicle flag unset): the seat stays, the answer repeats
         -- with the same seat (no notice there), no second get-in here
-        had.cap, had.sw = cap, sw
         if had.seat == "passenger" then
             local idx = had.idx or 2
             SEATK.tell_pass(pc, st, key, idx, had.geo or M.vseats.geo(st.cls, idx), false)
@@ -1997,21 +1562,20 @@ local function on_venter(f, pc)
     end
     if had then host_unseat(key, "re-enter") end
     local hs = host_seated(a)
-    log.info("vehicles: %s asks for a seat in %s: remote driver=%s, host seated=%s (host seat=%s %s, driving state=%s), passengers=%s, knows seats 3+=%s, seat key=%s",
+    log.info("vehicles: %s asks for a seat in %s: remote driver=%s, host seated=%s (host seat=%s %s, driving state=%s), passengers=%s",
         name_of(key), st.name, st.driver_key and name_of(st.driver_key) or "-", tostring(hs), tostring(st.host_seat),
-        tostring(st.host_idx or ""), tostring(host_in(a)), SEATK.seats_text(st), tostring(cap), tostring(sw))
-    local free, idx = SEATK.free_seat(a, st, false, cap)
+        tostring(st.host_idx or ""), tostring(host_in(a)), SEATK.seats_text(st))
+    local free, idx = SEATK.free_seat(a, st, false)
     if free == "driver" then
         if not can_redirect(pc) then return host_reject(pc, "no player index") end
-        host_seat_driver(key, pc, ch, v, st, hs and "the host sits as a passenger; driver seat free" or "driver seat free", cap)
+        host_seat_driver(key, pc, ch, v, st, hs and "the host sits as a passenger; driver seat free" or "driver seat free")
     elseif free == "passenger" then
         local dn = st.driver_key and name_of(st.driver_key) or cfg.player_name()
         host_seat_passenger(key, pc, ch, v, st, dn,
-            st.driver_key and (dn .. " drives") or "the host drives", idx, cap)
+            st.driver_key and (dn .. " drives") or "the host drives", idx)
     else
-        host_reject(pc, "full", SEATK.layout(st, key, cap).count)
+        host_reject(pc, "full", SEATK.layout(st).count)
     end
-    if seats[key] then seats[key].sw = sw end
 end
 
 local function on_vexit(f, pc)
@@ -2146,9 +1710,8 @@ end
 
 -- Client `key`'s seat key (VSWITCH): the wheel when nobody drives and the
 -- game's get-in can run for it here (SEATK.take_wheel, checked after), else
--- the next free seat of its layout (seats 1-2 for a client without "s2"),
--- round; none: VSWR full ("no" when the free wheel cannot be its). Returns
--- the log text.
+-- the next free seat of its layout, round; none: VSWR full ("no" when the
+-- free wheel cannot be its). Returns the log text.
 function SEATK.client_switch(v, a, st, key, pc, ch, seat)
     local from = seat.idx or 2
     local free = not SEATK.wheel_taken(a, st)
@@ -2158,7 +1721,7 @@ function SEATK.client_switch(v, a, st, key, pc, ch, seat)
         return string.format("%s took the free wheel just before: stays in seat %s (the press meant the wheel)", tostring(late), tostring(from))
     end
     local wheel = free and can_redirect(pc)
-    local idx, lay = M.vseats.next_idx(st, st.cls, { cap = seat.cap == true, passengers = true }, from, wheel)
+    local idx, lay = M.vseats.next_idx(st, st.cls, { passengers = true }, from, wheel)
     if idx == 1 then
         if SEATK.take_wheel(v, a, st, key, pc, ch, from) then
             M.stats.switches = M.stats.switches + 1
@@ -2177,8 +1740,7 @@ function SEATK.client_switch(v, a, st, key, pc, ch, seat)
         free and "; the wheel is free but the game's get-in cannot run for this player here (no player index)" or "")
 end
 
--- VSWITCH|x|y|z|class: a client's seat key (only a client that has one
--- sends it; an older host has no handler). Its seat is the host's record.
+-- VSWITCH|x|y|z|class: a client's seat key. Its seat is the host's record.
 function SEATK.on_vswitch(f, pc)
     local key = sender(pc)
     if not key then return end
@@ -2187,7 +1749,6 @@ function SEATK.on_vswitch(f, pc)
         log.info("vehicles: seat key: %s pressed it but sits in no seat here (%s)", name_of(key), tostring(f[4]))
         return
     end
-    seat.sw = true
     local t = os.clock()
     if t - (seat.sw_at or -100) < SEATK.SWITCH_GAP then return end
     seat.sw_at = t
@@ -2545,12 +2106,12 @@ local function on_vpush(f, pc)
     if not v or not (dx and dy and dz) then return end
     local st = state_for(addr(v), v)
     local t = os.clock()
-    if t - (st.push_at or -100) < PUSH_COOLDOWN_S then return end
+    if t - (st.push_at or -100) < C.PUSH_COOLDOWN_S then return end
     st.push_at = t
     local mesh = ue.prop(v, "Mesh")
     if not ue.valid(mesh) then return end
     local ok = pcall(function()
-        mesh:AddForce({ X = dx * PUSH_FORCE, Y = dy * PUSH_FORCE, Z = dz * PUSH_FORCE }, FName("None"), false)
+        mesh:AddForce({ X = dx * C.PUSH_FORCE, Y = dy * C.PUSH_FORCE, Z = dz * C.PUSH_FORCE }, FName("None"), false)
     end)
     M.stats.relays = M.stats.relays + 1
     log.info("vehicles: %s pushed %s (ok=%s)", name_of(key), ue.short(v), tostring(ok))
@@ -2585,7 +2146,7 @@ function buy.asset(path)
     return ue.loaded_asset(path, "vehicles")
 end
 
-function buy.uid(g) return string.format("%d:%d:%d:%d", g.A, g.B, g.C, g.D) end
+buy.uid = util.guid_str
 
 -- The money stacks of a Jig component, walked as CheckIfHasEnoughMoney /
 -- TakeMoney do: { { g = guid, n = count } }, total.
@@ -2693,12 +2254,12 @@ local function on_vbuy(f, pc)
     local cls = ue.find_object(path)
     if not cls then return no("class", nil, cprice, "the vehicle class is not loaded here") end
     -- the client's GetActorOfClass found a spawner at x,y,z: the same level actor here
-    local best, bestd, first = nil, (NEAR_M * 2) ^ 2, nil
-    for _, sp in ipairs(ue.find_all(TRADER_CLASS)) do
+    local best, bestd, first = nil, (C.NEAR_M * 2) ^ 2, nil
+    for _, sp in ipairs(ue.find_all(C.TRADER_CLASS)) do
         if ue.valid(sp) and not ue.short(sp):find("^Default__") then
             first = first or sp
             local l = ue.location(sp)
-            local d = l and d2(l, { X = x, Y = y, Z = z })
+            local d = l and util.dist_sq(l, { X = x, Y = y, Z = z })
             if d and d <= bestd then best, bestd = sp, d end
         end
     end
@@ -2788,7 +2349,7 @@ function SEATK.host_out(v, st, a)
     end
     if hp and parent_vehicle(hp) == a then
         -- still attached: the same steps without the game's function
-        pcall(function() hp:K2_DetachFromActor(KEEP_WORLD, KEEP_WORLD, KEEP_WORLD) end)
+        pcall(function() hp:K2_DetachFromActor(C.KEEP_WORLD, C.KEEP_WORLD, C.KEEP_WORLD) end)
         local loc = socket_loc(v, side == "p" and "PassengerSide" or "DriverSide")
         if loc then pcall(function() hp:K2_SetActorLocationAndRotation(loc, ue.rotation(hp), false, {}, false) end) end
         how = how .. "; detached here"
@@ -2797,8 +2358,8 @@ function SEATK.host_out(v, st, a)
     ue.set_prop(v, "GetOutPasseenger", false)
     drop_new_ui(v, nil)
     if hp then
-        stop_sit(hp)
-        exit_tail(v, hp, true)
+        C.stop_sit(hp)
+        C.exit_tail(v, hp, true)
         apply(function() hp:ResetVehicleCameraArmLength() end)
         char_out(hp)
         forget_att(hp)
@@ -2807,12 +2368,12 @@ function SEATK.host_out(v, st, a)
         local hr = hca and seated[hca]
         if hr and hr.vaddr == a then seat_clear(hca, hr, hp, "host") end
     end
-    set_collision(v, true)
+    C.set_collision(v, true)
     host_services(v)
     if st.host_seat ~= nil then st.host_seat, st.dirty = nil, true end
     st.host_idx, st.host_geo = nil, nil
     st.host_at = nil
-    SEATK.refused = { va = a, till = os.clock() + SCOPE_S }
+    SEATK.refused = { va = a, till = os.clock() + C.SCOPE_S }
     M.stats.rejected = M.stats.rejected + 1
     -- "No free seat (M seats)" where a car has more than 2 (else as before)
     local n = M.vseats.layout(st.cls, { host = true }).count
@@ -2839,7 +2400,7 @@ local function host_entered(v)
     -- the host's entry is the latest: its delayed VehicleInteraction (0.1 s)
     -- is the host's, not a client's whose entry came earlier
     st.scope_key, st.scope_till = nil, nil
-    st.host_till = os.clock() + SCOPE_S
+    st.host_till = os.clock() + C.SCOPE_S
     -- (clear_area_flags: the client standing at the fuel / repair box would
     -- stop the game's VehicleInteraction(true) for the host 0.1 s from now -
     -- host stuck in the seat: no driving, no exit)
@@ -2920,8 +2481,8 @@ local function host_exited(v, can)
         -- @163 / @482..519, its "Cannot exit vehicle" note) or its
         -- Event_ExitVehicle detached another player 0. One line per press,
         -- so a press that "did nothing" shows in the log.
-        local m = mcomp(v)
-        local mph = m and num(ue.try(function() return m:GetForwardSpeedMPH() end))
+        local m = C.mcomp(v)
+        local mph = m and C.num(ue.try(function() return m:GetForwardSpeedMPH() end))
         log.info("vehicles: seat: the host's interact key ran the game's exit on %s but the host still sits there (CanExit=%s, speed %s MPH, seat %s)",
             st.name, can == nil and "?" or tostring(can), mph and string.format("%.1f", mph) or "?", tostring(st.host_seat))
         return
@@ -2960,7 +2521,7 @@ local function host_exited(v, can)
         -- was passenger" 1.7 s after its real exit). Nothing to hand over.
         M.stats.stray_exits = M.stats.stray_exits + 1
         if st.driver_key then
-            set_collision(v, true)
+            C.set_collision(v, true)
             host_services(v)
         end
         log.warn("vehicles: seat: the host's interact key ran the game's exit on %s although the host sat in no seat there (%s; %s): its character had the game's driving state for this car without a seat - a second press was needed to move again",
@@ -2970,7 +2531,7 @@ local function host_exited(v, can)
     if st.driver_key then
         -- the host was a passenger: its Event_ExitVehicle + tail stopped the
         -- driver's services; the client still drives
-        set_collision(v, true)
+        C.set_collision(v, true)
         host_services(v)
         seat_log("host", st.name, "out", "was " .. tostring(was or "passenger") .. "; " .. name_of(st.driver_key) .. " still drives; " .. how)
     else
@@ -2983,7 +2544,7 @@ local function host_exited(v, can)
         elseif M.vseats.any(st) then
             -- out of a parked car the others still sit in (the game's exit
             -- tail gave the collision back)
-            set_collision(v, true)
+            C.set_collision(v, true)
         else
             SEATK.park_empty(v, st, a)
         end
@@ -3053,15 +2614,15 @@ function M.force_out_host(why)
         how = "the game's Event_ExitVehicle"
     end
     if parent_vehicle(hp) == a then
-        pcall(function() hp:K2_DetachFromActor(KEEP_WORLD, KEEP_WORLD, KEEP_WORLD) end)
+        pcall(function() hp:K2_DetachFromActor(C.KEEP_WORLD, C.KEEP_WORLD, C.KEEP_WORLD) end)
         local loc = socket_loc(v, side == "p" and "PassengerSide" or "DriverSide")
         if loc then pcall(function() hp:K2_SetActorLocationAndRotation(loc, ue.rotation(hp), false, {}, false) end) end
         how = how .. "; detached here"
-        if not p0_host and not st.driver_key then stop_services(v, others) end
+        if not p0_host and not st.driver_key then C.stop_services(v, others) end
     end
     ue.set_prop(v, "GetOutPasseenger", false)
-    stop_sit(hp)
-    exit_tail(v, hp, others)
+    C.stop_sit(hp)
+    C.exit_tail(v, hp, others)
     apply(function() hp:ResetVehicleCameraArmLength() end)
     char_out(hp)
     log.info("vehicles: seat: the host out of %s (%s): %s", st.name, tostring(why), how)
@@ -3126,7 +2687,7 @@ local function local_force_exit(v, why, count)
     if side == "p" then log.info("vehicles: seat: refused: out at the passenger door of %s (%s)", ue.short(v), side_why) end
     if ch then
         stop_sit_everywhere(ch)
-        exit_tail(v, ch, false)
+        C.exit_tail(v, ch, false)
         apply(function() ch:ResetVehicleCameraArmLength() end)
         char_out(ch)
         forget_att(ch)
@@ -3177,7 +2738,7 @@ local function client_entered(v)
             seat_mark(lp, v, a, "this player", true, local_seat.geo and local_seat.geo.pose)
             if local_seat.seat == "passenger" then SEATK.place_local(v, lp) end
         end
-        to_host("VENTER", v, "s2", "sw")
+        to_host("VENTER", v)
         seat_log("this player", local_seat.vname, local_seat.seat, string.format(
             "the game's get-in ran again while sitting here in seat %s: the seat stays, asked the host again%s",
             tostring(local_seat.idx or "?"), #flags > 0 and ("; cleared " .. table.concat(flags, ",")) or ""))
@@ -3191,8 +2752,7 @@ local function client_entered(v)
     -- the game welded us into our copy: unweld, so our moves keep reaching
     -- the host (its copy of us animates from them)
     if lp and parent_vehicle(lp) == a then seat_mark(lp, v, a, "this player", true) end
-    -- "s2": this client knows seats 3+ (sdc_vehseats); "sw": it has the seat key
-    to_host("VENTER", v, "s2", "sw")
+    to_host("VENTER", v)
     seat_log("this player", local_seat.vname, local_seat.seat,
         "entered here, asked the host" .. (#flags > 0 and ("; cleared " .. table.concat(flags, ",")) or ""))
 end
@@ -3204,7 +2764,7 @@ local function client_exited(v)
     local side = "d"
     local cl = ch and ue.location(ch)
     local ds, ps = socket_loc(v, "DriverSide"), socket_loc(v, "PassengerSide")
-    if cl and ds and ps and d2(cl, ps) < d2(cl, ds) then side = "p" end
+    if cl and ds and ps and util.dist_sq(cl, ps) < util.dist_sq(cl, ds) then side = "p" end
     -- a seat 3+: the game put this player at a front door; its own (rear)
     -- door when that is free (its moves take it there on the host too)
     local idx = local_seat.idx
@@ -3236,9 +2796,8 @@ local function on_vcap()
     host_cap = true
 end
 
--- VSEAT|kind|name[|idx|N|M|side|x|y|z|yaw|pose|exit|tell|sw] (sdc_vehseats;
--- an older host sends kind and name only: seat 1 or 2; without "sw" it has
--- no seat key).
+-- VSEAT|kind|name|idx|N|M|side|x|y|z|yaw|pose|exit|tell (sdc_vehseats), or
+-- VSEAT|none|why[|M]: no seat.
 local function on_vseat(f)
     if not client_ready() then return end
     host_cap = true
@@ -3253,11 +2812,14 @@ local function on_vseat(f)
         return
     end
     local p = M.vseats.parse_vseat(f)
+    if not p then
+        log.warn("vehicles: the host's seat answer '%s' has no seat number: ignored", tostring(kind))
+        return
+    end
     local was, was_idx = local_seat.seat, local_seat.idx
     local_seat.seat = kind == "driver" and "driver" or "passenger"
-    local_seat.idx = (p and p.idx) or (local_seat.seat == "driver" and 1 or 2)
-    local_seat.geo = (local_seat.seat == "passenger" and p and p.geo) or nil
-    local_seat.sw = p ~= nil and p.sw == true
+    local_seat.idx = p.idx
+    local_seat.geo = (local_seat.seat == "passenger" and p.geo) or nil
     local same = was == local_seat.seat and was_idx == local_seat.idx
     if was ~= local_seat.seat then local_seat.seat_at = os.clock() end
     if v then
@@ -3274,10 +2836,10 @@ local function on_vseat(f)
     -- the car has more than 2, else as before; no name: nobody drives)
     local name = f[2] or "?"
     if local_seat.seat == "passenger" then
-        if not same and (not p or p.tell) then
-            if p and name == "" then
+        if not same and p.tell then
+            if name == "" then
                 log.say("veh_seat_free", "info", 5, p.n, p.m)
-            elseif p and p.m and p.m > 2 then
+            elseif p.m and p.m > 2 then
                 log.say("veh_seat", "info", 5, p.n, p.m, name)
             else
                 log.say("veh_passenger", "info", 5, name)
@@ -3286,13 +2848,13 @@ local function on_vseat(f)
     elseif was == "passenger" then
         -- (its seat key took it to the wheel: "Seat 1 of M" where the car
         -- has more than 2, as every move)
-        if p and p.m and p.m > 2 then log.say("veh_seat_driver", "info", 5, p.m) else log.say("veh_driver_now", "info", 4) end
-    elseif p and p.tell and p.m and p.m > 2 and not same then
+        if p.m and p.m > 2 then log.say("veh_seat_driver", "info", 5, p.m) else log.say("veh_driver_now", "info", 4) end
+    elseif p.tell and p.m and p.m > 2 and not same then
         log.say("veh_seat_driver", "info", 5, p.m)
     end
     seat_log("this player", local_seat.vname, local_seat.seat .. (local_seat.seat == "passenger" and (" seat " .. local_seat.idx) or ""),
         "the host's answer" .. ((f[2] and f[2] ~= "") and ("; " .. f[2] .. " drives") or "") .. "; was " .. tostring(was)
-        .. (p and string.format(" (seat %d of %s)", p.n, tostring(p.m)) or " (an older host: seats 1-2)"))
+        .. string.format(" (seat %d of %s)", p.n, tostring(p.m)))
 end
 
 -- VSWR|kind[|M or name]: the host on this player's seat key (sdc_vehseats
@@ -3318,18 +2880,13 @@ end
 
 -- This machine's player is a client and pressed its seat key (game thread,
 -- SEATK.on_key): a passenger asks the host (VSWITCH; the host moves it and
--- answers VSEAT, or VSWR); with an older host (no "sw" in its VSEAT) the key
--- does nothing there: a notice. Returns the log text.
+-- answers VSEAT, or VSWR). Returns the log text.
 function SEATK.client_key()
     if not client_ready() then return "not connected" end
     local ls = local_seat
     if not ls or ls.seat ~= "passenger" then return "not a passenger (" .. tostring(ls and ls.seat) .. ")" end
     local v = vehicle_by(ls.vaddr, ls.vname)
     if not v then return "its vehicle is gone" end
-    if not ls.sw then
-        log.say("veh_switch_old_host", "warn", 5)
-        return "the host has no seat key (an older version of the mod)"
-    end
     to_host("VSWITCH", v)
     return string.format("seat %s of %s: asked the host (VSWITCH)", tostring(ls.idx or 2), ls.vname)
 end
@@ -3367,7 +2924,7 @@ function cpl.apply(v, f)
     ap.drv, ap.eng, ap.at = drv, engine, os.clock()
     ap.occ_d, ap.occ_p = f[11], f[12]
     local t = os.clock()
-    if color and color >= 0 and (ap.color ~= color or num(ue.prop(v, "VehicleColor")) ~= color) then
+    if color and color >= 0 and (ap.color ~= color or C.num(ue.prop(v, "VehicleColor")) ~= color) then
         if apply_color(v, color) then ap.color = color end
     end
     -- a refuel / repair done here that the tick has not reported yet would
@@ -3412,6 +2969,44 @@ function cpl.apply(v, f)
     M.stats.states_applied = M.stats.states_applied + 1
 end
 
+-- Several vehicles of one message are matched together, one to one: the
+-- closest pair first (distance, a different class counted much farther), a
+-- vehicle used once. Matched one by one, two records could land on one car, and
+-- the record of a car that is not here on a neighbour of the same kind.
+-- entries = { { x, y, z, cls }, ... }; taken = { [vehicle address] = true } is
+-- added to. Returns { [entry index] = vehicle }.
+function cpl.assign(entries, taken)
+    local maxd = C.MATCH_M ^ 2
+    local near = {}
+    for _, v in ipairs(cur.list) do
+        local a = ue.valid(v) and addr(v)
+        if a and not taken[a] then
+            local ok, lx, ly, lz = pcall(C.loc_xyz, v)
+            if ok and type(lx) == "number" and type(ly) == "number" and type(lz) == "number" then
+                local vcls = C.class_of(a, v)
+                for i, e in ipairs(entries) do
+                    local x, y, z = e[1], e[2], e[3]
+                    if x and y and z then
+                        local d = (lx - x) * (lx - x) + (ly - y) * (ly - y) + (lz - z) * (lz - z)
+                        if e[4] and e[4] ~= "" and vcls ~= e[4] then d = d * 4 + 1 end
+                        if d <= maxd then near[#near + 1] = { d = d, i = i, a = a, v = v } end
+                    end
+                end
+            end
+        end
+    end
+    table.sort(near, function(p, q)
+        if p.d ~= q.d then return p.d < q.d end
+        if p.i ~= q.i then return p.i < q.i end
+        return p.a < q.a
+    end)
+    local out = {}
+    for _, p in ipairs(near) do
+        if not out[p.i] and not taken[p.a] then out[p.i], taken[p.a] = p.v, true end
+    end
+    return out
+end
+
 -- VSTATE|*|<record>|<record>|... (the host's vehicles near this player, one
 -- message a tick), or VSTATE|<record> (one vehicle, as before 0.7.3). A
 -- packed message is matched against one vehicle list (refreshed every 2 s);
@@ -3420,29 +3015,35 @@ end
 local function on_vstate(f)
     if not client_ready() or not on("vehicle_state") then return end
     if f[1] ~= "*" then
-        local v = vehicle_at(tonumber(f[1]), tonumber(f[2]), tonumber(f[3]), f[4], MATCH_M)
+        local v = vehicle_at(tonumber(f[1]), tonumber(f[2]), tonumber(f[3]), f[4], C.MATCH_M)
         if v then cpl.apply(v, f) end
         return
     end
-    discover_slow()
-    local miss = nil
+    C.discover_slow()
+    local records, entries = {}, {}
     for i = 2, #f - 11, 12 do
         local r = table.move(f, i, i + 11, 1, {})
-        local v = vehicle_at(tonumber(r[1]), tonumber(r[2]), tonumber(r[3]), r[4], MATCH_M, true)
-        if v then
-            cpl.apply(v, r)
+        records[#records + 1] = r
+        entries[#entries + 1] = { tonumber(r[1]), tonumber(r[2]), tonumber(r[3]), r[4] }
+    end
+    local taken = {}
+    local got = cpl.assign(entries, taken)
+    local miss, left = {}, {}
+    for i, r in ipairs(records) do
+        if got[i] then
+            cpl.apply(got[i], r)
         else
-            miss = miss or {}
             miss[#miss + 1] = r
+            left[#left + 1] = entries[i]
         end
     end
     local t = os.clock()
-    if not miss or t - cpl.rescan_at < cpl.RESCAN_S then return end
+    if #miss == 0 or t - cpl.rescan_at < cpl.RESCAN_S then return end
     cpl.rescan_at = t
     discover(true)
-    for _, r in ipairs(miss) do
-        local v = vehicle_at(tonumber(r[1]), tonumber(r[2]), tonumber(r[3]), r[4], MATCH_M, true)
-        if v then cpl.apply(v, r) end
+    got = cpl.assign(left, taken)
+    for i, r in ipairs(miss) do
+        if got[i] then cpl.apply(got[i], r) end
     end
 end
 
@@ -3451,7 +3052,7 @@ end
 -- seat 3+ taken): an older one (a VSTATE came without it) is stale - field 12
 -- of VSTATE says who sits then.
 function cpl.occ_fresh(ap, t)
-    return ap.occ_x ~= nil and (ap.occ_at or -100) >= (ap.at or -100) - 0.25 and t - (ap.at or -100) < 3 * STATE_EVERY_S
+    return ap.occ_x ~= nil and (ap.occ_at or -100) >= (ap.at or -100) - 0.25 and t - (ap.at or -100) < 3 * C.STATE_EVERY_S
 end
 
 -- VOCC|*|x|y|z|class|occ|...: the seats 2+ of the host's vehicles near this
@@ -3460,26 +3061,38 @@ end
 -- engine's attachment did not arrive.
 function cpl.on_occ(f)
     if not client_ready() or not on("vehicle_state") or f[1] ~= "*" then return end
-    discover_slow()
+    C.discover_slow()
     local t = os.clock()
+    local entries, lists = {}, {}
     for i = 2, #f - 4, 5 do
-        local x, y, z, cls = tonumber(f[i]), tonumber(f[i + 1]), tonumber(f[i + 2]), f[i + 3]
-        local v = vehicle_at(x, y, z, cls, MATCH_M, true) or vehicle_at(x, y, z, cls, MATCH_M)
-        if v then
-            local a = addr(v)
-            local ap = applied[a]
-            if not ap or ap.name ~= ue.short(v) then
-                ap = { name = ue.short(v) }
-                applied[a] = ap
-            end
-            ap.occ_x, ap.occ_at = M.vseats.parse_occ(f[i + 4]), t
+        entries[#entries + 1] = { tonumber(f[i]), tonumber(f[i + 1]), tonumber(f[i + 2]), f[i + 3] }
+        lists[#lists + 1] = f[i + 4]
+    end
+    local taken = {}
+    local got = cpl.assign(entries, taken)
+    local left, at = {}, {}
+    for i, e in ipairs(entries) do
+        if not got[i] then
+            left[#left + 1], at[#at + 1] = e, i
         end
+    end
+    if #left > 0 then
+        discover(false)
+        for j, v in pairs(cpl.assign(left, taken)) do got[at[j]] = v end
+    end
+    for i, v in pairs(got) do
+        local a = addr(v)
+        local ap = applied[a]
+        if not ap or ap.name ~= ue.short(v) then
+            ap = { name = ue.short(v) }
+            applied[a] = ap
+        end
+        ap.occ_x, ap.occ_at = M.vseats.parse_occ(lists[i]), t
     end
 end
 
 -- The vehicles with a seat 3+ taken (seat_tick: SEATK.cam): on the host
--- from its records, on a client from its own seat and the fresh VOCC lists
--- (an older host sends none: two seats, nothing behind).
+-- from its records, on a client from its own seat and the fresh VOCC lists.
 function SEATK.rear_set()
     local out = {}
     if S and S.role == "host" then
@@ -3546,7 +3159,7 @@ end
 
 horn_client = function(f)
     if not client_ready() then return end
-    local v = vehicle_at(tonumber(f[1]), tonumber(f[2]), tonumber(f[3]), f[4], MATCH_M)
+    local v = vehicle_at(tonumber(f[1]), tonumber(f[2]), tonumber(f[3]), f[4], C.MATCH_M)
     if v then apply(function() v:Horn() end) end
 end
 
@@ -3598,7 +3211,7 @@ function fx.timer_ui(v, kind)
         hud:InteractTimerUI(true, FText(kind == "refuel" and "Refilling Vehicle" or "Repairing Vehicle"))
     end)
     local w = ue.prop(hud, "InteractTimerWidget")
-    local dur = num(ue.prop(v, "Duration"))
+    local dur = C.num(ue.prop(v, "Duration"))
     if ue.valid(w) and dur then ue.set_prop(w, "MaxTime", dur) end
     return ok
 end
@@ -3623,8 +3236,8 @@ function fx.unstick()
     -- a full VehicleInteraction(true) also turned the movement off (@62995,
     -- MOVE_None); only the game's ExitVehicle tail (@242) walks again
     local cmc = ue.prop(lp, "CharacterMovement")
-    local walk = ue.valid(cmc) and num(ue.prop(cmc, "MovementMode")) == 0
-    if walk then pcall(function() cmc:SetMovementMode(MOVE_WALKING, 0) end) end
+    local walk = ue.valid(cmc) and C.num(ue.prop(cmc, "MovementMode")) == 0
+    if walk then pcall(function() cmc:SetMovementMode(C.MOVE_WALKING, 0) end) end
     hud.check("was still marked in a vehicle")
     log.warn("vehicles: this player was still marked in a vehicle (InVehicle?) while in none: the game's exit path run here (the fuel / repair options and the interact key need it); now InVehicle?=%s%s",
         tostring(ue.prop(lp, "InVehicle?")), walk and ", walking again (its movement was off)" or "")
@@ -3635,18 +3248,12 @@ end
 -- that ran it)
 -- ---------------------------------------------------------------------------
 
-local function hook_self(p)
-    local v = get(p)
-    if ue.valid(v) then return v end
-    return nil
-end
-
 local function host_live()
     return S and S.role == "host" and #(S.remote_pcs or {}) > 0
 end
 
 local function on_enter_post(self_p)
-    if applying > 0 or not enabled() then return end
+    if C.applying > 0 or not enabled() then return end
     local v = hook_self(self_p)
     if not v then return end
     if S and S.role == "client" then
@@ -3659,14 +3266,14 @@ local function on_enter_post(self_p)
 end
 
 local function on_exit_post(self_p, can_p)
-    if applying > 0 or not enabled() then return end
+    if C.applying > 0 or not enabled() then return end
     local v = hook_self(self_p)
     if not v then return end
     if S and S.role == "client" then
         client_exited(v)
         hud.check("exit")
     elseif host_live() then
-        local can = get(can_p)
+        local can = util.param(can_p)
         if type(can) ~= "boolean" then can = nil end
         host_exited(v, can)
         hud.check("exit")
@@ -3685,10 +3292,10 @@ end
 -- and walking again (the ExitVehicle tail, @242). Our own calls (apply) and
 -- Enter? = false are left alone.
 local function on_vi_post(self_p, enter_p, vref_p)
-    if applying > 0 or not enabled() or not S or S.role ~= "host" then return end
-    if get(enter_p) ~= true then return end
+    if C.applying > 0 or not enabled() or not S or S.role ~= "host" then return end
+    if util.param(enter_p) ~= true then return end
     local ch = hook_self(self_p)
-    local v = get(vref_p)
+    local v = util.param(vref_p)
     if not (ch and ue.valid(v)) then return end
     local va = addr(v)
     local pa = ue.try(function() return ch:GetAttachParentActor() end)
@@ -3714,7 +3321,7 @@ local function on_vi_post(self_p, enter_p, vref_p)
     if is_local then apply(function() ch:ResetVehicleCameraArmLength() end) end
     char_out(ch)
     local cmc = ue.prop(ch, "CharacterMovement")
-    if ue.valid(cmc) then pcall(function() cmc:SetMovementMode(MOVE_WALKING, 0) end) end
+    if ue.valid(cmc) then pcall(function() cmc:SetMovementMode(C.MOVE_WALKING, 0) end) end
     forget_att(ch)
     -- the host's own get-in step after SEATK.host_out (no free seat): expected
     local rf = SEATK.refused
@@ -3838,7 +3445,7 @@ end
 
 function SEATK.hush_set(p, x, kind)
     local ok = pcall(function() p:set(x) end)
-    local back = ok and get(p) or nil
+    local back = ok and util.param(p) or nil
     if type(back) == "number" and math.abs(back - x) < 0.001 then
         SEATK.hush_now = SEATK.hush_now or {}
         SEATK.hush_now[kind] = true
@@ -3851,15 +3458,15 @@ end
 -- PlaySoundAtLocation(WorldContext, Sound, Location, Rotation, VolumeMultiplier, ...)
 function SEATK.hush_snd(_, wco_p, sound_p, _, _, vol_p)
     local va = SEATK.flip_va
-    if va == nil or applying > 0 or addr(get(wco_p)) ~= va then return end
-    if not ue.short(get(sound_p)):find("Horn", 1, true) then return end
+    if va == nil or C.applying > 0 or addr(util.param(wco_p)) ~= va then return end
+    if not ue.short(util.param(sound_p)):find("Horn", 1, true) then return end
     SEATK.hush_set(vol_p, 0, "snd")
 end
 
 -- ReportNoiseEvent(WorldContext, NoiseLocation, Loudness, Instigator, MaxRange, Tag)
 function SEATK.hush_ai(_, _, _, loud_p, inst_p, range_p)
     local va = SEATK.flip_va
-    if va == nil or applying > 0 or addr(get(inst_p)) ~= va then return end
+    if va == nil or C.applying > 0 or addr(util.param(inst_p)) ~= va then return end
     SEATK.hush_set(loud_p, 0, "ai")
     SEATK.hush_set(range_p, 1, "ai")
 end
@@ -3901,7 +3508,7 @@ function SEATK.flip_hold(free)
 end
 
 local function on_lights_post(self_p)
-    if applying > 0 then
+    if C.applying > 0 then
         if SEATK.flip_va ~= nil then SEATK.lights_seen(self_p) end
         return
     end
@@ -3924,7 +3531,7 @@ local function on_lights_post(self_p)
 end
 
 local function on_horn_post(self_p)
-    if applying > 0 or not enabled() then return end
+    if C.applying > 0 or not enabled() then return end
     local v = hook_self(self_p)
     if not v then return end
     if SEATK.pass_block(v, false) then return end
@@ -3936,7 +3543,7 @@ local function on_horn_post(self_p)
 end
 
 local function on_flip_post(self_p)
-    if applying > 0 or not enabled() then return end
+    if C.applying > 0 or not enabled() then return end
     local v = hook_self(self_p)
     if v and SEATK.flip_va ~= nil and SEATK.flip_va == addr(v) then
         log.info("vehicles: driver only: this player (a passenger) pressed the flip key in %s: the game's \"Cannot flip vehicle\" (flip_hold)",
@@ -3951,12 +3558,12 @@ end
 -- A detach runs both functions (AddTowingComp -> RemoveTowingComp): the same
 -- state of the same vehicle within half a second goes once.
 local function on_tow_post(self_p)
-    if applying > 0 or not enabled() then return end
+    if C.applying > 0 or not enabled() then return end
     local v = hook_self(self_p)
     if not (v and S and S.role == "client" and host_cap) then return end
     local lp = ue.local_pawn()
     local pl, vl = lp and ue.location(lp), ue.location(v)
-    if not (pl and vl) or d2(pl, vl) > NEAR_M * NEAR_M then return end
+    if not (pl and vl) or util.dist_sq(pl, vl) > C.NEAR_M * C.NEAR_M then return end
     local want = ue.prop(v, "TowingVehicle?") == true and "1" or "0"
     local a, t = addr(v), os.clock()
     local last = fx.tow_sent
@@ -3968,12 +3575,12 @@ local function on_tow_post(self_p)
 end
 
 local function on_push_post(self_p)
-    if applying > 0 or not enabled() then return end
+    if C.applying > 0 or not enabled() then return end
     local v = hook_self(self_p)
     if not (v and S and S.role == "client" and host_cap) then return end
     local pc = ue.local_pc()
     local cam = pc and ue.prop(pc, "PlayerCameraManager")
-    local fwd = ue.valid(cam) and vec(ue.try(function() return cam:GetActorForwardVector() end))
+    local fwd = ue.valid(cam) and C.vec(ue.try(function() return cam:GetActorForwardVector() end))
     if fwd then to_host("VPUSH", v, string.format("%.3f", fwd.X), string.format("%.3f", fwd.Y), string.format("%.3f", fwd.Z)) end
 end
 
@@ -4007,12 +3614,12 @@ end
 -- removes it.)
 function buy.on_spawn(_, wco_p, class_p)
     if not (S and S.role == "client" and host_cap) or not wco_p or not class_p or not enabled() then return end
-    local wco = get(wco_p)
-    if not ue.valid(wco) or ue.class_name(wco) ~= TRADER_CLASS then return end
+    local wco = util.param(wco_p)
+    if not ue.valid(wco) or ue.class_name(wco) ~= C.TRADER_CLASS then return end
     local ksl = ue.ksl()
     local ok, server = pcall(function() return ksl:IsServer(wco) end)
     if not ok or server ~= false then return end
-    local cls = get(class_p)
+    local cls = util.param(class_p)
     local na = ue.find_object(buy.NOT_ACTOR)
     if na and pcall(function() class_p:set(na) end) then
         buy.blocked = os.clock()
@@ -4027,7 +3634,7 @@ end
 function buy.hook_spawn(max_tries)
     if buy.spawn_hooked or buy.spawn_tries >= max_tries then return end
     buy.spawn_tries = buy.spawn_tries + 1
-    local ok, err = ue.hook_native(buy.SPAWN_FN, "vehicles.buy", safe("buy-spawn", buy.on_spawn))
+    local ok, err = ue.hook_native(buy.SPAWN_FN, "vehicles.buy", C.safe("buy-spawn", buy.on_spawn))
     buy.spawn_hooked = ok == true
     if ok then
         log.info("vehicles: trader spawn hook ok%s", buy.spawn_tries > 1 and string.format(" (try %d)", buy.spawn_tries) or "")
@@ -4042,9 +3649,9 @@ end
 -- (the game did all of it there). Client: the game has taken the money from
 -- this machine's view of the inventory; the host repeats the purchase.
 local function on_buy_post(self_p, class_p)
-    if applying > 0 or not enabled() or not S then return end
+    if C.applying > 0 or not enabled() or not S then return end
     local sp = hook_self(self_p)
-    local cls = get(class_p)
+    local cls = util.param(class_p)
     if not sp or not ue.valid(cls) then return end
     local path = ue.path(cls)
     if S.role == "host" then
@@ -4108,7 +3715,7 @@ local function host_press_done(hc, ie)
     if not cur.by[a] then discover(true) end   -- (a key press: rare)
     if not cur.by[a] then return end
     if ue.set_prop(hc, "InteractExecutedActor", nil) then
-        info_once("pressdone", "vehicles: interact: the host's press on %s is over: its interact target cleared (the game keeps it until the inventory closes; the vehicle resolver reads it as \"pressing now\")",
+        C.info_once("pressdone", "vehicles: interact: the host's press on %s is over: its interact target cleared (the game keeps it until the inventory closes; the vehicle resolver reads it as \"pressing now\")",
             ue.short(ie))
     end
 end
@@ -4118,7 +3725,7 @@ end
 -- what came of it (the host could not get into a car the client drove).
 
 local function on_try_interact_post(self_p)
-    if applying > 0 or not enabled() or not S or (S.role ~= "host" and S.role ~= "client") then return end
+    if C.applying > 0 or not enabled() or not S or (S.role ~= "host" and S.role ~= "client") then return end
     local hc = hook_self(self_p)
     if not hc then return end
     local owner = ue.try(function() return hc:GetOwner() end)
@@ -4136,7 +3743,7 @@ local function on_try_interact_post(self_p)
         local a = ue.valid(v) and addr(v)
         local l = a and n_by[a] and ue.location(v)
         if l then
-            local d = d2(l, ol)
+            local d = util.dist_sq(l, ol)
             if d <= bd then best, bd = v, d end
         end
     end
@@ -4161,7 +3768,7 @@ end
 -- BP_VehicleMaster.OnExecuteInteract(InteractingActor, Option), post, on the
 -- machine whose player pressed the key: "Refuel Vehicle" / "Repair Vehicle".
 function fx.on_interact(self_p, actor_p, opt_p)
-    if applying > 0 or not enabled() or not S or (S.role ~= "host" and S.role ~= "client") then return end
+    if C.applying > 0 or not enabled() or not S or (S.role ~= "host" and S.role ~= "client") then return end
     local v = hook_self(self_p)
     if not v then return end
     local a = addr(v)
@@ -4172,7 +3779,7 @@ function fx.on_interact(self_p, actor_p, opt_p)
     -- (another option: only while this player's hold on this car waits)
     if not kind and not h then return end
     local lp = ue.local_pawn()
-    local who = get(actor_p)
+    local who = util.param(actor_p)
     if not (lp and ue.valid(who)) or addr(who) ~= addr(lp) then return end
     if not kind then
         local t = os.clock()
@@ -4217,7 +3824,7 @@ function fx.on_interact(self_p, actor_p, opt_p)
         elseif has == false then
             outcome = "no " .. fx.item_name(kind) .. " in this player's inventory here (the game does nothing)"
         else
-            local dur = num(ue.prop(v, "Duration")) or 10
+            local dur = C.num(ue.prop(v, "Duration")) or 10
             local t = os.clock()
             -- v0: the value at the press (fx.hold_end's line; `sent`: fx.report
             -- sent an add the game made here during this hold)
@@ -4249,7 +3856,7 @@ end
 -- and the game used a gas can here (or found none: "No gas found" - always
 -- on a client, whose take reads the host's data: fx.ask, from that note).
 function fx.on_gascan(self_p)
-    if applying > 0 or not enabled() or not S or (S.role ~= "host" and S.role ~= "client") then return end
+    if C.applying > 0 or not enabled() or not S or (S.role ~= "host" and S.role ~= "client") then return end
     local v = hook_self(self_p)
     if not v then return end
     local a = addr(v)
@@ -4285,9 +3892,9 @@ end
 -- hold.
 function fx.box(kind, ended)
     return function(self_p, actor_p)
-        if applying > 0 or not enabled() or not S or (S.role ~= "host" and S.role ~= "client") then return end
+        if C.applying > 0 or not enabled() or not S or (S.role ~= "host" and S.role ~= "client") then return end
         local v = hook_self(self_p)
-        local who = get(actor_p)
+        local who = util.param(actor_p)
         local lp = ue.local_pawn()
         if not (v and lp and ue.valid(who)) then return end
         if ue.try(function() return who:ActorHasTag(FName("Player")) end) ~= true then return end
@@ -4413,11 +4020,11 @@ end
 -- client, its copy of a vehicle saying "No gas found" (UseGasCan @585) / "No
 -- repair kits found" (the kit branch @2805) is the moment its own take failed.
 function fx.on_note(_, msg_p, _, _, _, _, wco_p)
-    if applying > 0 or not S or S.role ~= "client" or not enabled() then return end
+    if C.applying > 0 or not S or S.role ~= "client" or not enabled() then return end
     local text = ue.fstring(msg_p)
     local kind = (text == fx.NO_GAS and "refuel") or (text == fx.NO_KIT and "repair") or nil
     if not kind then return end
-    local v = get(wco_p)
+    local v = util.param(wco_p)
     local a = ue.valid(v) and addr(v)
     if a and not cur.by[a] then discover(true) end
     -- (13.11: in the game this hook never saw these notes; this line says
@@ -4537,7 +4144,7 @@ function fx.on_boxr(f)
     if not client_ready() then return end
     local kind, res = f[1], f[2]
     if kind ~= "refuel" and kind ~= "repair" then return end
-    local v = vehicle_at(tonumber(f[3]), tonumber(f[4]), tonumber(f[5]), f[6], MATCH_M)
+    local v = vehicle_at(tonumber(f[3]), tonumber(f[4]), tonumber(f[5]), f[6], C.MATCH_M)
     local value, max = tonumber(f[7]), tonumber(f[8])
     -- (the HUD's one timer bar: kept while a hold of this player still runs,
     -- on this car - pressed again - or on another)
@@ -4566,396 +4173,16 @@ function fx.on_boxr(f)
 end
 
 -- ---------------------------------------------------------------------------
--- The inventory key in a seat (0.7.0: "the passenger cannot open the
--- inventory, the driver can"; the host sat next to a client who drove).
+-- The inventory key in a seat: sdc_vehinv
 -- ---------------------------------------------------------------------------
--- The game (BP_PlayerCharacter): the key (IMC_General: Tab -> IA_Inventory)
--- runs InpActEvt_IA_Inventory_..._63 -> @136591 -> @108034: ToggleInventory
--- (@107882) unless IsAiming?() (IsADS? and not InMeleeStance?) or
--- UsingBinoculars? or JournalOpen? or BuildingComponent.BuildModeOn? or
--- InMeleeStance?; then the press does nothing and leaves no trace. Neither
--- that branch nor ToggleInventory looks at the vehicle. But in a vehicle an
--- aim can neither start nor end: Event_AimFirearm / Event_StopAimFirearm
--- (@115650 / @115473) and Event_MeleeAim / Event_StopMeleeAim (@133972 /
--- @133744) return while InVehicle?, and the entry's VehicleInteraction(true)
--- ends only a firearm aim (@62942 -> @3769; in melee stance IsAiming? is
--- false, @62980): an aim flag the character has in the seat stays until the
--- exit and eats every press, while the interact key (the exit, @108405 ->
--- @108525) still works.
--- The 0.7.0 logs cannot tell what met the host's presses (nothing logs the
--- host's own inventory; sdc_uiinput is client only; sdc_ctx never redirected
--- a BP_JigComponent_C call). So, for this machine's player in a seat:
---   * IA_Inventory (post): one line per press - did the game's branch run
---     ToggleInventory, the window, its five conditions, InVehicle?, Vehicle,
---     the seat, the montage. A press eaten only by an aim flag: the flag goes
---     (IsADS? through the game's own Svr_SetADS, @115946 -> @10217) and the
---     window toggles the game's way (ToggleInventory, as @107882).
---   * ToggleInventory (post) and the game's callers that close the window
---     (the key again, IA_Interact @108341, OnInteractActorOverDistance from a
---     CheckDistanceFromActor timer, AddJigWidgetToContent): a window that
---     closes within QUICK_CLOSE_S of opening in a seat gets a line naming
---     what closed it (0.7.0 client as a passenger: open 0.44 s / 0.31 s at
---     16:33:10 / 16:37:00; as the driver 34 s / 10 s at 16:52). The three
---     callers' hooks only name the cause in that line: registered with
---     config debug only.
---   * Tab itself (read on the game thread each frame while seated): a press
---     after which the IA_Inventory event never ran (the key did not reach
---     the character) gets a line; in the passenger seat, with Tab mapped to
---     IA_Inventory, no modifier, no window / menu / console / cursor up and
---     nothing the game would refuse, the window opens the game's way
---     (ToggleInventory).
-local ik = {
-    IA = CHAR_PATH .. ":InpActEvt_IA_Inventory_K2Node_EnhancedInputActionEvent_63",
-    INTERACT = CHAR_PATH .. ":InpActEvt_IA_Interact_K2Node_EnhancedInputActionEvent_61",
-    DISTANCE = CHAR_PATH .. ":OnInteractActorOverDistance",
-    LOOT = CHAR_PATH .. ":AddJigWidgetToContent",
-    TOGGLE = "/Game/JigSInventory/Jigsaw/Components/BP_JigComponent.BP_JigComponent_C:ToggleInventory",
-    IA_ASSET = "/Game/Input/InventoryPlayerActions/IA_Inventory.IA_Inventory",
-    MODS = { "LeftAlt", "RightAlt", "LeftShift", "RightShift", "LeftControl", "RightControl" },
-    SAME_CALL_S = 0.05,     -- a caller's post-hook follows ToggleInventory's within one call
-    QUICK_CLOSE_S = 1.5,
-    CHECK_S = 0.4,          -- Tab: the IA_Inventory event must have run by then
-    CONFIRM_S = 0.1,        -- ... and still not one tick later (a hitch: same frame)
-    MAP_EVERY_S = 10,
-    key_at = nil,           -- last IA_Inventory event of this machine's player
-    seen = false,           -- the IA_Inventory hook ran at least once (it works)
-    toggle_at = nil, opened_at = nil,
-    close = nil,            -- a quick close waiting for its caller's post-hook
-    tab = nil,              -- { at, yes }: Tab is mapped to IA_Inventory here
-    poll = false,           -- the frame's Tab read is on (ik.maybe_seated, set by the 0.5 s tick)
-}
-
-function ik.live()
-    return enabled() and S ~= nil and (S.role == "host" or S.role == "client")
-end
-
--- This machine's player's vehicle, the vehicle and the seat name, or nil.
-function ik.seat_of(ch)
-    local va = ch and parent_vehicle(ch)
-    local v = va and cur.by[va]
-    if not (v and ue.valid(v)) then return nil, nil, nil end
-    local seat
-    if S and S.role == "host" then
-        seat = vs[va] and vs[va].host_seat or "?"
-    else
-        seat = (local_seat and local_seat.vaddr == va) and local_seat.seat or "?"
-    end
-    return va, v, seat
-end
-
-function ik.flags(ch)
-    local bc = ue.prop(ch, "BuildingComponent")
-    local f = {
-        ads = ue.prop(ch, "IsADS?") == true,
-        melee = ue.prop(ch, "InMeleeStance?") == true,
-        binos = ue.prop(ch, "UsingBinoculars?") == true,
-        journal = ue.prop(ch, "JournalOpen?") == true,
-        build = ue.valid(bc) and ue.prop(bc, "BuildModeOn?") == true,
-    }
-    f.aiming = f.ads and not f.melee
-    return f
-end
-
--- The conditions of @108034 that are set, in the game's order.
-function ik.blockers(f)
-    local b = {}
-    if f.aiming then b[#b + 1] = "IsAiming?()" end
-    if f.binos then b[#b + 1] = "UsingBinoculars?" end
-    if f.journal then b[#b + 1] = "JournalOpen?" end
-    if f.build then b[#b + 1] = "BuildModeOn?" end
-    if f.melee then b[#b + 1] = "InMeleeStance?" end
-    return b
-end
-
--- Only an aim (which the game cannot end in a vehicle) stops the key.
-function ik.aim_only(f)
-    return (f.aiming or f.melee) and not (f.binos or f.journal or f.build)
-end
-
-function ik.state(ch, f)
-    local dc = ue.prop(ch, "VehicleDrivingComponent")
-    local hv = ue.valid(dc) and ue.prop(dc, "Vehicle") or nil
-    local m = ue.try(function() return ch:GetCurrentMontage() end)
-    return string.format("IsADS?=%s InMeleeStance?=%s UsingBinoculars?=%s JournalOpen?=%s BuildModeOn?=%s InVehicle?=%s Vehicle=%s montage=%s",
-        tostring(f.ads), tostring(f.melee), tostring(f.binos), tostring(f.journal), tostring(f.build),
-        tostring(ue.prop(ch, "InVehicle?") == true), ue.valid(hv) and ue.short(hv) or "None",
-        ue.valid(m) and ue.short(m) or "none")
-end
-
--- The character's Jig component and whether its inventory window is open.
-function ik.window(ch)
-    local comp = ue.prop(ch, "BP_JigMultiplayer")
-    if not ue.valid(comp) then return nil, false end
-    local w = ue.prop(comp, "InventoryWidgetRef")
-    return comp, ue.valid(w) and ue.try(function() return w:IsInViewport() end) == true
-end
-
--- The aim flags off. IsADS? through the game's own server setter (@115946 ->
--- @10217: the flag and its replication; on a client the RPC reaches the
--- host). InMeleeStance? has none (the owner sets it, @1424 / @1700): set here,
--- and on the host marked for replication as the game's server does
--- (sdc_pawnstate does the same for a client's copy).
-function ik.clear_aim(ch, f)
-    local done = {}
-    pcall(function() ch:FlushNetDormancy() end)
-    if f.melee and ue.set_prop(ch, "InMeleeStance?", false) then
-        done[#done + 1] = "InMeleeStance?"
-        if S and S.role == "host" then
-            local push = ue.find_object("/Script/Engine.Default__NetPushModelHelpers")
-            if push then pcall(function() push:MarkPropertyDirtyFromRepIndex(ch, 27, FName("InMeleeStance?")) end) end
-        end
-    end
-    if f.ads then
-        ue.set_prop(ch, "IsADS?", false)
-        pcall(function() ch:Svr_SetADS(false) end)
-        done[#done + 1] = "IsADS?"
-    end
-    return #done > 0 and table.concat(done, " and ") or "nothing"
-end
-
--- BP_JigComponent.ToggleInventory (post), this machine's player only.
-function ik.on_toggle(comp_p)
-    if not ik.live() then return end
-    local comp = get(comp_p)
-    if not ue.valid(comp) then return end
-    local owner = ue.try(function() return comp:GetOwner() end)
-    if not (ue.valid(owner) and locally_controlled(owner)) then return end
-    local t = os.clock()
-    ik.toggle_at = t
-    local _, open = ik.window(owner)
-    if open then
-        ik.opened_at, ik.close = t, nil
-        return
-    end
-    local since = ik.opened_at
-    ik.opened_at = nil
-    if not since or t - since > ik.QUICK_CLOSE_S then return end
-    local va, v, seat = ik.seat_of(owner)
-    if not va then return end
-    ik.close = { at = t, open_for = t - since, who = char_label(owner), seat = seat, vname = ue.short(v),
-                 cause = applying > 0 and "this module" or nil }
-    ue.delay("veh-invclose", 100, ik.report_close)
-end
-
-function ik.report_close()
-    local c = ik.close
-    ik.close = nil
-    if not c then return end
-    local fn = c.key and log.info or log.warn
-    fn("vehicles: inventory: the window of %s (%s seat of %s) closed %.2f s after it opened, by %s",
-        c.who, tostring(c.seat), c.vname, c.open_for,
-        c.cause or (ik.callers_on and "no caller seen (not the inventory or interact key, no distance check, no loot / trade window)"
-            or "a caller not watched (not the inventory key; the interact key / distance check / loot window hooks are on with config debug only)"))
-end
-
--- Post-hooks of the game's functions that call ToggleInventory: the caller of
--- a quick close (its post-hook runs right after ToggleInventory's).
-function ik.caller(what)
-    return function(self_p, a1)
-        local c = ik.close
-        if not c or c.cause or os.clock() - c.at > ik.SAME_CALL_S then return end
-        local ch = hook_self(self_p)
-        if not (ch and locally_controlled(ch)) then return end
-        if what == "distance" then
-            local by = get(a1)
-            c.cause = string.format("the 3 m distance check of %s (CheckDistanceFromActor -> OnInteractActorOverDistance: the window of a container / body / vehicle storage closes once its player is 3 m from where it opened it - in a moving car at once)",
-                ue.valid(by) and ue.short(by) or "?")
-        elseif what == "interact" then
-            c.cause = "the interact key (IA_Interact @108341: the game closes an open inventory first)"
-        else
-            c.cause = "a loot / trade window (AddJigWidgetToContent toggles the inventory first)"
-        end
-    end
-end
-
--- InpActEvt_IA_Inventory_K2Node_EnhancedInputActionEvent_63 (post): the
--- game's branch has run (ToggleInventory inside it, or nothing).
-function ik.on_key(self_p)
-    if applying > 0 or not ik.live() then return end
-    local ch = hook_self(self_p)
-    if not (ch and locally_controlled(ch)) then return end
-    local t = os.clock()
-    ik.key_at, ik.seen = t, true
-    local toggled = ik.toggle_at ~= nil and t - ik.toggle_at <= ik.SAME_CALL_S
-    local c = ik.close
-    if toggled and c and not c.cause and t - c.at <= ik.SAME_CALL_S then
-        c.cause, c.key = "the inventory key again", true
-    end
-    local va, v, seat = ik.seat_of(ch)
-    if not va and ue.prop(ch, "InVehicle?") ~= true then return end
-    M.stats.inv_keys = M.stats.inv_keys + 1
-    local who = char_label(ch)
-    local where = va and string.format("the %s seat of %s", tostring(seat), ue.short(v)) or "no seat (InVehicle? set)"
-    local f = ik.flags(ch)
-    local comp, open = ik.window(ch)
-    if toggled then
-        log.info("vehicles: inventory key: %s in %s: the game's branch ran ToggleInventory -> window %s (%s)",
-            who, where, open and "open" or "closed", ik.state(ch, f))
-        return
-    end
-    local b = ik.blockers(f)
-    if #b == 0 then
-        log.warn("vehicles: inventory key: %s in %s: the game's branch (@108034) ran no ToggleInventory although none of its conditions is set (window %s, Jig component %s; %s)",
-            who, where, open and "open" or "closed", comp and "ok" or "MISSING", ik.state(ch, f))
-        return
-    end
-    if not (va and comp and ik.aim_only(f)) then
-        log.warn("vehicles: inventory key: %s in %s: the game ate the key (@108034: %s) - left as the game has it (%s)",
-            who, where, table.concat(b, ", "), ik.state(ch, f))
-        return
-    end
-    local cleared = ik.clear_aim(ch, f)
-    apply(function() comp:ToggleInventory() end)
-    local _, now_open = ik.window(ch)
-    M.stats.inv_fixed = M.stats.inv_fixed + 1
-    log.warn("vehicles: inventory key: %s in %s: the game ate the key (@108034: %s), an aim it cannot end in a vehicle (its stop steps return while InVehicle?, @115473 / @133744): %s cleared, the window toggled the game's way (ToggleInventory, as @107882) -> window %s (%s)",
-        who, where, table.concat(b, ", "), cleared, now_open and "open" or "closed", ik.state(ch, ik.flags(ch)))
-end
-
--- Tab mapped to IA_Inventory for this player (the settings can remap keys):
--- true / false / nil (cannot tell).
-function ik.tab_mapped()
-    local t = os.clock()
-    if ik.tab and t - ik.tab.at < ik.MAP_EVERY_S then return ik.tab.yes end
-    local yes = nil
-    local ia = ue.find_object(ik.IA_ASSET)
-    if ia then
-        for _, ss in ipairs(ue.find_all("EnhancedInputLocalPlayerSubsystem")) do
-            local keys = ue.valid(ss) and ue.try(function() return ss:QueryKeysMappedToAction(ia) end) or nil
-            if keys then
-                local found = false
-                local ok = pcall(function()
-                    keys:ForEach(function(_, e)
-                        local k = e:get()
-                        if ue.str(k and k.KeyName) == "Tab" then found = true end
-                    end)
-                end)
-                if ok then yes = found end
-                break
-            end
-        end
-    end
-    ik.tab = { at = t, yes = yes }
-    return yes
-end
-
-function ik.modifier(pc)
-    for _, k in ipairs(ik.MODS) do
-        if ue.try(function() return pc:IsInputKeyDown({ KeyName = FName(k) }) end) == true then return k end
-    end
-    return nil
-end
-
-function ik.console_open()
-    for _, c in ipairs(ue.find_all("Console")) do
-        local s = ue.str(ue.prop(c, "ConsoleState"))
-        if s ~= "" and s ~= "None" then return true end
-    end
-    return false
-end
-
--- What else holds the screen: a game window (sdc_uiinput's list, the
--- inventory included), the co-op panel, the console.
-function ik.screen_busy()
-    local ui = package.loaded["sdc_uiinput"]
-    local open = type(ui) == "table" and type(ui.game_ui_open) == "function" and ue.try(ui.game_ui_open) or nil
-    if open then return open end
-    local panel = package.loaded["sdc_ui"]
-    if type(panel) == "table" and panel.open == true then return "the co-op panel" end
-    if ik.console_open() then return "the console" end
-    return nil
-end
-
--- Tab pressed while this machine's player sits (ik.poll_tab, game thread).
-function ik.on_tab()
-    if not ik.live() then return end
-    local lp = ue.local_pawn()
-    local va = lp and ik.seat_of(lp)
-    if not va then return end
-    local t = os.clock()
-    -- the game may have run the event before this callback: it counts too
-    if ik.key_at and t - ik.key_at <= ik.CHECK_S then return end
-    local pc = ue.local_pc()
-    local press = { at = t, va = va, mod = pc and ik.modifier(pc) or nil }
-    ue.delay("veh-invtab", math.floor(ik.CHECK_S * 1000), function() ik.check_tab(press, false) end)
-end
-
-function ik.check_tab(press, confirm)
-    if ik.key_at and ik.key_at >= press.at - ik.CHECK_S then return end
-    local lp = ue.local_pawn()
-    local va, v, seat = ik.seat_of(lp)
-    if not va or va ~= press.va then return end
-    if not confirm then
-        ue.delay("veh-invtab2", math.floor(ik.CONFIRM_S * 1000), function() ik.check_tab(press, true) end)
-        return
-    end
-    M.stats.inv_lost = M.stats.inv_lost + 1
-    local pc = ue.local_pc()
-    local comp, open = ik.window(lp)
-    local f = ik.flags(lp)
-    local b = ik.blockers(f)
-    local busy = ik.screen_busy()
-    local cursor = pc ~= nil and ue.prop(pc, "bShowMouseCursor") == true
-    local mapped = ik.tab_mapped()
-    local why
-    if seat ~= "passenger" then why = "not the passenger seat"
-    elseif not ik.seen then why = "the IA_Inventory hook has not run once yet"
-    elseif mapped ~= true then why = mapped == false and "Tab is not the inventory key here" or "the inventory key mapping is unknown"
-    elseif press.mod then why = press.mod .. " was held"
-    elseif open or busy then why = (busy or "the inventory window") .. " is open"
-    elseif cursor then why = "the mouse cursor is on (some UI holds the input)"
-    elseif #b > 0 and not ik.aim_only(f) then why = "the game would refuse it (" .. table.concat(b, ", ") .. ")"
-    elseif not comp then why = "no Jig component"
-    end
-    local did = "left as it is (" .. tostring(why) .. ")"
-    if not why then
-        local cleared = (#b > 0) and ik.clear_aim(lp, f) or nil
-        apply(function() comp:ToggleInventory() end)
-        local _, now_open = ik.window(lp)
-        M.stats.inv_fixed = M.stats.inv_fixed + 1
-        did = string.format("%sthe window opened the game's way (ToggleInventory, as @107882) -> window %s",
-            cleared and (cleared .. " cleared, ") or "", now_open and "open" or "closed")
-    end
-    log.warn("vehicles: inventory key: Tab pressed while %s sits in the %s seat of %s, but the game's IA_Inventory event did not run within %.1f s (the key never reached the character's input; Tab mapped to the inventory=%s, cursor=%s, screen=%s, %s): %s",
-        char_label(lp), tostring(seat), ue.short(v), ik.CHECK_S + ik.CONFIRM_S, tostring(mapped), tostring(cursor),
-        busy or "free", ik.state(lp, f), did)
-end
-
--- Tab is read on the game thread, every frame while this machine's player may
--- sit. No UE4SS key bind: UE4SS runs those on its own thread, while the game
--- thread runs native hooks that take no lock. Lua on both threads at once
--- broke the shared Lua registry. That was the 0.7.1 host crashes (lua_rawgeti /
--- luaH_getint while wrapping a hook param); they began with this Tab bind.
--- Gate from Lua state only (no engine call), read by the 0.5 s tick into
--- ik.poll (a seat taken shows within 0.5 s); a stale seat only costs one key
--- read a frame: on_tab checks the real seat.
-function ik.maybe_seated()
-    if not ik.live() then return false end
-    if S.role == "host" then
-        for _, st in pairs(vs) do
-            if st.host_seat then return true end
-        end
-        return false
-    end
-    return local_seat ~= nil
-end
-
--- The 0.5 s tick: the frame's Tab read on or off.
-function ik.set_poll(on)
-    if ik.poll and not on then ik.tab_down = false end
-    ik.poll = on == true
-end
-
-function ik.poll_tab()
-    local pc = ue.local_pc()
-    if not pc then return end
-    if not ik.TAB_KEY then ik.TAB_KEY = { KeyName = FName("Tab") } end
-    local down = ue.try(function() return pc:IsInputKeyDown(ik.TAB_KEY) end) == true
-    if down and not ik.tab_down then ik.on_tab() end
-    ik.tab_down = down
-    -- the seat key and a parked car's hold (below)
-    SEATK.frame(pc)
-end
+local ik = require("sdc_vehinv")
+ik.attach({
+    stats = M.stats,
+    vs = function() return vs end,
+    local_seat = function() return local_seat end,
+    char_label = char_label,
+    frame = function(pc) SEATK.frame(pc) end,
+})
 
 -- ---------------------------------------------------------------------------
 -- The seat key (config vehicle_seat_key): read on the game thread
@@ -5088,7 +4315,7 @@ function SEATK.hold_frame()
         SEATK.hold_va = nil
         return
     end
-    local m = mcomp(v)
+    local m = C.mcomp(v)
     if not m then return end
     if ue.try(function() return m:GetHandbrakeInput() end) ~= true then pcall(function() m:SetHandbrakeInput(true) end) end
     pcall(function() m:SetThrottleInput(0) end)
@@ -5117,7 +4344,6 @@ function SEATK.tower_of(a)
     return nil
 end
 
-
 -- main.lua's frame loop (game thread). Nobody of this machine seated (the
 -- 0.5 s tick's flag): back at once, no pcall, no engine call (0.7.3 [PERF]
 -- f:vehicles 0.6-1.7 ms/s with nobody in a vehicle).
@@ -5136,23 +4362,23 @@ function M.frame_wanted() return ik.poll == true end
 -- debug only (each Blueprint hook costs on every call of its function).
 local HOOKS = {
     { path = SEATK.helper .. ":TryInteract", cb = on_try_interact_post },
-    { path = VEH_PATH .. ":OnExecuteInteract", cb = fx.on_interact },
-    { path = VEH_PATH .. ":UseGasCan", cb = fx.on_gascan },
+    { path = C.VEH_PATH .. ":OnExecuteInteract", cb = fx.on_interact },
+    { path = C.VEH_PATH .. ":UseGasCan", cb = fx.on_gascan },
     { path = fx.GFL_NOTE, cb = fx.on_note },
-    { path = VEH_PATH .. ":OnBeginFuelInteract", cb = fx.box("refuel", false), debug = true },
-    { path = VEH_PATH .. ":OnEndFuelInteract", cb = fx.box("refuel", true) },
-    { path = VEH_PATH .. ":OnBeginRepairInteract", cb = fx.box("repair", false), debug = true },
-    { path = VEH_PATH .. ":OnEndRepairInteract", cb = fx.box("repair", true) },
-    { path = VEH_PATH .. ":Interact_GetInVehicle", cb = on_enter_post },
-    { path = VEH_PATH .. ":ExitVehicle", cb = on_exit_post },
-    { path = CHAR_PATH .. ":VehicleInteraction", cb = on_vi_post },
-    { path = VEH_PATH .. ":TurnOnOffLights", cb = on_lights_post },
-    { path = VEH_PATH .. ":Horn", cb = on_horn_post },
-    { path = VEH_PATH .. ":Event_FlipVehicle", cb = on_flip_post },
-    { path = VEH_PATH .. ":Interact_PushVehicle", cb = on_push_post },
-    { path = VEH_PATH .. ":AddTowingComp", cb = on_tow_post },
-    { path = VEH_PATH .. ":RemoveTowingComp", cb = on_tow_post },
-    { path = TRADER_PATH .. ":SpawnVehicle", cb = on_buy_post },
+    { path = C.VEH_PATH .. ":OnBeginFuelInteract", cb = fx.box("refuel", false), debug = true },
+    { path = C.VEH_PATH .. ":OnEndFuelInteract", cb = fx.box("refuel", true) },
+    { path = C.VEH_PATH .. ":OnBeginRepairInteract", cb = fx.box("repair", false), debug = true },
+    { path = C.VEH_PATH .. ":OnEndRepairInteract", cb = fx.box("repair", true) },
+    { path = C.VEH_PATH .. ":Interact_GetInVehicle", cb = on_enter_post },
+    { path = C.VEH_PATH .. ":ExitVehicle", cb = on_exit_post },
+    { path = C.CHAR_PATH .. ":VehicleInteraction", cb = on_vi_post },
+    { path = C.VEH_PATH .. ":TurnOnOffLights", cb = on_lights_post },
+    { path = C.VEH_PATH .. ":Horn", cb = on_horn_post },
+    { path = C.VEH_PATH .. ":Event_FlipVehicle", cb = on_flip_post },
+    { path = C.VEH_PATH .. ":Interact_PushVehicle", cb = on_push_post },
+    { path = C.VEH_PATH .. ":AddTowingComp", cb = on_tow_post },
+    { path = C.VEH_PATH .. ":RemoveTowingComp", cb = on_tow_post },
+    { path = C.TRADER_PATH .. ":SpawnVehicle", cb = on_buy_post },
     { path = ik.TOGGLE, cb = ik.on_toggle },
     { path = ik.IA, cb = ik.on_key },
     { path = ik.INTERACT, cb = ik.caller("interact"), debug = true, caller = true },
@@ -5175,7 +4401,7 @@ local function install_hooks()
         if not HOOKS.hooked[h.path] and n < HOOKS.MAX_TRIES and (log.debug_enabled or not h.debug)
             and ue.find_object(h.path) then
             local name = h.path:match(":([%w_]+)$")
-            local ok, err = pcall(RegisterHook, h.path, safe(name, h.cb))
+            local ok, err = pcall(RegisterHook, h.path, C.safe(name, h.cb))
             n = n + 1
             HOOKS.tries[h.path] = n
             if ok then
@@ -5326,7 +4552,7 @@ end
 local function broadcast_state(v, a, st, t)
     local fuel, maxf = fuel_of(v)
     local hp = health_of(v)
-    local color = num(ue.prop(v, "VehicleColor")) or -1
+    local color = C.num(ue.prop(v, "VehicleColor")) or -1
     local lights = ue.prop(v, "LightsOn?") == true
     local eng = ue.prop(v, "EngineOn?") ~= false
     local drv = has_driver(a, st)
@@ -5344,7 +4570,7 @@ local function broadcast_state(v, a, st, t)
             end
         elseif sig ~= st.sig then
             due = true
-        elseif t - (st.sent_at or -100) >= STATE_EVERY_S and vsync.refresh_left > 0 then
+        elseif t - (st.sent_at or -100) >= C.STATE_EVERY_S and vsync.refresh_left > 0 then
             vsync.refresh_left = vsync.refresh_left - 1
             due = true
         end
@@ -5357,7 +4583,7 @@ local function broadcast_state(v, a, st, t)
     st.occ_got = st.occ_got or {}
     local rec = nil
     for _, r in ipairs(vsync.rcpt) do
-        if (due or st.got[r.k] ~= st.sig) and (not r.loc or d2(r.loc, l) <= vsync.RANGE * vsync.RANGE) then
+        if (due or st.got[r.k] ~= st.sig) and (not r.loc or util.dist_sq(r.loc, l) <= vsync.RANGE * vsync.RANGE) then
             rec = rec or { f0(l.X), f0(l.Y), f0(l.Z), st.cls or ue.class_name(v), tostring(color),
                 string.format("%.1f", fuel or 0), string.format("%.1f", hp or 0), lights and "1" or "0", eng and "1" or "0",
                 drv and "1" or "0", did, pid }
@@ -5393,12 +4619,12 @@ local function host_tick()
         end
         return
     end
-    discover_slow()
+    C.discover_slow()
     outer_cache = {}
     ensure_resolver()
     fx.unstick()
     local t = os.clock()
-    if t - last_cap >= CAP_EVERY_S then
+    if t - last_cap >= C.CAP_EVERY_S then
         last_cap = t
         net.broadcast(S.remote_pcs, "VCAP", "1")
     end
@@ -5441,7 +4667,7 @@ local function host_tick()
             heal_seated(hp, hv, "host", true)
         end
     end
-    local list = chars()
+    local list = C.chars()
     local occ = occupancy(list)
     -- everyone attached to a vehicle: unwelded, sit pose, trace, pose tick
     seat_tick(list)
@@ -5460,7 +4686,7 @@ local function host_tick()
             if st.host_seat and not host_attached(a) and t > (st.host_till or 0) then
                 SEATK.host_gone(v, st)
             end
-            if occ[a] then set_collision(v, true) end
+            if occ[a] then C.set_collision(v, true) end
             if st.driver_key then
                 local pc = remote_pc_of(st.driver_key)
                 local o = ue.try(function() return v:GetOwner() end)
@@ -5497,7 +4723,7 @@ local function client_ghosts(occ, t)
     if not on("vehicle_ghosts") then return end
     if t - last_spawner_scan >= 2 then
         last_spawner_scan = t
-        for _, cls in ipairs(SPAWNER_CLASSES) do
+        for _, cls in ipairs(C.SPAWNER_CLASSES) do
             for _, sp in ipairs(ue.find_all(cls)) do
                 if ue.valid(sp) and not ue.short(sp):find("^Default__") and ue.role(sp) == ue.ROLE_AUTHORITY then
                     local k = ue.name(sp)
@@ -5557,7 +4783,7 @@ local function client_place(list, t)
     for _, v in ipairs(cur.list) do
         local a = ue.valid(v) and addr(v)
         local ap = a and applied[a]
-        if ap and ap.occ_d ~= nil and t - (ap.at or -100) < 3 * STATE_EVERY_S then
+        if ap and ap.occ_d ~= nil and t - (ap.at or -100) < 3 * C.STATE_EVERY_S then
             local list2 = { { "driver", ap.occ_d } }
             if cpl.occ_fresh(ap, t) and #ap.occ_x > 0 then
                 for _, o in ipairs(ap.occ_x) do list2[#list2 + 1] = { "passenger", o.id, o.geo, o.idx } end
@@ -5581,7 +4807,7 @@ local function client_place(list, t)
                 local loc, rot = nil, nil
                 if w.geo then loc, rot = M.vseats.xf_geo(w.v, w.geo) end
                 if not loc then loc, rot = seat_transform(w.v, w.seat == "passenger") end
-                pcall(function() w.ch:K2_AttachToActor(w.v, FName("None"), KEEP_WORLD, KEEP_WORLD, KEEP_WORLD, false) end)
+                pcall(function() w.ch:K2_AttachToActor(w.v, FName("None"), C.KEEP_WORLD, C.KEEP_WORLD, C.KEEP_WORLD, false) end)
                 if loc then pcall(function() w.ch:K2_SetActorLocationAndRotation(loc, rot, false, {}, true) end) end
                 placed[ca] = { va = w.va, vname = ue.short(w.v), name = ue.short(w.ch), at = t }
                 log.info("vehicles: pose: %s placed in the %s seat%s of %s here (the host says so; no attachment arrived for %.1f s)",
@@ -5598,7 +4824,7 @@ local function client_place(list, t)
             for _, ch in ipairs(list) do
                 if addr(ch) == ca and ue.short(ch) == p.name then
                     if parent_vehicle(ch) == p.va then
-                        pcall(function() ch:K2_DetachFromActor(KEEP_WORLD, KEEP_WORLD, KEEP_WORLD) end)
+                        pcall(function() ch:K2_DetachFromActor(C.KEEP_WORLD, C.KEEP_WORLD, C.KEEP_WORLD) end)
                         log.info("vehicles: pose: %s taken out of %s here (the host says the seat is free)", char_label(ch), p.vname)
                     end
                     break
@@ -5611,8 +4837,8 @@ end
 local function client_tick()
     if not client_ready() then return end
     local t = os.clock()
-    discover_slow()
-    local list = chars()
+    C.discover_slow()
+    local list = C.chars()
     local occ = occupancy(list)
     local lp = ue.local_pawn()
     -- once per world, 12 s after this player's character exists: the sit
@@ -5623,7 +4849,7 @@ local function client_tick()
         sit.pawn_at = sit.pawn_at or t
         if t - sit.pawn_at >= 12 then
             sit.tried = true
-            ue.load_asset(SIT_MONTAGE, "vehicles preload")
+            ue.load_asset(C.SIT_MONTAGE, "vehicles preload")
         end
     end
     local la = lp and parent_vehicle(lp)
@@ -5645,7 +4871,7 @@ local function client_tick()
                 tostring(lp and ue.prop(lp, "InVehicle?")))
             local_seat = nil
             hud.check("seat ended without the game's exit")
-        elseif local_seat.seat == "pending" and t - local_seat.since > PENDING_S then
+        elseif local_seat.seat == "pending" and t - local_seat.since > C.PENDING_S then
             local_seat.seat = "local"
             seat_log("this player", local_seat.vname, "local", "the host did not answer; driving this copy")
         end
@@ -5664,18 +4890,18 @@ local function client_tick()
             local mine = local_seat and local_seat.vaddr == a
             set_requires(v, not (mine and DRIVING[local_seat.seat]))
             if on("vehicle_state") then
-                set_collision(v, occ[a] ~= nil)
+                C.set_collision(v, occ[a] ~= nil)
                 local ap = applied[a]
                 if ap and ap.name ~= ue.short(v) then ap = nil; applied[a] = nil end
                 local ob = obs[a] or {}
                 obs[a] = ob
-                local want = ap ~= nil and ap.drv and ap.eng and (ap.fuel or 0) > 0 and t - (ap.at or -100) < 3 * STATE_EVERY_S
+                local want = ap ~= nil and ap.drv and ap.eng and (ap.fuel or 0) > 0 and t - (ap.at or -100) < 3 * C.STATE_EVERY_S
                     and la ~= a
                 if want then
-                    engine_sound(v, true)
+                    C.engine_sound(v, true)
                     ob.engine = true
                 elseif ob.engine then
-                    if la ~= a then engine_sound(v, false) end
+                    if la ~= a then C.engine_sound(v, false) end
                     ob.engine = false
                 end
                 -- a repair / refuel done here (the game's kit branch has no
@@ -5703,22 +4929,18 @@ local last_role = nil
 
 function M.reset(why)
     pcall(SEATK.flip_hold, true)   -- (before the vehicle list goes)
-    sit.obj, sit.tried, sit.pawn_at = nil, false, nil
-    sit.floor, sit.floor_tried = nil, false
+    C.reset()
     vs, seats, watch_n, outer_cache = {}, {}, 0, {}
-    cur = { list = {}, by = {}, at = -100 }
     local_seat, host_cap = nil, false
     applied, obs, att, seated = {}, {}, {}, {}
     cpl.placed, cpl.missing, cpl.gone, cpl.rescan_at = {}, {}, {}, -100
     spawners_done, ghost_logged = {}, {}
     last_spawner_scan, last_cap = -100, -100
-    sit.obj = nil
     buy.seen, buy.blocked = {}, nil
     fx.holds, fx.stuck_since, fx.asked, fx.box_log, fx.tow_sent = {}, nil, {}, {}, nil
     SEATK.refused = nil
     hud.logged, hud.until_at = {}, -100
     vsync.out, vsync.rkey, vsync.idle_turn, vsync.occ_out = {}, "", 0, {}
-    for k in pairs(logged) do logged[k] = nil end
     ik.key_at, ik.toggle_at, ik.opened_at, ik.close, ik.tab = nil, nil, nil, nil, nil
     ik.set_poll(false)
     ik.seat_poll, SEATK.hold_va, SEATK.key_was, SEATK.tow_seen = false, nil, true, nil
@@ -5787,10 +5009,11 @@ end
 function M.install(state)
     local session = package.loaded["sdc_session"]
     S = state or (session and session.state)
+    C.S = S
     -- what the radio needs of the vehicle sync
     M.radio.attach({
         S = function() return S end,
-        MATCH_M = MATCH_M,
+        MATCH_M = C.MATCH_M,
         vehicle_at = vehicle_at,
         vehicle_by = vehicle_by,
         list = function() return cur.list end,
@@ -5860,7 +5083,7 @@ M._t = {
     seats = function() return seats end,
     vs = function() return vs end,
     local_seat = function() return local_seat end,
-    applying = function() return applying end,
+    applying = function() return C.applying end,
     ik = ik,
     att = function() return att end,
     cpl = cpl,
@@ -5912,7 +5135,7 @@ function SEATK.cmd_who(v, a, st, idx, geo)
     if hp and geo and parent_vehicle(hp) == a then
         local loc = idx == 1 and seat_transform(v, false) or M.vseats.xf_geo(v, geo)
         local hl = ue.location(hp)
-        if loc and hl and d2(loc, hl) <= M.vseats.NEAR * M.vseats.NEAR then return "host", "host" end
+        if loc and hl and util.dist_sq(loc, hl) <= M.vseats.NEAR * M.vseats.NEAR then return "host", "host" end
     end
     return nil, nil
 end

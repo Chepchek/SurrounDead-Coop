@@ -80,7 +80,6 @@ local function is_trivial(v)
     local ok, s = pcall(tostring, v)
     return ok and type(s) == "string" and s:sub(1, #TRIVIAL) == TRIVIAL
 end
-M.is_trivial = is_trivial
 
 -- No value: nil, or UE4SS's read of a property the object does not have.
 function M.missing(v) return v == nil or is_trivial(v) end
@@ -378,10 +377,74 @@ function M.find_first(class_name)
     return nil
 end
 
-function M.find_object(path)
+-- Looking an object up by its path alone, when there is nothing to find, walks
+-- every object of the game: ~40 ms here (07.12), a dropped frame or two, and
+-- the mod waits for many things that are not in memory yet (zombie meshes on a
+-- client, blueprint classes and their functions before hooking them). Told the
+-- class, the engine looks only among objects of that class: 0.05 - 3 ms. A
+-- found object costs nothing either way. A caller that knows the class gives
+-- it (class_path, native: it is never unloaded); for a blueprint class, a
+-- function and an actor of the level the path says it.
+local CLASS_CLASS = "/Script/CoreUObject.Class"
+local FUNCTION_CLASS = "/Script/CoreUObject.Function"
+local ACTOR_CLASS = "/Script/Engine.Actor"
+local class_objs = {}     -- [class path] = its UClass
+local typed_ok = nil      -- the lookup with a class works here (not in the tests)
+
+local function plain(path)
     local ok, o = pcall(StaticFindObject, path)
     if ok and M.valid(o) then return o end
     return nil
+end
+
+local function class_obj(class_path)
+    local c = class_objs[class_path]
+    if c == nil then
+        c = plain(class_path)
+        class_objs[class_path] = c
+    end
+    return c
+end
+
+local function typed_works()
+    if typed_ok == nil then
+        local c = class_obj(CLASS_CLASS)
+        local ok, o = pcall(StaticFindObject, c, nil, "/Script/CoreUObject.Object", false)
+        typed_ok = c ~= nil and ok and M.valid(o)
+    end
+    return typed_ok
+end
+
+local function typed(class_path, path)
+    local c = class_obj(class_path)
+    if not c then return plain(path) end
+    local ok, o = pcall(StaticFindObject, c, nil, path, false)
+    if ok and M.valid(o) then return o end
+    return nil
+end
+
+-- The class a path says by its shape: "Package.Package_C" a blueprint class
+-- (an asset may end in _C too, "Mat_01_C.Mat_01_C": not this), "Class:Name" a
+-- function, "...:PersistentLevel.Name" an actor of a level.
+local function shape_class(path)
+    local pkg, name = path:match("([^/%.]+)%.([^/%.:]+)$")
+    if pkg and name == pkg .. "_C" then return CLASS_CLASS end
+    if path:find(":PersistentLevel%.[^%.:]+$") then return ACTOR_CLASS end
+    return nil
+end
+
+function M.find_object(path, class_path)
+    if type(path) ~= "string" or not typed_works() then return plain(path) end
+    if class_path then return typed(class_path, path) end
+    local owner = path:match("^(.+):[^:%./]+$")
+    if owner and (shape_class(owner) == CLASS_CLASS or owner:sub(1, 8) == "/Script/") then
+        -- no class in memory, no function: the class is asked first
+        if not M.find_object(owner) then return nil end
+        return typed(FUNCTION_CLASS, path)
+    end
+    local c = shape_class(path)
+    if c then return typed(c, path) end
+    return plain(path)
 end
 
 -- Runtime-spawned actors get a name suffix counted down from INT_MAX
@@ -960,19 +1023,10 @@ function M.hook_native(path, key, fn)
         if pm then pm.current = prev end
     end
     local perf = package.loaded["sdc_perf"]
-    -- debug switch perf_bench_no_bp_hooks (sdc_perf): a Blueprint function is
-    -- not hooked at all (only natives belong here; checked anyway)
-    if type(perf) == "table" and type(perf.bench_skip) == "function" and perf.bench_skip(path) then
-        natives[path] = { subs = subs, skipped = true }
-        return true
-    end
     local reg = (type(perf) == "table" and perf.raw_register_hook) or RegisterHook
     local ok, err = pcall(reg, path, dispatch)
     if not ok then return false, err end
     natives[path] = { subs = subs }
-    if type(perf) == "table" and type(perf.note_hook_registered) == "function" then
-        pcall(perf.note_hook_registered, path)
-    end
     log.info("hook: %s (shared engine hook, pre only) for %s", path:match("([%w_]+:[%w_]+)$") or path, key)
     return true
 end
@@ -987,7 +1041,6 @@ end
 -- next step is a working anchor (an event that has a body, a native call, an
 -- object watch), not another attempt.
 local probed = {}   -- [path] = true
-M.probed = probed
 
 local function func_addr(fn)
     local ok, v = pcall(function() return M.prop(fn, "Func") end)

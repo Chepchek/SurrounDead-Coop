@@ -61,6 +61,7 @@
 -- between calls (names, addresses and numbers only).
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 
@@ -175,12 +176,7 @@ local world_state = { autosave_at = -100, autosave_logged = false, in_game_since
 -- Helpers
 -- ---------------------------------------------------------------------------
 
-local function get(p)
-    if p == nil then return nil end
-    local ok, v = pcall(function() return p:get() end)
-    if ok then return v end
-    return nil
-end
+local get = util.param
 
 local function obj(p)
     local v = get(p)

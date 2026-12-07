@@ -42,8 +42,9 @@ The mod never ships game assets and never edits `.pak` files; it only calls the 
 |---|---|
 | `main.lua` | Entry point: version, requires, installs, tick schedule, console commands (`sdcoop_*`). |
 | `sdc_ue.lua` | Safe wrappers around the UE4SS object API (validity, properties, calls, game-thread scheduling, timed `load_asset`, `hook_native`, task timing, a shared player-character list refreshed on new-object notifications). Every engine access goes through it. |
-| `sdc_log.lua` | Log lines, debug/probe switches, batched log writing, toasts. |
-| `sdc_config.lua` | `config.ini` and the settings `SCHEMA` (key, type, default, Russian description). |
+| `sdc_log.lua` | Log lines, the debug switch, batched log writing, toasts. |
+| `sdc_config.lua` | `config.ini` and the settings `SCHEMA` (key, type, default, Russian description); the player keys go to `keys.ini` beside it, which the release archive does not contain. |
+| `sdc_util.lua` | Small pure helpers shared by the modules (hook parameters, distances); requires nothing. |
 | `sdc_net.lua` | Host↔client message channel, handler registry, message statistics. |
 | `sdc_ctx.lua` | "Player 0" by context on the host; scope resolvers chained by other modules. |
 | `sdc_session.lua` | Host / join / roles / handshake, per-role ticks, save backups before hosting. |
@@ -51,9 +52,8 @@ The mod never ships game assets and never edits `.pak` files; it only calls the 
 | `sdc_steamlink.lua` | Steam join: starts and drives `SDCoopSteamLink.exe` through files in its folder (UE4SS Lua has no sockets). The game itself stays on the plain IP net driver: a joining client opens `127.0.0.1:<tunnel port>`. Interface for the panel: `status()`, `friends()`, `join(id)`, `invite()`. |
 | `sdc_netdiag.lua` | Network diagnostics when the world does not open for friends. |
 | `sdc_perf.lua` | Per-hook/per-task cost report (`[PERF]`, with an `ctx:` section for the player-0 hooks), hook counts by kind, Lua collector settings. |
-| `sdc_bench.lua` | `sdcoop_bench`: single-player A/B fps / frame-time windows and per-call hook costs (`[BENCH]`), to decide whether a custom UE4SS build is worth it. |
 | `sdc_diag.lua` | `[SNAP]` state snapshots and `[HITCH]` detection. |
-| `sdc_gaptrace.lua`, `sdc_movedbg.lua` | Debug-only tracers (player-0 calls; client movement back-steps). Off unless enabled. |
+| `sdc_gaptrace.lua` | Debug-only tracer of player-0 calls. Off unless enabled. |
 
 ### UI
 | File | What it does |
@@ -139,6 +139,8 @@ The mod never ships game assets and never edits `.pak` files; it only calls the 
 | `sdc_poimarks.lua` | The host's place markers stay on the host's own map (a client's respawn made the game rebuild them on the client's hidden map on the host); places seen only by another player are dimmed until visited. |
 | `sdc_poiclear.lua` | Major places' objectives (boss defeated, special container looted) for every player: a client's crate counts with its XP, state from the host (`POICL` / `POIST` / `POIQ`). |
 | `sdc_vehicles.lua` | Vehicles, host-authoritative: seats (driver/passenger), poses, exits, fuel/repair, lights/horn/colour, vehicle trader purchases. |
+| `sdc_vehcore.lua` | The bottom layer of the vehicle sync: the game's vehicle classes and numbers, which vehicles this machine has, reading and setting engine, fuel, seats and the sit pose. |
+| `sdc_vehinv.lua` | The inventory key while this machine's player sits in a vehicle (part of the vehicle sync). |
 | `sdc_vehradio.lua` | The vehicle radio (part of the vehicle sync, run by `sdc_vehicles`): a seated player's radio (on, track, pause, volume, speed) on every machine's copy of the vehicle with the game's own radio functions (`VRADIO` / `VRADIOQ`); the music is each player's own `Radio` folder. |
 
 ## Conventions (read before changing code)

@@ -15,7 +15,6 @@
 --   ai_keep_chase       sdc_ai_chase    host: a zombie that loses sight of one player keeps chasing another one it still sees
 --   ai_spawn_check_all  sdc_ai_spawnnear host: the spawners' "no spawn within 25 m of player 0" uses the player nearest the spawn point
 --   ai_player_scaling   sdc_ai_scale    host: a zombie spawner's group grows with the living players within its SpawnRadius
---   ai_client_optimizer_guard sdc_ai_optguard client (test, off): host AI copies kept from this client's AI optimizer while it is dead
 --   ai_client_far_movement sdc_ai_farmove client: zombie copies 122-150 m away keep moving smoothly (the client's optimizer turned it off)
 --   ai_host_cap         sdc_ai_cap      host: zombie spawners pause while the world has ai_host_cap_zombies living zombies
 --   ai_toughness        sdc_ai_tough    host (off): zombies take less / deal more damage with more players near them
@@ -65,8 +64,6 @@ local FEATURES = {
     { id = "chase",   key = "ai_keep_chase",      default = true,  module = "sdc_ai_chase" },
     { id = "spawnnear", key = "ai_spawn_check_all", default = true, module = "sdc_ai_spawnnear" },
     { id = "scale",   key = "ai_player_scaling",  default = true,  module = "sdc_ai_scale" },
-    -- needs an in-game test first: off by default
-    { id = "optguard", key = "ai_client_optimizer_guard", default = false, module = "sdc_ai_optguard" },
     { id = "farmove", key = "ai_client_far_movement", default = true, module = "sdc_ai_farmove" },
     -- sdc_ai_scale asks it (core.ai_full): a full world gets no bigger groups
     { id = "cap",     key = "ai_host_cap",        default = true,  module = "sdc_ai_cap" },
@@ -472,7 +469,7 @@ local function refresh_features()
             f.on = on
             log.info("ai: %s %s", f.key, on and "on" or "off")
             -- turned off: a feature that changed live objects gives them back
-            -- (mod.off; sdc_ai_optguard: the host copies it froze)
+            -- (mod.off; sdc_ai_cap: the spawners it paused)
             if not on and f.mod and f.mod.off then
                 local ok, err = pcall(f.mod.off)
                 if not ok then log.err_throttled("ai.off." .. f.id, "ai: %s off: %s", f.id, tostring(err)) end

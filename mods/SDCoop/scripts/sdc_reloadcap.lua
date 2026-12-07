@@ -100,6 +100,7 @@
 -- rounds were dropped. Config reload_cap_fix.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local net = require("sdc_net")
 local wire = require("sdc_wire")   -- UIDs on the wire: 22 characters, not 43
@@ -143,28 +144,15 @@ local function on()
     return cfg.get("reload_cap_fix") ~= false
 end
 
-local function guid_str(g)
-    return string.format("%d:%d:%d:%d", g.A, g.B, g.C, g.D)
-end
+local guid_str = util.guid_str
 
 local function guid_tbl(g)
     return { A = g.A, B = g.B, C = g.C, D = g.D }
 end
 
--- "A:B:C:D" -> FGuid table
-local function guid_of(s)
-    local a, b, c, d = tostring(s or ""):match("^(%-?%d+):(%-?%d+):(%-?%d+):(%-?%d+)$")
-    if not a then return nil end
-    return { A = math.tointeger(tonumber(a)), B = math.tointeger(tonumber(b)), C = math.tointeger(tonumber(c)),
-             D = math.tointeger(tonumber(d)) }
-end
+local guid_of = util.guid_of
 
-local function param(p)
-    if p == nil then return nil end
-    local ok, v = pcall(function() return p:get() end)
-    if ok then return v end
-    return nil
-end
+local param = util.param
 
 local function uid_of(v)
     if v == nil then return nil end

@@ -53,6 +53,7 @@
 -- names and clock times).
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue  = require("sdc_ue")
 local cfg = require("sdc_config")
 
@@ -97,12 +98,7 @@ local function active()
     return is_client() and M.enabled()
 end
 
-local function pget(p)
-    if p == nil then return nil end
-    local ok, v = pcall(function() return p:get() end)
-    if ok then return v end
-    return nil
-end
+local pget = util.param
 
 local function in_viewport(w)
     if not ue.valid(w) then return false end

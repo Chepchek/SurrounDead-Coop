@@ -58,6 +58,7 @@
 -- them back the game's own way.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local ctx = require("sdc_ctx")
@@ -101,9 +102,7 @@ local BS = { LOAD_WAIT_S = 3, LOAD_GIVE_UP_S = 180, MAX = 64, SAVE_END_S = 60,
 
 local function on() return cfg.get("deathbox_remove_empty") ~= false end
 
-local function guid_str(g)
-    return string.format("%d:%d:%d:%d", g.A, g.B, g.C, g.D)
-end
+local guid_str = util.guid_str
 
 local function list_of(arr)
     local out = {}
@@ -119,11 +118,7 @@ local function item_name(da)
     return (ue.short(da):gsub("^DA_", ""))
 end
 
-local function dist2(a, b)
-    if not a or not b then return math.huge end
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return dx * dx + dy * dy + dz * dz
-end
+local dist2 = util.dist_sq_or_huge
 
 -- A place, or nil when there is none: a destroyed actor (or one being
 -- destroyed) reads (0, 0, 0); no death box lies exactly there.
@@ -523,7 +518,7 @@ function FL.ground(box, at)
     return real_loc(ue.vec(hit.ImpactPoint) or ue.vec(hit.Location))
 end
 
-local function where(l) return string.format("(%.0f, %.0f, %.0f)", l.X, l.Y, l.Z) end
+local where = util.loc_paren
 
 -- A replicated copy came in (the hook below, after the box's BeginPlay).
 function FL.came(box)
@@ -1127,14 +1122,6 @@ function BS.install()
         h.failed = true
         pcall(RegisterHook, BS.FAILED_FN, function(ctx_p) pcall(BS.end_hook, ctx_p, false) end)
     end
-end
-
-function M.store_status()
-    local s = BS.stats
-    return string.format("death boxes with the save: on=%s saved=%d put back=%d removed at load=%d failed=%d not kept=%d hooks=%s/%s/%s%s",
-        tostring(BS.on()), s.saved, s.restored, s.removed, s.failed, s.dropped, tostring(BS.hooks.save == true),
-        tostring(BS.hooks.load == true), tostring(BS.hooks.saved_ok == true),
-        BS.pend and string.format(" (list of %d box(es) waiting for the save of %s)", #BS.pend.doc.boxes, BS.pend.slot) or "")
 end
 
 -- ===========================================================================

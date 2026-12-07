@@ -32,6 +32,7 @@
 -- sdc_throw's.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local ctx = require("sdc_ctx")
@@ -64,12 +65,7 @@ local function is_player_character(p)
     return ue.valid(p) and ue.class_name(p):find("PlayerCharacter", 1, true) ~= nil
 end
 
-local function param(p)
-    if not p then return nil end
-    local ok, v = pcall(function() return p:get() end)
-    if ok then return v end
-    return nil
-end
+local param = util.param
 
 local hooked = {}
 local function try_hook(path, tag, fn)

@@ -465,9 +465,8 @@ end
 local function at_seat(ch, v, idx, dz) return ch._parent == v and d(ch._p.__loc, seat_pos(v, idx, dz)) < 1 end
 local function tick(dt) T = T + (dt or 0.5); V.tick() end
 local function vst(v) return V._t.vs()[v._addr] end
-local function venter(c, v, old)
+local function venter(c, v)
     local a = vstr(v)
-    if not old then a[5], a[6] = "s2", "sw" end
     deliver("VENTER", a, c.pc)
 end
 local function seat_key(who, v)
@@ -879,7 +878,7 @@ do
     deliver("VSTATE", { "5000", "0", "80", cv._cls, "0", "300.0", "80.0", "1", "1", "1", "", "" }, A.pc)
     check(cv._p["LightsOn?"] == true, "C: the driver's lights (VSTATE) still shown here")
     -- at the wheel: the driver's keys
-    vseat("driver", "")
+    vseat("driver", "", geo_fields(1, 1, 4, "L", 0, 0, "0"))
     tick(0.5)
     check(not K.pass_here(cv) and cv._p.Flipped == false, "C: at the wheel: the hold let go")
     sent = {}

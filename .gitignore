@@ -5,6 +5,7 @@ tests/_tmp/
 
 # per-install settings and logs
 mods/SDCoop/config.ini
+mods/SDCoop/keys.ini
 *.log
 *.dmp
 

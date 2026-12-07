@@ -872,11 +872,7 @@ local function send_roster(now)
         local level = (type(dn) == "table" and type(dn.downcap_level) == "function") and dn.downcap_level(key) or 0
         for _, e in ipairs(list) do
             fields[#fields + 1] = e.name
-            -- "down" only for a client that knows it (sdc_down's DOWNCAP): an
-            -- older one would show the word as it is
-            local state = e.state
-            if state == "down" and level == 0 then state = "game" end
-            fields[#fields + 1] = state
+            fields[#fields + 1] = e.state
             fields[#fields + 1] = e.ping and tostring(e.ping) or ""
             -- "me": 0 no, 1 yes; 2 / 3: yes, and the host knows this client's
             -- DOWNCAP / its "ready" (the client sends them again when it sees less)
@@ -1018,11 +1014,6 @@ end
 local function host_phase_b(now)
     if st.role ~= "host" then return end
     local list = st.remote_pcs or {}
-    local pawns = {}
-    for _, pc in ipairs(list) do
-        local p = ue.pawn_of(pc)
-        if p then pawns[#pawns + 1] = p end
-    end
     part("h:sounds", sync.host_sound_tick, list)
     part("h:items", items.host_tick, list)
     part("h:combat", combat.host_tick)
@@ -1036,12 +1027,6 @@ local function host_phase_b(now)
     if zombies_on() then part("h:ai", ai.host_tick, list) end
     if #list == 0 then return end
     part("h:shots", sync.ensure_shot_sounds)
-    if log.probes_enabled then
-        if now - (st.last_movecfg or 0) >= 10 then
-            st.last_movecfg = now
-            for _, p in ipairs(pawns) do sync.log_movement_config("server-copy", p) end
-        end
-    end
     if now - (st.last_move or 0) >= 2 then
         st.last_move = now
         part("h:movement", sync.host_movement_tick, list)
@@ -1055,11 +1040,6 @@ local function host_phase_b(now)
         part("h:looks", appearance.tick, list)
     end
     part("h:pawnstate", pawnstate.tick, list)
-    -- head-attachment probe: heavy (14% of a client log), only with debug_probes
-    if log.probes_enabled and now - (st.last_headdbg or 0) >= 15 then
-        st.last_headdbg = now
-        part("h:headdbg", items.debug_head_report, "host")
-    end
     if now - st.last_ai >= 10 then
         st.last_ai = now
         part("h:ai_repl", sync.host_ai_tick)
@@ -1219,7 +1199,6 @@ local function log_server_address(cs)
     log.info("join: connected to %s by the engine's account (the join asked here: %s)", addr,
         asked and tostring(asked) or "none - a connection the mod did not start (a console open?)")
 end
-M.log_server_address = log_server_address   -- tests
 
 -- Client, 1 s with an own character: the pause menu open or not, to the
 -- host (its player list shows "menu"); on a change and after the host's ack.
@@ -1262,12 +1241,6 @@ local function client_phase_b(now)
         part("c:looks", appearance.tick)
     end
     part("c:pawnstate", pawnstate.tick)
-    if log.probes_enabled and now - (cs.last_headdbg or 0) >= 15 then
-        cs.last_headdbg = now
-        part("c:headdbg", function()
-            items.debug_head_report("client")
-        end)
-    end
     if now - cs.last_cleanup >= 3 then
         cs.last_cleanup = now
         part("c:stale_pawns", sync.client_hide_stale_pawns)
@@ -1514,7 +1487,7 @@ local function on_role_change(old, new)
     if old == "host" and new ~= "host" then
         pcall(steam.set_presence, false)
         -- remote players' characters / controllers cached for the per-frame
-        -- monitor and the sound hooks belong to the closed server
+        -- monitor and the far-shot relay belong to the closed server
         sync.forget_world()
     end
     if new == "host" then

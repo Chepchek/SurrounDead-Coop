@@ -545,7 +545,7 @@ advance(5)
 local bad = {}
 for k, t in pairs(log.TEXT) do
     if k:find("^pull_") then
-        if not (t[1] and t[2] and not t[1]:find("[\208\209]") and t[2]:find("[\208\209]") and i18n.SAY_CLASS[k] == "game") then
+        if not (t[1] and t[2] and not t[1]:find("[\208\209]") and t[2]:find("[\208\209]")) then
             bad[#bad + 1] = k
         end
     end

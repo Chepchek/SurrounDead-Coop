@@ -257,8 +257,8 @@ sky._m["Transition Time of Day"] = function(_, t) transitioned = t end
 sky._p["Time of Day"] = 2200
 players.register_handlers()
 local handlers = net.handlers
-cfg.values.coop_sleep_all = false   -- the older rule; the co-op rule: mock_coopsleep.lua
-handlers.SLEEP({}, rpc)
+cfg.values.coop_sleep_all = false   -- any sleep skips the night; the co-op rule: mock_coopsleep.lua
+handlers.SLEEP({ "2" }, rpc)
 check(transitioned == 650, "host ran Transition Time of Day(650)")
 cfg.values.coop_sleep_all = nil
 

@@ -142,6 +142,7 @@
 -- read inside the callback; only paths, numbers and strings are kept.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
@@ -160,7 +161,6 @@ local P = {
     marker_hook = "/Game/Prefabs/BP_PrefabSpawner.BP_PrefabSpawner_C:SpawnMarker",
     marker = "/Game/Blueprints/MinimapSystem/Blueprints/Marker/BP_Marker.BP_Marker_C",
 }
-M.PATHS = P
 local NOTE_WINDOW_S = 2.0   -- host: the prefab's notice was shown inside the spawn (same call)
 local RECENT_S = 60         -- client: a wreck's notice this soon after the host's event is the event's own
 local MATCH_CM = 300        -- the wreck stands at its spawner (the spawner's transform)
@@ -219,15 +219,8 @@ local function coord(v)
     return s == "-0" and "0" or s
 end
 local function loc_str(l) return coord(l.X) .. "," .. coord(l.Y) .. "," .. coord(l.Z) end
-local function parse_loc(s)
-    local x, y, z = tostring(s or ""):match("^(%-?[%d%.]+),(%-?[%d%.]+),(%-?[%d%.]+)$")
-    if not x then return nil end
-    return { X = tonumber(x), Y = tonumber(y), Z = tonumber(z) }
-end
-local function dist(a, b)
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return math.sqrt(dx * dx + dy * dy + dz * dz)
-end
+local parse_loc = util.parse_loc
+local dist = util.dist
 local function esc(s)
     return (tostring(s or ""):gsub("[%%|>;\r\n]", function(c) return string.format("%%%02X", c:byte()) end))
 end

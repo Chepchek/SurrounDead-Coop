@@ -72,6 +72,7 @@
 -- kept between calls (addresses and texts only).
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local notes = require("sdc_notes")
 
@@ -86,7 +87,6 @@ local P = {
     exit = ZONE .. ":Event_ExitedArea",
     ui = "/Game/Blueprints/HUD_Game.HUD_Game_C:ZoneAreaUI",
 }
-M.PATHS = P
 local NOTE_DELAY = 5        -- BP_EnterArea @1971
 local HOOK_RETRY_S = 2
 local RESCAN_TRIES = 5      -- ticks a pending "where is the own character" pass waits for one
@@ -107,12 +107,7 @@ local function coop()
     return r == "host" or r == "client"
 end
 
-local function pget(p)
-    if p == nil then return nil end
-    local ok, v = pcall(function() return p:get() end)
-    if ok then return v end
-    return nil
-end
+local pget = util.param
 
 local function addr(o)
     if not ue.valid(o) then return nil end

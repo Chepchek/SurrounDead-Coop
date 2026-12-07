@@ -6,7 +6,7 @@
 --   A3 sdc_ctx: a carried-over body is dropped when its address is reused
 --   A4 per-character / per-player tables are pruned (sync, appearance,
 --      pawnstate, playermarks)
---   B1/B2 no sound subscriber and no per-shot lines just because debug is on
+--   B2 no per-shot lines just because debug is on
 --   B3 a host nobody is connected to skips pawnstate / playermarks work
 --   B5 sdc_players does not re-register BP_PlayerMarker_C markers
 -- Real modules with stubbed engine access (sdc_ue / sdc_log / sdc_config /
@@ -84,7 +84,7 @@ local function fresh(cfgv)
     bp_hooks = {}
     W = { objs = {}, paths = {}, natives = {}, native_fail = {}, delayed = {}, sent = {}, handlers = {},
           calls = setmetatable({}, { __index = function() return 0 end }) }
-    local log = setmetatable({ debug_enabled = false, probes_enabled = false, TEXT = {} }, { __index = function(_, k)
+    local log = setmetatable({ debug_enabled = false, TEXT = {} }, { __index = function(_, k)
         return function(a, ...)
             local fmt, args = a, { ... }
             if k == "err_throttled" then fmt = args[1]; table.remove(args, 1) end
@@ -227,24 +227,8 @@ sync.unstick(mover, os.time(), "client")
 check(count_lines("BP_PlayerCharacter_C_8 spawned with movement disabled") == 2, "forget_world empties the tables")
 mover._valid = false
 
-print("== B1: the sound subscriber needs mirror_sounds (or debug_probes), not debug")
-log.debug_enabled = true
-local PLAY = "/Script/Engine.GameplayStatics:PlaySoundAtLocation"
-local SPAWN = "/Script/Engine.GameplayStatics:SpawnSoundAtLocation"
-local rpc = new("BP_PlayerController_C", "PC_client", { NetConnection = new("NetConnection", "Conn") })
-local cpawn = add(new("BP_PlayerCharacter_C", "ClientChar", { Role = 3, PlayerState = new("PlayerState", "PS2", { PlayerId = 2 }), Controller = rpc, __id = 2 }))
-rpc._p.Pawn = cpawn
-sync.host_sound_tick({ rpc })
-check(W.natives[PLAY] == nil and W.natives[SPAWN] == nil, "debug on, mirror off: no PlaySoundAtLocation subscriber")
-W.cfg.mirror_sounds = true
-sync.host_sound_tick({ rpc })
-check(W.natives[PLAY] ~= nil and W.natives[SPAWN] ~= nil, "mirror_sounds on: subscribers installed")
-W.cfg.mirror_sounds = false
-local gets = { n = 0 }
-W.natives[PLAY][1].fn(nil, param(cpawn, gets), param(new("SoundCue", "S"), gets), param({ X = 0, Y = 0, Z = 0 }), nil, param(1), param(1))
-check(gets.n == 0, "mirror switched off again: a world sound is not even looked at")
-
 print("== B2: no line per shot with debug on, one summary")
+log.debug_enabled = true
 sync.forget_world()
 W.me = add(new("BP_PlayerCharacter_C", "Me", { Role = 2, __local = true }))
 local shooter = add(new("BP_PlayerCharacter_C", "Shooter", { Role = 1 }))

@@ -47,6 +47,7 @@
 -- the station's own timer on the host). Nothing to relay there.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local ctx = require("sdc_ctx")
@@ -91,9 +92,7 @@ local USE_REACH = 1000          -- cm: the player must be this close to the stat
 local PLACE_MATCH = 300         -- cm: a station this close to the place the client named is the one
 local REQUEST_GAP = 0.5         -- s between two requests of one player
 
-local function guid_str(g)
-    return string.format("%d:%d:%d:%d", g.A, g.B, g.C, g.D)
-end
+local guid_str = util.guid_str
 
 local function guid_tbl(g)
     return { A = g.A, B = g.B, C = g.C, D = g.D }
@@ -113,11 +112,7 @@ local function list_of(arr)
     return out
 end
 
-local function dist2(a, b)
-    if not a or not b then return math.huge end
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return dx * dx + dy * dy + dz * dz
-end
+local dist2 = util.dist_sq_or_huge
 
 local function is_remote_character(p)
     if not ue.valid(p) or not ue.class_name(p):find("PlayerCharacter", 1, true) then return false end

@@ -93,6 +93,7 @@
 -- never throw.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
@@ -208,13 +209,8 @@ for k, v in pairs(TEXT) do
     if type(log.TEXT) == "table" and not log.TEXT[k] then log.TEXT[k] = v end
 end
 
-local function gs(g) return string.format("%d:%d:%d:%d", g.A, g.B, g.C, g.D) end
-local function gt(s)
-    local a, b, c, d = tostring(s or ""):match("^(%-?%d+):(%-?%d+):(%-?%d+):(%-?%d+)$")
-    if not a then return nil end
-    return { A = math.tointeger(tonumber(a)), B = math.tointeger(tonumber(b)), C = math.tointeger(tonumber(c)),
-             D = math.tointeger(tonumber(d)) }
-end
+local gs = util.guid_str
+local gt = util.guid_of
 
 local function name_of(da)
     if not ue.valid(da) then return "?" end
@@ -233,7 +229,6 @@ local function tag_of(da, name)
     TAGS[name] = s ~= "" and s or false
     return s ~= "" and s or nil
 end
-M.tag_of = tag_of
 
 local function is_remote_character(p)
     if not ue.valid(p) or not ue.class_name(p):find("PlayerCharacter", 1, true) then return false end

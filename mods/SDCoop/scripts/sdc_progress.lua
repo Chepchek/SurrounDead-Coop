@@ -138,8 +138,7 @@ function M.wipe_slot_files(slot)
     for _, f in ipairs(SLOT_FILES) do
         if os.remove(dir .. slot .. "/" .. f) then n = n + 1 end
     end
-    -- the game 0.8 writes <slot>_SDQuests.sav (older builds _Quests.sav)
-    for _, f in ipairs({ "_SkillTree.sav", "_SDQuests.sav", "_Quests.sav" }) do
+    for _, f in ipairs({ "_SkillTree.sav", "_SDQuests.sav" }) do
         if os.remove(dir .. slot .. f) then n = n + 1 end
     end
     return n

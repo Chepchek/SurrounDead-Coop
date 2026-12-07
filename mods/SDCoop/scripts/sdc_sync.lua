@@ -132,9 +132,35 @@ function M.env_snapshot()
     return { tod = tod, weather = wpath, state = state }
 end
 
--- Client: the host's weather state into the manual overrides.
+-- Client: the host's weather state into the manual overrides. The state comes
+-- every WEATHER_RAMP_S (sdc_session's ENV): a channel already under the
+-- override moves to the new value over that time, ten steps a second, instead
+-- of jumping; a channel taken over just now gets the value at once.
 local weather_apply_log_at = -1000
 local override_logged = {}
+local WEATHER_RAMP_S = 5
+local WEATHER_CLASS = "Ultra_Dynamic_Weather_C"
+local ramp = {}   -- [channel name] = { from, to, t0 } (values only: the actor is looked up each step)
+
+-- 100 ms (main.lua): the channels on their way.
+function M.weather_ramp_tick()
+    if next(ramp) == nil then return end
+    local w = nil
+    for _, o in ipairs(ue.find_all_recent(WEATHER_CLASS, 5) or {}) do
+        if ue.valid(o) and not ue.short(o):find("^Default__") then w = o break end
+    end
+    if not w then
+        ramp = {}
+        return
+    end
+    local now = os.clock()
+    for name, r in pairs(ramp) do
+        local k = math.min(1, math.max(0, (now - r.t0) / WEATHER_RAMP_S))
+        ue.set_prop(w, name, r.from + (r.to - r.from) * k)
+        if k >= 1 then ramp[name] = nil end
+    end
+end
+
 local function apply_weather_state(w, state)
     local t = {}
     for k, v in (state or ""):gmatch("(%a+)=([%-%d%.]+)") do t[k] = tonumber(v) end
@@ -144,11 +170,18 @@ local function apply_weather_state(w, state)
         local v = t[ch[1]]
         if v then
             local cur = ue.prop(w, ch[2])
-            if type(cur) ~= "number" or math.abs(cur - v) > 0.001 then
-                if ue.set_prop(w, ch[2], v) then changed = changed + 1 end
-            end
             local ov = ch[2] .. " - Manual Override"
             local before = ue.prop(w, ov)
+            local differs = type(cur) ~= "number" or math.abs(cur - v) > 0.001
+            ramp[ch[2]] = nil
+            if differs then
+                if before == true and type(cur) == "number" then
+                    ramp[ch[2]] = { from = cur, to = v, t0 = os.clock() }
+                    changed = changed + 1
+                elseif ue.set_prop(w, ch[2], v) then
+                    changed = changed + 1
+                end
+            end
             if before ~= true then
                 local okset = ue.set_prop(w, ov, true)
                 local okrep = okset and ue.call(w, "OnRep_" .. ov)
@@ -164,51 +197,6 @@ local function apply_weather_state(w, state)
     if overridden > 0 or os.clock() - weather_apply_log_at > 60 then
         weather_apply_log_at = os.clock()
         log.info("env: host weather state applied (%d values changed, %d overrides on): %s", changed, overridden, state)
-    end
-end
-
--- Client setting sync_weather_overrides off (0.7.3 wave; an in-game test of
--- work\audit\session.md E2): the game's own random weather replication
--- instead of the overrides above, which stop the client's random weather
--- per channel and move it in 5 s steps. The overrides this machine has on
--- go off again (OnRep); nothing is written into the channels; every 60 s a
--- line compares the host's state (ENV) with this machine's Global Weather
--- State and its random weather manager. Once, when that manager has not
--- started while the world is in random weather mode, UDW's own Initialize
--- Random Weather Variation runs (the audit's "native nudge": a start-order
--- race). Back on: apply_weather_state turns the overrides on again.
-local weather_native = { released = false, logged_at = -1000, nudged = false }
-M.weather_native = weather_native   -- tests
-
-local function native_weather_check(w, state)
-    if not weather_native.released then
-        weather_native.released = true
-        local n = 0
-        for _, ch in ipairs(WEATHER_CHANNELS) do
-            local ov = ch[2] .. " - Manual Override"
-            if ue.prop(w, ov) == true and ue.set_prop(w, ov, false) then
-                ue.call(w, "OnRep_" .. ov)
-                n = n + 1
-            end
-        end
-        override_logged = {}
-        log.info("env: sync_weather_overrides off: %d manual override(s) released; the game's own random weather replication decides",
-            n)
-    end
-    if os.clock() - weather_native.logged_at < 60 then return end
-    weather_native.logged_at = os.clock()
-    local mgr = ue.prop(w, "Random Weather Manager")
-    local started, target = nil, nil   -- (not "valid and prop or nil": false is a value)
-    if ue.valid(mgr) then started, target = ue.prop(mgr, "Started"), ue.prop(mgr, "Target Random Weather Type") end
-    local mode = ue.prop(w, "Random Weather Variation State")
-    log.info("env: native weather check: host %s | here %s | random weather state=%s manager=%s started=%s target=%s",
-        tostring(state), weather_state_string(w), tostring(mode), ue.short(mgr), tostring(started),
-        ue.valid(target) and ue.short(target) or "?")
-    if started == false and type(mode) == "number" and mode > 0 and not weather_native.nudged then
-        weather_native.nudged = true
-        local ok = ue.call(w, "Initialize Random Weather Variation")
-        log.info("env: the random weather manager had not started here: UDW Initialize Random Weather Variation ok=%s",
-            tostring(ok))
     end
 end
 
@@ -234,14 +222,7 @@ function M.apply_env(tod, weather_path, weather_state)
     if weather_state and weather_state ~= "" then
         local wa = weather()
         if wa then
-            local fn = apply_weather_state
-            if cfg.get("sync_weather_overrides") == false then
-                fn = native_weather_check
-            elseif weather_native.released then
-                weather_native.released, weather_native.logged_at = false, -1000
-                log.info("env: sync_weather_overrides on again: the host's weather goes into the manual overrides")
-            end
-            local ok, err = pcall(fn, wa, weather_state)
+            local ok, err = pcall(apply_weather_state, wa, weather_state)
             if not ok then log.err_throttled("env-state", "weather state: %s", tostring(err)) end
         end
     end
@@ -614,8 +595,7 @@ function M.reset_client_state()
     spawner_done = {}
     ghost_tries = {}
     last_weather_applied = nil
-    -- a new connection: its weather actor gets the native check from the start
-    weather_native.released, weather_native.logged_at, weather_native.nudged = false, -1000, false
+    ramp = {}
     M.env_report_logged = false
     clear_pawn_tables()
 end
@@ -1161,30 +1141,9 @@ local function weapon_shot_sound(weapon)
     if not ue.valid(sound) then return nil, "no FirearmSound" end
     return sound, suppressed
 end
-M.weapon_shot_sound = weapon_shot_sound
 
 
-local snd = { hooked = false, players = {}, remote = {}, seen = {}, sent = 0, window = 0, window_n = 0, far = 0 }
-
-local function player_of(obj)
-    local a = addr(obj)
-    if a and snd.players[a] then return snd.players[a], true end
-    local o = obj
-    for _ = 1, 4 do
-        o = ue.try(function() return o:GetOuter() end)
-        if not ue.valid(o) then break end
-        local e = snd.players[addr(o) or -1]
-        if e then return e, true end
-    end
-    o = obj
-    for _ = 1, 3 do
-        o = ue.try(function() return o:GetOwner() end)
-        if not ue.valid(o) then break end
-        local e = snd.players[addr(o) or -1]
-        if e then return e, false end
-    end
-    return nil
-end
+local snd = { players = {}, remote = {}, window = 0, window_n = 0, far = 0 }
 
 -- At most 40 forwarded sounds per second (automatic fire of several players).
 local function snd_budget()
@@ -1227,8 +1186,6 @@ local function far_shots(weapon, shooter, sound)
     if #snd.remote == 0 then return end
     local entry = snd.players[addr(shooter) or -1]
     if not entry then return end
-    -- with the debug mirror on, the host's own item sounds already go to everyone
-    if cfg.get("mirror_sounds") and not entry.pc then return end
     local loc = ue.location(weapon)
     local id = appearance.player_id(entry.pawn)
     if not loc or not id then return end
@@ -1258,74 +1215,6 @@ local function far_shots(weapon, shooter, sound)
     end
 end
 
--- Debug mirror (mirror_sounds, off by default): the host forwards every
--- sound played by a player's item (PlaySoundAtLocation / SpawnSoundAtLocation)
--- to the other clients. With debug_probes on, each new sound source is
--- logged once.
-local function on_sound(fn, wco, sound, loc, vol, pitch)
-    if not snd.active then return end
-    local mirror = cfg.get("mirror_sounds")
-    if not mirror and not log.probes_enabled then return end
-    local w = wco and wco:get()
-    local s = sound and sound:get()
-    if not ue.valid(w) or not ue.valid(s) then return end
-    local entry, direct = player_of(w)
-    local cls = ue.class_name(w)
-    local is_item = entry and not direct and cls:find("Pickup", 1, true) ~= nil
-    if log.probes_enabled then
-        local k = cls .. "|" .. ue.short(s)
-        if not snd.seen[k] then
-            snd.seen[k] = true
-            log.info("sound-src: %s %s from %s (player=%s, item=%s)", fn, ue.short(s), cls,
-                entry and ue.short(entry.pawn) or "-", tostring(is_item))
-        end
-    end
-    if not is_item or not mirror then return end
-    if not snd_budget() then return end
-    local l = loc and loc:get()
-    local x, y, z = ue.try(function() return l.X end), ue.try(function() return l.Y end), ue.try(function() return l.Z end)
-    if type(x) ~= "number" then
-        -- entry.pawn is up to a second old (rebuilt by host_sound_tick)
-        if not ue.valid(entry.pawn) then return end
-        local pl = ue.location(entry.pawn)
-        if not pl then return end
-        x, y, z = pl.X, pl.Y, pl.Z
-    end
-    local v = vol and tonumber(vol:get()) or 1
-    local p = pitch and tonumber(pitch:get()) or 1
-    local path = short_path(ue.path(s))
-    local owner_pc = entry.pc and addr(entry.pc)
-    local range = sound_range(s) or 0
-    for _, pc in ipairs(snd.remote) do
-        if addr(pc) ~= owner_pc then
-            local pl = ue.location(ue.pawn_of(pc))
-            local d = pl and math.sqrt((pl.X - x) ^ 2 + (pl.Y - y) ^ 2 + (pl.Z - z) ^ 2)
-            if d and d < range + SND_MARGIN then
-                net.send_to(pc, "SND", path, string.format("%.0f", x), string.format("%.0f", y), string.format("%.0f", z),
-                    string.format("%.2f", v), string.format("%.2f", p))
-                snd.sent = snd.sent + 1
-            else
-                snd_skip("mirror", "sound: mirror of %s not sent to %s: beyond its %.0f m", ue.short(s), ue.short(pc), range / 100)
-            end
-        end
-    end
-end
-
-local function install_sound_hooks()
-    snd.hooked = true
-    -- PlaySoundAtLocation / SpawnSoundAtLocation(WorldContext, Sound, Location, Rotation, Volume, Pitch, ...)
-    for _, path in ipairs({ "/Script/Engine.GameplayStatics:PlaySoundAtLocation",
-                            "/Script/Engine.GameplayStatics:SpawnSoundAtLocation" }) do
-        local fn = path:match(":([%w_]+)$")
-        local ok, err = ue.hook_native(path, "sync.mirror", function(_, wco, sound, loc, _, vol, pitch)
-            if not snd.active then return end
-            local okc, e = pcall(on_sound, fn, wco, sound, loc, vol, pitch)
-            if not okc then log.err_throttled("snd", "sound mirror: %s", tostring(e)) end
-        end)
-        log.info("sound: mirror hook %s %s%s", fn, ok and "ok" or "FAILED", ok and "" or (" " .. tostring(err)))
-    end
-end
-
 function M.host_sound_tick(remote_pcs)
     M.remote_pcs = remote_pcs
     if #remote_pcs == 0 then
@@ -1345,17 +1234,12 @@ function M.host_sound_tick(remote_pcs)
     end
     snd.players, snd.remote = map, remote_pcs
     snd.active = #remote_pcs > 0
-    -- the PlaySoundAtLocation hooks only serve the debug mirror / the
-    -- sound-source log (debug_probes); shot sounds come from MC_WeaponEffects
-    if snd.active and not snd.hooked and (cfg.get("mirror_sounds") or log.probes_enabled) then
-        install_sound_hooks()
-    end
 end
 
 -- Level change, or this machine stopped hosting: drop every cached player
 -- character / controller without touching it (the old world's objects are
--- freed by the load's garbage collection). The sound hooks stay installed
--- but do nothing while snd.active is false, as before hosting.
+-- freed by the load's garbage collection). No far-shot relay while
+-- snd.active is false, as before hosting.
 function M.forget_world()
     M.remote_pcs = {}
     snd.players, snd.remote, snd.active = {}, {}, false

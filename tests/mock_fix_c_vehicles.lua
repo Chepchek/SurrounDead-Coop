@@ -643,6 +643,32 @@ end
 check(finds.BP_VehicleMaster_C <= 8, "B4c: a vehicle not here: the list rescanned " .. finds.BP_VehicleMaster_C
     .. " times in 10 s (0.7.3: on every message)")
 
+print("D1. the records of one VSTATE are matched together, one vehicle each")
+do
+    local function rec(x, v, color, fuel) return { tostring(x), "0", "80", v._cls, tostring(color), tostring(fuel), "50.0", "0", "1", "0", "", "" } end
+    local function packed(...) local m = { "*" } for _, r in ipairs({ ... }) do for _, x in ipairs(r) do m[#m + 1] = x end end return m end
+    local a = new_vehicle("Vehicle_ModifiedPickupUtilityTruck_C_2147460001", { X = 60000, Y = 0, Z = 80 })
+    local b = new_vehicle("Vehicle_ModifiedPickupUtilityTruck_C_2147460002", { X = 61000, Y = 0, Z = 80 })
+    a._p.Role, b._p.Role = 1, 1
+    T = T + 6
+    deliver("VSTATE", packed(rec(60000, a, 1, 111.0), rec(61000, b, 2, 222.0)), cl_pc)
+    check(a._p.VehicleColor == 1 and b._p.VehicleColor == 2, "D1: two identical trucks, each its own record")
+    -- b's record is nearer to a's copy than to b's (b drives towards a, the copy lags)
+    T = T + 6
+    deliver("VSTATE", packed(rec(60400, b, 1, 333.0), rec(60000, a, 2, 444.0)), cl_pc)
+    check(a._p.VehicleColor == 2 and a._p.FuelComponent._p.CurrentFuel == 444
+        and b._p.VehicleColor == 1 and b._p.FuelComponent._p.CurrentFuel == 333,
+        "D1: a record nearer to the other truck still lands on its own (one by one both went to the same car)")
+    -- a car this client does not have: its record must not overwrite a neighbour that has its own
+    b._valid = false
+    T = T + 6
+    deliver("VSTATE", packed(rec(60000, a, 1, 555.0), rec(60600, a, 2, 999.0)), cl_pc)
+    check(a._p.VehicleColor == 1 and a._p.FuelComponent._p.CurrentFuel == 555,
+        "D1: the record of a missing car is not put on the neighbour")
+    a._valid = false
+    T = T + 6
+end
+
 print("A3c. this player's own tow / detach on foot goes to the host")
 me._p.__loc = { X = 1100, Y = 50, Z = 100 }
 sent = {}

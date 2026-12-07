@@ -3,7 +3,7 @@
 -- seat key (the wheel when free, else the next free seat), exits by seat
 -- (rear doors), deaths, disconnects, a full car (the host too), the host's
 -- get-in again in its own seat, 2-seat classes, switched-off rows, the
--- seats switch, older clients (no "s2"), VSTATE / VOCC per client, the
+-- seats switch, VSTATE / VOCC per client, the
 -- client side, the check after a move to the wheel, sdcoop_seat on the host and in single
 -- player. Harness as mock_vehicles.lua (the game's vehicle functions as far
 -- as they touch player 0 and the vehicle).
@@ -389,11 +389,8 @@ end
 local function at_seat(ch, v, idx, dz) return ch._parent == v and d(ch._p.__loc, seat_pos(v, idx, dz)) < 1 end
 local function tick(dt) T = T + (dt or 0.5); V.tick() end
 local function vst(v) return V._t.vs()[v._addr] end
-local function venter(c, v, old)
-    local a = vstr(v)
-    -- (a newer client: "s2" seats 3+, "sw" the seat key; an older one: neither)
-    if not old then a[5], a[6] = "s2", "sw" end
-    deliver("VENTER", a, c.pc)
+local function venter(c, v)
+    deliver("VENTER", vstr(v), c.pc)
 end
 local function vexit(c, v, side, idx)
     local a = vstr(v)
@@ -471,9 +468,9 @@ do
     check(at_seat(B.ch, suv, 2), "S1: Friend2 in seat 2 (the mirror)")
     venter(C, suv)
     s = seat_args(C)
-    check(#s == 14 and s[14] == "sw" and s[3] == "3" and s[4] == "3" and s[5] == "4" and s[6] == "L" and s[7] == "-90" and s[8] == "0"
+    check(#s == 13 and s[3] == "3" and s[4] == "3" and s[5] == "4" and s[6] == "L" and s[7] == "-90" and s[8] == "0"
         and s[9] == "0" and s[10] == "0" and s[11] == "car" and s[12] == "d" and s[13] == "1",
-        "S2: VSEAT for Friend3: all fields (seat 3 of 4, L, 90 cm back, car pose, driver-side door, the seat key)")
+        "S2: VSEAT for Friend3: all fields (seat 3 of 4, L, 90 cm back, car pose, driver-side door)")
     check(at_seat(C.ch, suv, 3), "S2: Friend3 in seat 3, 90 cm behind the driver")
     check(C.ch._welded == false and C.ch._montage == montage and C.ch._p["InVehicle?"] == true,
         "S2: attached without welding, sit pose, the game's driving state")
@@ -770,7 +767,7 @@ do
 end
 
 -- ------------------------------------------------------------ S17. demote: a remote driver while the host holds the wheel
-print("S17. a remote driver beside the host's wheel goes to the first free seat; an older client: full")
+print("S17. a remote driver beside the host's wheel goes to the first free seat")
 do
     local v = fresh("Vehicle_SUV_C")
     host_press(v); T = T + 0.1; run_delayed(); tick(2)
@@ -778,18 +775,12 @@ do
     local st = vst(v)
     check(at_seat(host_ch, v, 1) and st.pax[2] == B.key, "S17: the host drives, Friend2 seat 2")
     A.ch._parent = v
-    V._t.seats()[A.key] = { vaddr = v._addr, vname = v._short, seat = "driver", idx = 1, cap = true, at = T }
+    V._t.seats()[A.key] = { vaddr = v._addr, vname = v._short, seat = "driver", idx = 1, at = T }
     st.driver_key, st.host_till = A.key, 0
     tick(1)
     check(st.driver_key == nil and st.pax[3] == A.key and at_seat(A.ch, v, 3) and seat_args(A)[3] == "3",
-        "S17: Friend to seat 3 (it knows seats 3+)")
+        "S17: Friend to seat 3")
     vexit(A, v, "d", 3)
-    A.ch._parent = v
-    V._t.seats()[A.key] = { vaddr = v._addr, vname = v._short, seat = "driver", at = T }
-    st.driver_key, st.host_till = A.key, 0
-    tick(1)
-    check(seat_args(A)[1] == "none" and seat_args(A)[2] == "full" and seat_args(A)[3] == "2" and st.pax[3] == nil,
-        "S17: an older client (no s2): refused, full (2 seats)")
     v:ExitVehicle()
     done(v)
 end
@@ -928,18 +919,6 @@ do
         local s1, s2, s3 = run_order(order, "Vehicle_GolfCart_C", 2)
         check(s1 and s2 and s3, "P2 " .. label(order) .. ": 3 players at a golf cart: two seated, the third refused")
     end
-    -- 4 clients, an older one among them: it gets seats 1-2 only
-    local v = fresh("Vehicle_DamagedSedan_C")
-    venter(A, v); T = T + 0.1; run_delayed()
-    venter(B, v)
-    venter(C, v, true)
-    check(seat_args(C)[1] == "none" and seat_args(C)[3] == "2", "P: an older client at a sedan with seat 2 taken: full (2 seats), seat 3 free")
-    venter(D, v)
-    check(at_seat(D.ch, v, 3), "P: a newer one gets seat 3")
-    vexit(B, v, "p", 2)
-    venter(C, v, true)
-    check(at_seat(C.ch, v, 2) and seat_args(C)[3] == "2", "P: seat 2 free: the older client gets it")
-    done(v)
 end
 
 -- ------------------------------------------------------------ every exit order
@@ -1565,8 +1544,9 @@ do
     vexit(A, v, "d")
     done(v)
     -- W8: a remote driver record beside the host's wheel ends (demote, no
-    -- free seat): the host keeps driving - its car is not stopped
-    v = fresh("Vehicle_SUV_C")
+    -- free seat: a buggy's two are taken): the host keeps driving - its car
+    -- is not stopped
+    v = fresh("Vehicle_Buggy_C")
     host_press(v); T = T + 0.1; run_delayed(); tick(2)
     venter(B, v)
     st = vst(v)
@@ -1725,22 +1705,21 @@ end
 -- ------------------------------------------------------------ K. the seat key
 print("K. the seat key: the wheel when free, else the next free seat, round; none free: a notice")
 do
-    -- K1: an older client (no "sw") is not told and never moved; a newer one is
+    -- K1: the wheel free: both passengers told once, nobody moved
     local v = fresh("Vehicle_Charger_C")
     venter(A, v); T = T + 0.1; run_delayed()
-    venter(C, v, true)       -- older: seats 1-2
+    venter(C, v)
     venter(B, v)
     local st = vst(v)
-    check(st.pax[2] == C.key and st.pax[3] == B.key and V._t.seats()[C.key].sw ~= true and V._t.seats()[B.key].sw == true,
-        "K1: Friend drives, Friend3 (older client) seat 2, Friend2 seat 3; only Friend2 has the seat key")
+    check(st.pax[2] == C.key and st.pax[3] == B.key, "K1: Friend drives, Friend3 seat 2, Friend2 seat 3")
     sent = {}
     vexit(A, v, "d")
-    check(count_sent("VSWR", C.pc) == 0 and count_sent("VSWR", B.pc) == 1, "K1: the wheel free: Friend2 told, the older client not")
+    check(count_sent("VSWR", C.pc) == 1 and count_sent("VSWR", B.pc) == 1, "K1: the wheel free: both passengers told")
     for _ = 1, 6 do tick(0.5) end
     check(at_seat(C.ch, v, 2) and at_seat(B.ch, v, 3) and vseats_to(C) == 0 and vseats_to(B) == 0, "K1: 3 s later both still in their seats")
     seat_key(B, v)
     check(at_seat(B.ch, v, 1) and st.driver_key == B.key and at_seat(C.ch, v, 2) and st.pax[2] == C.key,
-        "K1: Friend2's key (seat 3): the wheel; the older client stays in seat 2")
+        "K1: Friend2's key (seat 3): the wheel; Friend3 stays in seat 2")
     T = T + 0.1; run_delayed()
     vexit(B, v, "d")
     vexit(C, v, "p", 2)
@@ -1756,7 +1735,7 @@ do
     local s = seat_args(B)
     check(at_seat(B.ch, v, 4) and st.pax[4] == B.key and st.pax[2] == nil and V.seat_idx(B.key) == 4 and V.seat_of(B.key) == "passenger",
         "K2: Friend2's key in seat 2 (3 taken): seat 4, its record")
-    check(s[1] == "passenger" and s[2] == "Friend" and s[3] == "4" and s[4] == "4" and s[5] == "4" and s[13] == "1" and s[14] == "sw",
+    check(s[1] == "passenger" and s[2] == "Friend" and s[3] == "4" and s[4] == "4" and s[5] == "4" and s[13] == "1",
         "K2: VSEAT passenger: seat 4 of 4, Friend drives, with its notice")
     check(B.ch._montage == montage and B.ch._welded == false and v._entered_by == A.ch, "K2: the car pose, unwelded, no get-in for a passenger move")
     local n1 = vseats_to(B)
@@ -2347,7 +2326,7 @@ do
 end
 
 -- ------------------------------------------------------------ C. the client side
-print("C. client: its own seat 3, notices, old host, re-get-in, own exit, VOCC placement")
+print("C. client: its own seat 3, notices, re-get-in, own exit, VOCC placement")
 V.reset("test: client")
 net_mode = "client"
 S.role = "client"
@@ -2375,7 +2354,7 @@ do
     sent = {}
     cv:Interact_GetInVehicle()
     local ve = last_sent("VENTER", "host")
-    check(ve and ve.args[5] == "s2", "C: VENTER says it knows seats 3+ (s2)")
+    check(ve and #ve.args == 4 and ve.args[4] == "Vehicle_SUV_C", "C: VENTER: its vehicle")
     local n0 = #toasts
     vseat("passenger", "Host", geo_fields(3, 3, 4, "L", -90, 0, "1"))
     check(at_seat(me, cv, 3) and V._t.local_seat().idx == 3, "C13: own character in seat 3 (the host's numbers)")
@@ -2392,7 +2371,7 @@ do
     cv:Interact_GetInVehicle()
     check(V._t.local_seat().seat == "passenger" and V._t.local_seat().idx == 3 and at_seat(me, cv, 3) and me._welded == false,
         "C13: the game's get-in again: the seat stays (back in seat 3, unwelded)")
-    check(last_sent("VENTER", "host") and last_sent("VENTER", "host").args[5] == "s2", "C13: and asks the host again")
+    check(last_sent("VENTER", "host") ~= nil, "C13: and asks the host again")
     n0 = #toasts
     vseat("passenger", "Host", geo_fields(3, 3, 4, "L", -90, 0, "0"))
     check(#toasts == n0 and at_seat(me, cv, 3), "C13: the host's same answer: no notice")
@@ -2410,14 +2389,14 @@ do
     me._parent = nil
     cv:ExitVehicle()
     check(d(me._p.__loc, { X = 5020, Y = -200, Z = 80 }) < 1, "C: seat 2 out where the game put it (as before)")
-    -- an older host: kind + name only
+    -- a 2-seat car: the passenger's notice, then the wheel's
     cv:Interact_GetInVehicle()
     n0 = #toasts
-    vseat("passenger", "Host")
+    vseat("passenger", "Host", geo_fields(2, 2, 2, "R", 0, 0, "1"))
     check(at_seat(me, cv, 2) and toast_since(n0, "Вы пассажир: машину ведёт Host.") and V._t.local_seat().idx == 2,
-        "C: an older host: the mirror seat and the old notice")
-    vseat("driver", "")
-    check(at_seat(me, cv, 1) and toast_since(n0, "Теперь машину ведёте вы."), "C: promoted: at the wheel, the old notice")
+        "C: a 2-seat car: the mirror seat and the passenger's notice")
+    vseat("driver", "", geo_fields(1, 1, 2, "L", 0, 0, "0"))
+    check(at_seat(me, cv, 1) and toast_since(n0, "Теперь машину ведёте вы."), "C: promoted: at the wheel, its notice")
     me._parent = nil
     cv:ExitVehicle()
     -- driver notices: alone (tell 0) nothing; with others in a 4-seat car "Seat 1 of 4"
@@ -2451,26 +2430,19 @@ do
     check(V._t.local_seat() == nil, "C: no seat after a refusal")
 end
 
-print("C. client: the seat key (VSWITCH), the host's answers (VSWR / VSEAT), an older host, the frame read")
+print("C. client: the seat key (VSWITCH), the host's answers (VSWR / VSEAT), the frame read")
 do
-    local function sw_fields(idx, n, m, side, x, tell)
-        local t = { geo_fields(idx, n, m, side, x, 0, tell) }
-        t[#t + 1] = "sw"
-        return table.unpack(t)
-    end
+    local function key_fields(idx, n, m, side, x, tell) return geo_fields(idx, n, m, side, x, 0, tell) end
     sent = {}
     cv:Interact_GetInVehicle()
-    local ve = last_sent("VENTER", "host")
-    check(ve and ve.args[5] == "s2" and ve.args[6] == "sw", "CK: VENTER says it has the seat key (sw)")
-    vseat("passenger", "Host", sw_fields(2, 2, 4, "R", 0, "1"))
-    check(V._t.local_seat().sw == true, "CK: the host's VSEAT with 'sw': the host takes the seat key")
+    vseat("passenger", "Host", key_fields(2, 2, 4, "R", 0, "1"))
     sent = {}
     V._t.seatk.on_key()
     local sw = last_sent("VSWITCH", "host")
     check(sw and #sw.args == 4 and sw.args[4] == "Vehicle_SUV_C" and sw.args[1] == "5000", "CK: a passenger's key: VSWITCH to the host (its vehicle)")
     check(at_seat(me, cv, 2), "CK: nothing moves before the host's answer")
     local n0 = #toasts
-    vseat("passenger", "Host", sw_fields(4, 4, 4, "R", -90, "1"))
+    vseat("passenger", "Host", key_fields(4, 4, 4, "R", -90, "1"))
     check(at_seat(me, cv, 4) and V._t.local_seat().idx == 4 and toast_since(n0, "Место 4 из 4: машину ведёт Host."),
         "CK: the host moved it: own character in seat 4, 'Seat 4 of 4'")
     n0 = #toasts
@@ -2483,11 +2455,11 @@ do
     deliver("VSWR", { "taken", "Host" }, A.pc)
     check(toast_since(n0, "Руль уже занял Host.") and at_seat(me, cv, 4), "CK: VSWR taken|Host: 'Host already took the wheel', it stays")
     n0 = #toasts
-    vseat("passenger", "", sw_fields(3, 3, 4, "L", -90, "1"))
+    vseat("passenger", "", key_fields(3, 3, 4, "L", -90, "1"))
     check(at_seat(me, cv, 3) and toast_since(n0, "Место 3 из 4: руль свободен.") and not toast_since(n0, "машину ведёт"),
         "CK: moved with nobody at the wheel (no name): 'Seat 3 of 4: nobody drives'")
     n0 = #toasts
-    vseat("driver", "", sw_fields(1, 1, 4, "L", 0, "1"))
+    vseat("driver", "", key_fields(1, 1, 4, "L", 0, "1"))
     check(at_seat(me, cv, 1) and toast_since(n0, "Место 1 из 4: вы за рулём.")
         and cv._p.VehicleMovementComponent._p.bRequiresControllerForInputs == false,
         "CK: its key took it to the wheel: at the wheel, 'Seat 1 of 4', its own inputs drive")
@@ -2500,21 +2472,13 @@ do
     cv:ExitVehicle()
     -- a 2-seat car: "You now drive"
     cv:Interact_GetInVehicle()
-    vseat("passenger", "Host", sw_fields(2, 2, 2, "R", 0, "1"))
+    vseat("passenger", "Host", key_fields(2, 2, 2, "R", 0, "1"))
     n0 = #toasts
-    vseat("driver", "", sw_fields(1, 1, 2, "L", 0, "0"))
+    vseat("driver", "", key_fields(1, 1, 2, "L", 0, "0"))
     check(toast_since(n0, "Теперь машину ведёте вы."), "CK: to the wheel of a 2-seat car: 'You now drive'")
     me._parent = nil
     cv:ExitVehicle()
-    -- an older host (no field 14): the key sends nothing there, a notice
     cv:Interact_GetInVehicle()
-    vseat("passenger", "Host", geo_fields(2, 2, 4, "R", 0, 0, "1"))
-    check(V._t.local_seat().sw == false, "CK: an older host's VSEAT (no field 14): no seat key there")
-    sent = {}
-    n0 = #toasts
-    V._t.seatk.on_key()
-    check(last_sent("VSWITCH") == nil and toast_since(n0, "Пересесть нельзя: у хоста старая версия мода."),
-        "CK: the key with an older host: nothing sent, the game's notice")
     -- the frame loop: read only while a passenger, one press = one VSWITCH
     local down, reads = {}, 0
     A.pc._m.IsInputKeyDown = function(_, k)
@@ -2522,12 +2486,12 @@ do
         if name == "G" then reads = reads + 1 end
         return down[name] == true
     end
-    vseat("passenger", "Host", sw_fields(2, 2, 4, "R", 0, "0"))
+    vseat("passenger", "Host", key_fields(2, 2, 4, "R", 0, "0"))
     tick(0.5)
     sent = {}
     V.frame_tick(); down.G = true; V.frame_tick(); V.frame_tick(); down.G = false; V.frame_tick()
     check(reads == 4 and count_sent("VSWITCH", "host") == 1, "CK: a passenger: the key read in the frame loop, a held press = one VSWITCH")
-    vseat("driver", "", sw_fields(1, 1, 4, "L", 0, "0"))
+    vseat("driver", "", key_fields(1, 1, 4, "L", 0, "0"))
     tick(0.5)
     reads = 0
     V.frame_tick()

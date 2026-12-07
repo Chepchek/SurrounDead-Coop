@@ -134,7 +134,6 @@ check(sent_of("KICK", "bobpc")[1].f[1] == "1", "KICK|1 to Bob")
 check(cfg.get("banned_players") == "76561190000000011:Bob", "ban list: SteamID:Name (" .. tostring(cfg.get("banned_players")) .. ")")
 check(admin.is_banned("Someone", "76561190000000011") and not admin.is_banned("Bob", "76561190000000099"),
     "banned by SteamID, not by name when the ban has a SteamID")
-check(admin.banned_names()[1] == "Bob", "names for the panel")
 -- Bob comes back: kicked at his hello
 sent = {}
 local bob2 = actor("bob2pc")
@@ -172,6 +171,7 @@ check(admin.on_early_id(S.remote.ivan2pc, "Ivan", nil) == true and #sent_of("KIC
 check(admin.on_hello(S.remote.ivan2pc) == true, "its hello later: still on its way out")
 local fine = actor("finepc")
 S.remote.finepc = { key = "finepc", pc = fine, name = "Player 3" }
+S.remote.finepc.client_key = string.rep("f", 32)   -- (IDKEY)
 check(admin.on_early_id(S.remote.finepc, "Fine", nil) == false and #sent_of("KICK", "finepc") == 0, "not banned: let in")
 check(admin.kick("finepc", true) == false, "a NEW ban still needs the hello")
 check(admin.unban_all() == 2 and cfg.get("banned_players") == "" and not admin.is_banned("Ivan", nil), "bans cleared")

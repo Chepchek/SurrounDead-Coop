@@ -112,6 +112,7 @@
 -- change (forget_world).
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
@@ -226,10 +227,7 @@ local function load_obj(path)
     return ue.find_object(path)
 end
 
-local function dist(a, b)
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return math.sqrt(dx * dx + dy * dy + dz * dz)
-end
+local dist = util.dist
 
 local function transform(loc)
     return {
@@ -1263,12 +1261,7 @@ function MK.reset()
 end
 MK.reset()
 
-function MK.get(p)
-    if p == nil then return nil end
-    local ok, v = pcall(function() return p:get() end)
-    if ok then return v end
-    return nil
-end
+MK.get = util.param
 
 function MK.addr(o)
     if o == nil then return nil end
@@ -1286,7 +1279,7 @@ function MK.vec(v)
     return { X = x, Y = y, Z = z }
 end
 
-function MK.fmt(v) return string.format("(%.0f, %.0f, %.0f)", v.X, v.Y, v.Z) end
+MK.fmt = util.loc_paren
 
 -- A name as a list field and a saved owner: no separators, trimmed.
 function MK.clean(s) return trim((tostring(s or ""):gsub("[;,|\r\n]", " "))) end

@@ -334,6 +334,25 @@ end
 
 local own_view = ""   -- "scope" / "fp" / "" of the last look_string, for the log
 
+-- Report (29.11): "my hair was missing from the start, it showed me bald on his
+-- screen". What this machine tells the others about its own hair goes into the
+-- log when it changes, so a log shows whether the owner sent no hair at all.
+-- Called with the look being sent (not with one held back while a client's
+-- co-op character is not dressed yet: its hair reads empty for a moment there).
+local own_hair = nil
+function M.note_own_hair(pawn, look)
+    local asset, flags = look:match(";HairMesh=([^,;]*),[^,;]*,([^;]*)")
+    local what = "no hair part"
+    if asset then
+        what = asset == "" and "no mesh" or (asset:match("[^/.]+$") or asset)
+        if flags:find("h", 1, true) then what = what .. ", hidden" end
+    end
+    if what == own_hair then return end
+    own_hair = what
+    log.info("look: own hair told to the others: %s (headwear=%s, view=%s)", what,
+        tostring(ue.prop(pawn, "HeadwearEquipped?") == true), own_view == "" and "third person" or own_view)
+end
+
 function M.look_string(pawn)
     local fp = ue.prop(pawn, "PlayerInFirstPerson?") == true or fp_camera_on(pawn)
     local mesh = ue.prop(pawn, "Mesh")
@@ -385,7 +404,8 @@ local function set_mesh(comp, asset)
         if acls == nil or (fname == "SetStaticMesh") == (acls == "StaticMesh") then
             local ok
             if fname == "SetSkinnedAssetAndUpdate" or fname == "SetSkeletalMesh" then
-                ok = ue.call(comp, fname, asset, true)
+                -- bReinitPose false, as the game's own calls on BP_PlayerCharacter
+                ok = ue.call(comp, fname, asset, false)
             else
                 ok = ue.call(comp, fname, asset)
             end
@@ -421,39 +441,11 @@ local function apply_sex(pawn, s)
     end
 end
 
--- A look from an older SDCoop (before look_string published the third-person
--- flags) still carries what the sender's own scope / binoculars camera hides:
--- "v" on every body and clothing part (SetEnableScope @76) and "h" on Head &
--- co (SetFPMeshesVisibility @49). Neither is ever part of the third-person
--- look (nothing else in the game clears bVisible of a player's part or hides
--- Head; HairMesh / BeardMesh "h" alone is the helmet / no beard), and a
--- version mismatch only warns, so such a look drops its "v" and leaves the
--- head flags as the last third-person look set them.
-local function own_view_leaked(s)
-    for entry in s:gmatch("[^;]+") do
-        local name, flags = entry:match("^([^=]+)=[^,]*,[^,]*,(.*)$")
-        if flags and (flags:find("v", 1, true) or (name == "Head" and flags:find("h", 1, true))) then
-            return true
-        end
-    end
-    return false
-end
-local leak_noted = {}   -- [pawn address] = true: logged once
-
 -- skip: component names not to touch (dressed from replicated data).
 local function apply_look(pawn, s, skip)
     local leader = ue.prop(pawn, "Mesh")
     local changed, failed = 0, 0
     local what = {}   -- "<component>:mesh|mat|flags old->new", for the log
-    local leaked = own_view_leaked(s)
-    if leaked then
-        local key = addr(pawn) or ue.short(pawn)
-        if not leak_noted[key] then
-            leak_noted[key] = true
-            log.info("look: %s sends the flags of its own scope / first-person camera (older SDCoop there?): "
-                .. "kept visible, head as in its last third-person look", ue.short(pawn))
-        end
-    end
     for entry in s:gmatch("[^;]+") do
         local m = entry:match("^m=(%d)$")
         if m then
@@ -493,9 +485,8 @@ local function apply_look(pawn, s, skip)
                         mark_bad("material", mat_key, pawn)
                     end
                 end
-                if leaked then flags = (flags:gsub("v", "")) end
                 local had_flags = flags_of(comp)
-                if not (leaked and FP_COMPS[name]) and had_flags ~= flags then
+                if had_flags ~= flags then
                     what[#what + 1] = string.format("%s:flags %s->%s", name, tostring(had_flags), tostring(flags))
                     pcall(function() comp:SetHiddenInGame(flags:find("h", 1, true) ~= nil, false) end)
                     pcall(function() comp:SetVisibility(flags:find("v", 1, true) == nil, false) end)
@@ -600,6 +591,7 @@ function M.tick(remote_pcs)
             local changed = s ~= published
             published, published_at = s, os.clock()
             looks[id] = s
+            M.note_own_hair(me, s)
             if S.role == "client" then
                 local e = dict.encoder("host", "q")
                 local packed = M.pack_look(e, s)
@@ -647,7 +639,8 @@ function M.send_all(pc)
 end
 
 function M.reset()
-    looks, published, tp_flags, bad_paths, own_view, leak_noted, gen = {}, nil, {}, {}, "", {}, {}
+    looks, published, tp_flags, bad_paths, own_view, gen = {}, nil, {}, {}, "", {}
+    own_hair = nil
 end
 
 function M.register_handlers()

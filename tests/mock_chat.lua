@@ -441,7 +441,7 @@ for i, k in ipairs(i18n.MAIN) do
 end
 check(main_at and hud_at and main_at == hud_at + 1, "«Основное»: chat right after the players table")
 bad = {}
-for _, k in ipairs({ "chat_hint", "chat_slow", "chat_undelivered", "chat_old_host" }) do
+for _, k in ipairs({ "chat_hint", "chat_slow", "chat_undelivered" }) do
     local ru, en = i18n.STR.ru[k], i18n.STR.en[k]
     if not (ru and en and ru:find("[\208\209]") and not en:find("[\208\209]")) then bad[#bad + 1] = k end
 end
@@ -547,7 +547,7 @@ local B = client("b", 258, "Боря", 2, { access = "wait" })
 local Cc = client("c", 259, "Вика", 3, { access = "pw" })
 local D = client("d", 260, "Дима", 4, { kicked = true })
 local E = client("e", 261, "Ева", 5)
-local O = client("old", 262, "Олег", 6)   -- an older mod: no sdc_chat
+local O = client("old", 262, "Олег", 6)   -- sends no CHATON (no sdc_chat there)
 install_chat(A); install_chat(B); install_chat(Cc); install_chat(D); install_chat(E)
 O.chat = { frame_wanted = function() return false end, tick = function() end, on_esc = function() end, is_open = function() return false end }
 B.S.client.access = "wait"
@@ -729,7 +729,7 @@ check(#A.chat._t.st.pending == 0 and own_n == 1 and ah[#ah].own and ah[#ah].text
     "client a: the host's copy settles its own line, one line")
 local ch = Cc.chat._t.st.hist
 check(ch[#ch].name == "Аня" and ch[#ch].text == "Привет, ёжик | 100%" and not ch[#ch].own, "client c: whole text, name from the host")
-check(#O.no_handler == 0 and #sent("CHATM", "old") == 0, "the older client never gets CHATM (nothing in its log either)")
+check(#O.no_handler == 0 and #sent("CHATM", "old") == 0, "a player that sent no CHATON never gets CHATM (nothing in its log either)")
 -- spoofing: extra fields in CHAT are not a name
 local function inject(from, raw, dt)
     advance(dt or 2.1)   -- the host's rate per player: 1 per 2 s after 5
@@ -1072,32 +1072,25 @@ H.mode = "game"
 
 -- ===================================================================
 say("== 12. client details")
--- an older host: never answers CHATON
-local OH = machine("oldhost", "host", 300, "Old")
+-- a host that never answers CHATON
+local OH = machine("mute", "host", 300, "Mute")
 local Z = machine("z", "client", 301, "Зоя")
-Z.host = "oldhost"
+Z.host = "mute"
 Z.remote_pc = new_obj("BP_PlayerController_C", "Remote_z")
 Z.remote_pc._machine = "z"
 Z.S.client = { acked = true, pc_key = "z_PC" }
 install_chat(Z)
 for _ = 1, 3 do tick(Z); deliver(); advance(5.1) end
-check(#sent("CHATON", "oldhost", "z") >= 2 and #OH.no_handler >= 2, "asked; the older host has no handler")
+check(#sent("CHATON", "mute", "z") >= 2 and #OH.no_handler >= 2, "asked; no answer")
 tick(Z)
-check(not Z.chat._t.st.allowed and Z.chat._t.st.hint_poll, "no chat; Enter will say why")
+check(not Z.chat._t.st.allowed, "no chat")
 step(Z)
 Z.keys.Enter = true
 step(Z)
-local zh = Z.chat._t.st.hist
-check(#zh == 1 and zh[1].sys and zh[1].text == i18n.T("chat_old_host") and not Z.chat.is_open() and #sent("CHAT", "oldhost") == 0,
-    "Enter: a dim hint line, no input line, nothing sent")
-Z.keys.Enter = false
-step(Z)
-Z.keys.Enter = true
-step(Z)
-check(#Z.chat._t.st.hist == 1, "the hint at most every 10 s")
+check(#Z.chat._t.st.hist == 0 and not Z.chat.is_open() and #sent("CHAT", "mute") == 0, "Enter: no input line, nothing sent")
 Z.keys.Enter = false
 for _ = 1, 10 do tick(Z); advance(5.1) end
-check(#sent("CHATON", "oldhost", "z") <= 6, "asks stop after 6")
+check(#sent("CHATON", "mute", "z") <= 6, "asks stop after 6")
 -- a chat_key that is also a game key: one warning
 H.cfg.chat_key = "T"
 tick(H)
@@ -1331,7 +1324,6 @@ check(el.nick_w >= real_w(el.nick)
     "nick (never estimated below its real width) and message fit the 460-wide row")
 check(lrow.nick._text == "LongNameForTest…" and lrow.msg._text == long and lrow.box._vis == 3, "the row shows nick and text")
 check(lrow.msg_slot._pad.Left == 10 and lrow.nick._slot._pad.Left == 6, "6 before the nick, 10 between nick and text")
-check(t2.msg_wrap({ sys = true }) == L.TEXT_W, "a hint line (no nick): the row's whole room")
 check(t2.msg_wrap({ nick_w = 60, failed = true }) == L.TEXT_W - 60 - 10 - t2.text_w(i18n.T("chat_undelivered"), 10) - 8,
     "'not delivered': its mark's room left out too")
 check(t2.msg_wrap({ nick_w = 500 }) == 120, "an absurdly wide nick: the message still gets 120")

@@ -36,27 +36,25 @@ local UNTUNED = { Vehicle_PickupTruck_C = 4, Vehicle_PickupUtilityTruck_C = 4, V
     Vehicle_FlatbedTruck_C = 6, Vehicle_BigRig_C = 4, Vehicle_Van_C = 6, Vehicle_Ambulance_C = 6, Vehicle_RV_C = 6,
     Vehicle_SwatVan_C = 6, Vehicle_APC_C = 6, Vehicle_Truck_C = 6, Vehicle_Buggy_C = 2, Vehicle_GolfCart_C = 2 }
 local function count(cls, opts) return VS.layout(cls, opts).count end
-local HOST, NEW, OLD, NOPASS = { host = true }, { cap = true, passengers = true }, { passengers = true }, { cap = true }
+local HOST, CLIENT, NOPASS = { host = true }, { passengers = true }, {}
 
 -- ------------------------------------------------------------ 1. capacity
 print("1. capacity of the 19 classes")
 check(#ALL == 19, "1: 19 classes")
 do
-    local ok_def, ok_old, ok_nopass, ok_max = true, true, true, true
+    local ok_def, ok_nopass, ok_max = true, true, true
     for _, cls in ipairs(ALL) do
         local want = FOUR[cls] and 4 or 2
-        if count(cls, HOST) ~= want or count(cls, NEW) ~= want then ok_def = false; print("    " .. cls) end
-        if count(cls, OLD) ~= 2 then ok_old = false end
+        if count(cls, HOST) ~= want or count(cls, CLIENT) ~= want then ok_def = false; print("    " .. cls) end
         if count(cls, NOPASS) ~= 1 then ok_nopass = false end
     end
-    check(ok_def, "1: defaults: the six cars 4 seats (host and a new client), the other 13 classes 2")
-    check(ok_old, "1: a client without s2 (older mod): 2 seats everywhere")
+    check(ok_def, "1: defaults: the six cars 4 seats (host and a client), the other 13 classes 2")
     check(ok_nopass, "1: vehicle_passengers off: a client gets the wheel only")
     cfg.set("vehicle_seats_untuned", true)
     local ok_unt = true
     for _, cls in ipairs(ALL) do
         local want = FOUR[cls] and 4 or UNTUNED[cls]
-        if count(cls, HOST) ~= want or count(cls, NEW) ~= want then ok_unt = false; print("    " .. cls .. " " .. count(cls, HOST)) end
+        if count(cls, HOST) ~= want or count(cls, CLIENT) ~= want then ok_unt = false; print("    " .. cls .. " " .. count(cls, HOST)) end
         if count(cls, HOST) > VS.MAX then ok_max = false end
     end
     check(ok_unt, "1: untuned on: pickups 4, flatbed 6, BigRig 4, vans / ambulance / RV / SWAT / APC / truck 6, Buggy and golf cart 2")
@@ -64,12 +62,12 @@ do
     cfg.set("vehicle_seats", false)
     local ok_off = true
     for _, cls in ipairs(ALL) do
-        if count(cls, HOST) ~= 2 or count(cls, NEW) ~= 2 then ok_off = false end
+        if count(cls, HOST) ~= 2 or count(cls, CLIENT) ~= 2 then ok_off = false end
     end
     check(ok_off, "1: vehicle_seats off: 2 everywhere (untuned too)")
     cfg.set("vehicle_seats", true)
     cfg.set("vehicle_seats_untuned", false)
-    check(count("Vehicle_Unknown_C", HOST) == 2 and count("", NEW) == 2, "1: an unknown class: 2 seats")
+    check(count("Vehicle_Unknown_C", HOST) == 2 and count("", CLIENT) == 2, "1: an unknown class: 2 seats")
     check(count("Vehicle_Buggy_C", HOST) == 2 and #VS.rows("Vehicle_Buggy_C") == 0 and #VS.rows("Vehicle_GolfCart_C") == 0,
         "1: Buggy / golf cart: no rows")
 end
@@ -125,10 +123,11 @@ do
         return passenger and PL2 or PL, { Pitch = 5, Yaw = 30, Roll = 0 }
     end })
     local function add(a, d, k) return { X = a.X + d.X * k, Y = a.Y + d.Y * k, Z = a.Z + d.Z * k } end
-    local l1, r1 = VS.xf(v, "Vehicle_SUV_C", 1)
-    local l2 = VS.xf(v, "Vehicle_SUV_C", 2)
-    local l3, r3 = VS.xf(v, "Vehicle_SUV_C", 3)
-    local l4 = VS.xf(v, "Vehicle_SUV_C", 4)
+    local function xf(idx) return VS.xf_geo(v, VS.geo("Vehicle_SUV_C", idx)) end
+    local l1, r1 = xf(1)
+    local l2 = xf(2)
+    local l3, r3 = xf(3)
+    local l4 = xf(4)
     check(vnear(l1, PL) and r1.Yaw == 30 and r1.Pitch == 5, "3: seat 1 = the driver seat (PlayerLocation), its rotation")
     check(vnear(l2, PL2), "3: seat 2 = its mirror")
     check(vnear(l3, add(PL, F, -90)), "3: seat 3 = seat 1 - 90 along the vehicle's forward (yaw 30, pitch 5)")
@@ -142,7 +141,7 @@ do
     local nov = { GetActorRightVector = function() return R end }
     check(VS.xf_geo(nov, VS.geo("Vehicle_SUV_C", 3)) == nil and vnear(VS.xf_geo(nov, VS.geo("Vehicle_SUV_C", 2)), PL2),
         "3: no forward vector: no position for a rear seat (none made up); seats 1-2 need none")
-    check(VS.xf(v, "Vehicle_SUV_C", 9) == nil, "3: a seat the class does not have: nil")
+    check(xf(9) == nil, "3: a seat the class does not have: nil")
 end
 
 -- ------------------------------------------------------------ 4. the free seat
@@ -150,33 +149,31 @@ print("4. the first free seat")
 do
     local SUV = "Vehicle_SUV_C"
     local st = { pax = {} }
-    check(VS.free_idx(st, SUV, NEW) == 2, "4: empty car: seat 2 first")
+    check(VS.free_idx(st, SUV, CLIENT) == 2, "4: empty car: seat 2 first")
     st.pax[2] = "B"
-    check(VS.free_idx(st, SUV, NEW) == 3 and VS.free_idx(st, SUV, OLD) == nil, "4: seat 2 taken: a new client 3, an older one none")
+    check(VS.free_idx(st, SUV, CLIENT) == 3, "4: seat 2 taken: a client gets 3")
     st.pax[3] = "C"
-    check(VS.free_idx(st, SUV, NEW) == 4, "4: then 4")
+    check(VS.free_idx(st, SUV, CLIENT) == 4, "4: then 4")
     st.host_seat, st.host_idx = "passenger", 4
-    check(VS.free_idx(st, SUV, NEW) == nil, "4: host in 4: full for a client")
+    check(VS.free_idx(st, SUV, CLIENT) == nil, "4: host in 4: full for a client")
     check(VS.free_idx(st, SUV, HOST) == 4, "4: the host's own seat does not count as taken for the host's get-in")
     st.pax[3] = nil
     st.host_idx = 3
-    check(VS.free_idx(st, SUV, NEW) == 4 and VS.taken(st, 3) and not VS.taken(st, 3, true), "4: host in 3: the next client gets 4")
+    check(VS.free_idx(st, SUV, CLIENT) == 4 and VS.taken(st, 3) and not VS.taken(st, 3, true), "4: host in 3: the next client gets 4")
     st.host_idx = nil
-    check(VS.host_idx(st) == 2 and VS.taken(st, 2), "4: a host passenger without a seat number is in seat 2 (older records)")
+    check(VS.host_idx(st) == 2 and VS.taken(st, 2), "4: a host passenger without a seat number is in seat 2")
     -- a row switched off in the middle
     local e = VS.edit_rows(SUV)
     e[1].ready = false
-    local lay = VS.layout(SUV, NEW)
+    local lay = VS.layout(SUV, CLIENT)
     check(lay.count == 3 and lay.rank[4] == 3 and lay.rank[3] == nil, "4: row 3 off: 3 seats, seat 4 is 'seat 3 of 3'")
     local st2 = { pax = { [2] = "B" } }
-    check(VS.free_idx(st2, SUV, NEW) == 4, "4: the switched-off seat is passed over")
+    check(VS.free_idx(st2, SUV, CLIENT) == 4, "4: the switched-off seat is passed over")
     VS.edits[SUV] = nil
-    -- occupants / first / drop / set
+    -- occupants / drop / set
     local st3 = { pax = { [4] = "D", [2] = "B" }, host_seat = "passenger", host_idx = 3 }
     local o = VS.occupants(st3)
     check(#o == 3 and o[1].idx == 2 and o[1].who == "B" and o[2].who == "host" and o[3].idx == 4, "4: occupants by seat: 2 B, 3 host, 4 D")
-    local fi, fk = VS.first(st3)
-    check(fi == 2 and fk == "B", "4: the lowest client seat")
     check(VS.drop(st3, "B") == 2 and st3.pax[2] == nil and VS.drop(st3, "nobody") == nil, "4: drop frees the seat")
     VS.set(st3, 2, "D")
     check(st3.pax[2] == "D" and st3.pax[4] == nil and VS.idx_of(st3, "D") == 2, "4: set moves a player (one seat each)")
@@ -196,32 +193,31 @@ print("4b. the seat key: the wheel when free, else the next free seat after its 
 do
     local SUV = "Vehicle_SUV_C"
     local st = { pax = { [2] = "B" } }
-    check(VS.next_idx(st, SUV, NEW, 2, true) == 1, "4b: the wheel free: the wheel")
-    check(VS.next_idx(st, SUV, NEW, 2, false) == 3, "4b: the wheel taken, seat 2: seat 3")
+    check(VS.next_idx(st, SUV, CLIENT, 2, true) == 1, "4b: the wheel free: the wheel")
+    check(VS.next_idx(st, SUV, CLIENT, 2, false) == 3, "4b: the wheel taken, seat 2: seat 3")
     st.pax[3] = "C"
-    check(VS.next_idx(st, SUV, NEW, 2, false) == 4, "4b: 3 taken: seat 4")
+    check(VS.next_idx(st, SUV, CLIENT, 2, false) == 4, "4b: 3 taken: seat 4")
     st.pax[2], st.pax[4] = nil, "B"
-    check(VS.next_idx(st, SUV, NEW, 4, false) == 2, "4b: from seat 4: round to seat 2")
+    check(VS.next_idx(st, SUV, CLIENT, 4, false) == 2, "4b: from seat 4: round to seat 2")
     st.pax[2] = "D"
-    local idx, lay = VS.next_idx(st, SUV, NEW, 4, false)
+    local idx, lay = VS.next_idx(st, SUV, CLIENT, 4, false)
     check(idx == nil and lay.count == 4, "4b: all taken: none (4 seats)")
     st = { pax = { [2] = "B" }, host_seat = "passenger", host_idx = 3 }
-    check(VS.next_idx(st, SUV, NEW, 2, false) == 4, "4b: the host in seat 3 counts as taken for a client")
+    check(VS.next_idx(st, SUV, CLIENT, 2, false) == 4, "4b: the host in seat 3 counts as taken for a client")
     check(VS.next_idx(st, SUV, HOST, 3, false) == 4, "4b: the host itself from seat 3: seat 4")
     st.pax[4] = "D"
     check(VS.next_idx(st, SUV, HOST, 3, false) == nil, "4b: the host: 2 and 4 taken: none")
-    -- 2-seat classes, an older client, untuned / switched-off rows
-    check(VS.next_idx({ pax = { [2] = "B" } }, "Vehicle_Buggy_C", NEW, 2, false) == nil
-        and VS.next_idx({ pax = { [2] = "B" } }, "Vehicle_Buggy_C", NEW, 2, true) == 1, "4b: a buggy: none, or the wheel")
-    check(VS.next_idx({ pax = { [2] = "B" } }, SUV, OLD, 2, false) == nil, "4b: a client without s2: seats 1-2 only")
-    check(VS.next_idx({ pax = { [2] = "B" } }, "Vehicle_PickupTruck_C", NEW, 2, false) == nil, "4b: untuned bed rows skipped")
+    -- 2-seat classes, untuned / switched-off rows
+    check(VS.next_idx({ pax = { [2] = "B" } }, "Vehicle_Buggy_C", CLIENT, 2, false) == nil
+        and VS.next_idx({ pax = { [2] = "B" } }, "Vehicle_Buggy_C", CLIENT, 2, true) == 1, "4b: a buggy: none, or the wheel")
+    check(VS.next_idx({ pax = { [2] = "B" } }, "Vehicle_PickupTruck_C", CLIENT, 2, false) == nil, "4b: untuned bed rows skipped")
     cfg.set("vehicle_seats_untuned", true)
-    check(VS.next_idx({ pax = { [2] = "B" } }, "Vehicle_PickupTruck_C", NEW, 2, false) == 3, "4b: untuned on: the bed")
+    check(VS.next_idx({ pax = { [2] = "B" } }, "Vehicle_PickupTruck_C", CLIENT, 2, false) == 3, "4b: untuned on: the bed")
     cfg.set("vehicle_seats_untuned", false)
     local e = VS.edit_rows(SUV)
     e[1].ready = false
-    check(VS.next_idx({ pax = { [2] = "B" } }, SUV, NEW, 2, false) == 4, "4b: row 3 off: passed over")
-    check(VS.next_idx({ pax = { [3] = "B" } }, SUV, NEW, 3, false) == 2, "4b: sitting in a switched-off seat: from the start of the list")
+    check(VS.next_idx({ pax = { [2] = "B" } }, SUV, CLIENT, 2, false) == 4, "4b: row 3 off: passed over")
+    check(VS.next_idx({ pax = { [3] = "B" } }, SUV, CLIENT, 3, false) == 2, "4b: sitting in a switched-off seat: from the start of the list")
     VS.edits[SUV] = nil
 end
 
@@ -231,14 +227,12 @@ do
     local g = VS.geo("Vehicle_SUV_C", 4)
     g.z = 4.5
     local f = VS.vseat_fields(4, 4, 4, g, true)
-    check(#f == 12 and f[12] == "sw", "5: VSEAT carries 12 fields after kind and name (the last: this host takes the seat key)")
+    check(#f == 11 and f[11] == "1", "5: VSEAT carries 11 fields after kind and name (the last: tell)")
     local msg = { "passenger", "Nick" }
     for _, x in ipairs(f) do msg[#msg + 1] = x end
     local p = VS.parse_vseat(msg)
     check(p and p.idx == 4 and p.n == 4 and p.m == 4 and p.tell == true and p.geo.side == "R" and p.geo.x == -90
-        and p.geo.z == 4.5 and p.geo.pose == "car" and p.geo.exit == "p" and p.sw == true, "5: VSEAT passenger round trip (seat 4 of 4, its numbers, the seat key)")
-    msg[14] = nil
-    check(VS.parse_vseat(msg).sw == false and VS.parse_vseat(msg).idx == 4, "5: a host before the seat key (no field 14): sw false, the seat read as before")
+        and p.geo.z == 4.5 and p.geo.pose == "car" and p.geo.exit == "p", "5: VSEAT passenger round trip (seat 4 of 4, its numbers)")
     local fq = VS.vseat_fields(4, 4, 4, g, false)
     local mq = { "passenger", "Nick" }
     for _, x in ipairs(fq) do mq[#mq + 1] = x end
@@ -247,7 +241,7 @@ do
     local pd = VS.parse_vseat({ "driver", "", table.unpack(fd) })
     check(pd and pd.idx == 1 and pd.m == 4, "5: VSEAT driver: seat 1 of 4")
     check(VS.parse_vseat({ "passenger", "Nick" }) == nil and VS.parse_vseat({ "driver", "" }) == nil,
-        "5: an older host's VSEAT (kind, name): no seat fields")
+        "5: a VSEAT of kind and name only: no seat")
     check(VS.parse_vseat({ "passenger", "x", "99" }) == nil and VS.parse_vseat({ "passenger", "x", "2.5" }) == nil
         and VS.parse_vseat({ "passenger", "x", "abc" }) == nil, "5: a seat number out of range / not whole / not a number: none")
     local pg = VS.parse_vseat({ "passenger", "x", "3", "a", "", "Q", "x", "", "", "", "sofa" })
@@ -282,7 +276,7 @@ do
     })
     local function cmd(...) out = {}; VS.command({ ... }, reply) end
     cmd()
-    check(has("Vehicle_SUV_C") and has("3: { side = \"L\"") and has("seats now: host 4, a new client 4, an older client 2"),
+    check(has("Vehicle_SUV_C") and has("3: { side = \"L\"") and has("seats now: host 4, a client 4"),
         "6: list: class, rows, the counts")
     who[3] = "Friend2"
     lines = {}

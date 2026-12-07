@@ -201,6 +201,7 @@ M.STR.ru = {
     wa_sec_waiting = "Ждут разрешения",
     wa_waiting_none = "Никто не ждёт.",
     wa_secs = "%d с",
+    wa_unproven = "под вопросом",
     wa_btn_allow = "Пустить",
     wa_btn_deny = "Отказать",
     wa_allow_tip = "Впустить игрока и добавить его в список",
@@ -465,6 +466,7 @@ M.STR.en = {
     wa_sec_waiting = "Waiting to join",
     wa_waiting_none = "Nobody is waiting.",
     wa_secs = "%d s",
+    wa_unproven = "unverified",
     wa_btn_allow = "Allow",
     wa_btn_deny = "Deny",
     wa_allow_tip = "Let the player in and add them to the list",
@@ -623,7 +625,6 @@ ai_looks_slow_log = "Client: log a slow apply of the host's zombie look (over 20
     ai_player_scaling = "Host: more zombies with more players: the group a zombie (or hound) spawner spawns when a player comes near is ai_player_scaling_pct % bigger for each further living player within the spawner's trigger radius (usually 140 m), at most ai_player_scaling_cap_pct % of the normal size; the game's difficulty settings are not changed",
     ai_player_scaling_pct = "How many percent more zombies a spawner's group gets for each further player nearby (ai_player_scaling)",
     ai_player_scaling_cap_pct = "Upper limit of a spawner group's size with ai_player_scaling, in percent of the normal size (200 = at most twice)",
-    ai_client_optimizer_guard = "Test, client: while the client's character is dead, the game's AI optimizer on the client leaves the copies of the host's zombies and animals alone (before, a few seconds after a death it \"despawned\" every copy around); once the new character is in, the copies are the optimizer's again. The log says when this acts and when the client's optimizer still removes a host copy. Off until tested in the game",
     ai_client_far_movement = "Client: the host's far zombies (122-150 m) move smoothly: the game's AI optimizer on the client no longer switches their movement off (before, they could move in jumps, \"teleport\"). Needs a test in the game",
     ai_host_cap = "Host: a limit on living zombies in the world. The limit is flexible and follows the number of players in the world: ai_host_cap_zombies while there are at most four players, plus ai_host_cap_per_player for each player beyond four, but never above ai_host_cap_max. By default: 2-4 players - 250 zombies (as before), 5 - 275, 6 or more - 300. At that many living zombies, zombie spawners hold their next groups back until there are fewer than 90 % of the limit and a player is near the spawner; held groups are not lost. The limit is soft: a new group's first zombie and single respawns still come above it. Useful when 3-4 players are far apart",
     ai_host_cap_zombies = "Host: the limit of living zombies in the world while there are at most four players (ai_host_cap); at least 40",
@@ -653,7 +654,6 @@ ai_looks_slow_log = "Client: log a slow apply of the host's zombie look (over 20
     relay_sounds = "Sounds the game plays only for the player themselves (separated by ';'): the others hear them too. Empty-gun click",
     whistle_sync = "Other players hear the whistle (distraction); a client's whistle distracts zombies. Only the whistler's skill is checked",
     shot_sounds = "Other players' gunshots: the weapon's sound (from its BP_WeaponsPickupComponent) where MC_WeaponEffects arrived; the host relays distant shots (120–350 m)",
-    mirror_sounds = "Fallback: the host relays players' item sounds to clients with an SND message",
     sound_range_guard = "Other players' sounds that have no distance falloff in the game (flashlight, eating and drinking, syringe, loading shells, crossbow shot and reload, flare gun shot, suppressed revolver) are heard only near them, with the falloff the game gives similar sounds; before, they could be heard across the whole map",
     melee_client_hits = "A client's normal melee hit: the client decides the hit, the host deals the damage with the game's HitBody/HitHead (the host's copy of the swing missed moving zombies)",
     reload_loop_fix = "One-round reloads (hunting rifle, Mosin, shotguns, Winchester, revolver, grenade launcher): when the player finishes reloading, the animation stops for other players too (it used to loop forever)",
@@ -695,6 +695,9 @@ ghost_cleanup = "Host: remove slots on a client's screen that its inventory copy
     join_access = "Host: who may join your world: open (anyone), password (players on allowed_players at once; everyone else, by IP and through Steam alike, gives join_password), approve (players on allowed_players at once; you let the others in on the co-op panel's World tab, no answer in 2 minutes = turned away) or list (invite only: only players on allowed_players; Invite on the Steam tab puts a friend there)",
     join_password = "Host: the password for join_access = password, set on the World tab. The right password puts the player on allowed_players. Stored here as plain text: don't reuse your Steam or email password",
     allowed_players = "Host: players allowed in, separated by ';': a SteamID (optionally SteamID:Name) or a name. Allow on the World tab adds a player here",
+    host_id = "Host: your host's random number, by which a client picks its key (created automatically; file keys.ini)",
+    player_keys = "Host: keys of the players you know: <SteamID or n:name>=<key>,...;... Written by the mod: with them, someone claiming another's SteamID or name does not pass for them. Delete a player's entry to have the mod learn them again (file keys.ini)",
+    host_keys = "Client: your keys for hosts (written by the mod; send them to nobody). Without the old key a host sees you as a stranger and asks to confirm (file keys.ini)",
     max_players = "Host: how many players can be in your world at once, you included; 0 = no limit. A full world turns new players away",
     lobby = "Co-op pages in the game's menus (main menu and pause)",
     menu_in_main_menu = "The co-op panel opens by itself in the main menu. Only without the Co-op button in the game's menu (lobby = false): with the button, the panel opens from it",
@@ -780,15 +783,13 @@ ghost_cleanup = "Host: remove slots on a client's screen that its inventory copy
     partial_bunch_limit = "Host and client: size limit of one reliable network message, bytes (net.MaxConstructedPartialBunchSizeBytes; the engine uses 65536). The game sends a player's inventory to them in one message; with hundreds of containers it did not arrive and the inventory screen stayed empty. Set at join on every machine that runs the mod, never lowered. 0 = engine default",
     ai_net_rate = "Host: how many times a second zombies and other AI are sent to clients (the game uses 100). Lower = less load on the host and the network; the client smooths the movement. 0 = game default",
     net_send_budget = "Mod messages to each player (and from a client to the host) don't come as a flood: up to 48 at once, then no more than 24 a second, the rest wait in order; movement, combat, vehicles and joining skip the queue. While nothing comes from the other side (its game is stalled), the queue waits. Without this, 2569 messages in 4 s kicked a client out of the game",
-    lua_gc = "Debug: Lua garbage collector mode: incremental (in steps, default), generational (by generations, not better in measurements) or paced (EXPERIMENTAL: small steps in every frame; in the in-game test the steps reached 26-50 ms and the mod heap grew by tens of MB - leave it off)",
+    lua_gc = "Debug: Lua garbage collector mode: incremental (in steps, default) or generational (by generations, not better in measurements)",
     lua_gc_pause = "Lua garbage collector (incremental mode): a new cycle starts when Lua memory reaches N% of the live data. Lua uses 200; at 150 the mod's peak memory is about half. 0 = Lua default",
     lua_gc_stepmul = "Lua garbage collector (incremental mode): collection speed relative to allocation, %. Lua uses 100; at 200 a cycle ends twice as fast. 0 = Lua default",
     log_flush_ms = "Log: if writing a line to UE4SS.log ever held the game (100 ms or more: a slow disk or an antivirus; on a client such writes stopped the game for 2–9 s), lines are then written in batches at most once every N ms. 0 = always write each line at once",
     log_batch_always = "Log: write UE4SS.log in batches (every log_flush_ms) from the start, without waiting for the first slow write. If the game crashes, the last log lines are lost (at most log_flush_ms)",
     perf_report = "Debug: every N seconds write [PERF] to the log: FPS and how much of the game's time the heaviest mod hooks and tasks take; 0 = off",
-    perf_bench_no_bp_hooks = "Debug, single player only: the mod registers none of its Blueprint function hooks (UE4SS then skips its check after every Blueprint call). For sdcoop_bench: a run with and without it shows what UE4SS's check costs. Co-op does NOT work in this mode; takes effect after a game restart",
     debug_net = "Debug: log every network message of the mod (dozens a second; without it frequent messages aren't logged)",
-    debug_probes = "Debug: heavy movement probes (hooks on movement and replication functions every frame); they load the game heavily; only for hunting movement stutter",
 }
 
 -- Short labels for bool settings: { Russian, English }. A setting without
@@ -830,7 +831,6 @@ ai_looks_slow_log = { "Писать медленный вид зомби в ло
     ai_keep_chase = { "Зомби гонится за тем, кого видит", "Zombies chase whoever they still see" },
     ai_spawn_check_all = { "Не создавать зомби рядом с любым игроком", "No spawns next to any player" },
     ai_player_scaling = { "Больше зомби при нескольких игроках", "More zombies with more players" },
-    ai_client_optimizer_guard = { "Проверка: копии ИИ хоста, пока клиент мёртв", "Test: host AI copies while a client is dead" },
     ai_client_far_movement = { "Дальние зомби двигаются плавно", "Far zombies move smoothly" },
     ai_host_cap = { "Предел зомби в мире хоста", "Zombie limit in the host's world" },
     ai_toughness = { "Зомби крепче при нескольких игроках", "Tougher zombies with more players" },
@@ -860,7 +860,6 @@ ai_looks_slow_log = { "Писать медленный вид зомби в ло
     client_hitmarker = { "Хитмаркер у клиента", "Hit marker for clients" },
     whistle_sync = { "Свист слышат все", "Everyone hears whistling" },
     shot_sounds = { "Звуки чужих выстрелов", "Other players' gunshot sounds" },
-    mirror_sounds = { "Запасная пересылка звуков предметов", "Fallback item sound relay" },
     sound_range_guard = { "Чужие звуки только рядом", "Other players' sounds only nearby" },
     melee_client_hits = { "Удары клиента холодным оружием", "Client melee hits" },
     reload_loop_fix = { "Перезарядка по патрону не зацикливается", "Single-round reloads don't loop" },
@@ -967,12 +966,10 @@ ghost_cleanup = { "Убирать пустые слоты у клиента", "R
     client_save_guard = { "Сохранения клиента — во временный слот", "Client saves go to a temporary slot" },
     autosave_watchdog = { "Следить за таймером автосохранения", "Watch the autosave timer" },
     coop_autosave = { "Автосохранение каждые 10 минут", "Autosave every 10 minutes" },
-    perf_bench_no_bp_hooks = { "Замер: без перехватов Blueprint", "Bench: no Blueprint hooks" },
     debug = { "Подробный лог", "Detailed log" },
     net_send_budget = { "Сообщения мода без лавины", "No message floods" },
     log_batch_always = { "Лог пачками (меньше подвисаний)", "Log in batches (fewer stalls)" },
     debug_net = { "Писать в лог все сетевые сообщения", "Log every network message" },
-    debug_probes = { "Тяжёлые датчики движения", "Heavy movement probes" },
 }
 
 -- Number settings shown in «Все функции мода» right under the switch they
@@ -1020,7 +1017,7 @@ M.GROUP_OF = {
     weapon_pose_fix = "combat", client_weapon_stats = "combat", host_weapon_fx_quiet = "combat",
     hide_zero_damage_numbers = "combat", client_hitmarker = "combat", shot_noise = "combat",
     throw_sync = "combat", throw_single_consume = "combat", launcher_sync = "combat",
-    shot_sounds = "combat", mirror_sounds = "combat", sound_range_guard = "combat", replicate_items = "combat",
+    shot_sounds = "combat", sound_range_guard = "combat", replicate_items = "combat",
     prevent_client_loot = "combat", craft_one_at_a_time = "combat", craft_resync_pause_s = "combat",
     ghost_cleanup = "combat",
     item_gains_from_host = "combat",
@@ -1029,12 +1026,11 @@ M.GROUP_OF = {
     container_moves_reliable = "combat", container_relocate = "combat", deathbox_remove_empty = "combat", refused_items_to_feet = "combat",
     inventory_walk_events = "combat",
     friendly_fire = "combat",
-    perf_bench_no_bp_hooks = "debug",
     client_save_guard = "saves", autosave_watchdog = "saves", coop_autosave = "saves",
     persist_follow_host_save = "saves",
     infestation_xp_shared = "world", ground_take = "world",
     ai_keep_chase = "zombies", ai_spawn_check_all = "zombies", ai_player_scaling = "zombies",
-    ai_client_optimizer_guard = "zombies", world_infest_wave_target = "world",
+    world_infest_wave_target = "world",
 }
 
 M.PREFIX_GROUP = {
@@ -1046,192 +1042,82 @@ M.PREFIX_GROUP = {
 }
 
 -- ---------------------------------------------------------------------------
--- Notifications from other modules: Russian -> English, and where they show
+-- Notifications from other modules: Russian -> English
 -- ---------------------------------------------------------------------------
--- Every notification has a class:
---   "game" - a gameplay event (seats, respawn, deaths, players joined / left,
---            quests, items, trading, map, skills, beds): the game's own
---            notification widget (sdc_lobby: GameFunctionLibrary_C.
---            CreateNotificationUI; the mod's toast where there is no HUD);
---   "mod"  - the mod itself (connection, versions, saves and their repair,
---            settings, Steam, the mod's warnings and errors): the mod's toast
---            in the panel's style; kind "err" adds "a mod error - report it".
--- A message not listed here: kind "err" -> "mod", anything else -> "game".
 
 M.TOAST_EXACT = {}   -- [Russian] = English (whole toasts, and Russian arguments)
-M.TOAST_CLASS = {}   -- [Russian] = "game" | "mod" (whole toasts only)
-local function toast_text(class, ru, en)
-    M.TOAST_EXACT[ru] = en
-    if class ~= "arg" then M.TOAST_CLASS[ru] = class end
-end
+local function toast_text(ru, en) M.TOAST_EXACT[ru] = en end
 
 -- sdc_charcreate: the co-op character in the game's creator (main menu)
-toast_text("mod", "Редактор персонажа не открылся — подключение с персонажем по умолчанию.",
+toast_text("Редактор персонажа не открылся — подключение с персонажем по умолчанию.",
     "The character editor didn't open: joining with the default character.")
-toast_text("mod", "Не удалось открыть редактор персонажа.", "Couldn't open the character editor.")
-toast_text("mod", "Подключение отменено.", "Joining cancelled.")
-toast_text("mod", "Персонаж сохранён. Подключение...", "Character saved. Connecting...")
-toast_text("mod", "Персонаж для кооператива сохранён.", "Co-op character saved.")
-toast_text("mod", "Создайте персонажа для кооператива и нажмите «Continue» — затем начнётся подключение.",
+toast_text("Не удалось открыть редактор персонажа.", "Couldn't open the character editor.")
+toast_text("Подключение отменено.", "Joining cancelled.")
+toast_text("Персонаж сохранён. Подключение...", "Character saved. Connecting...")
+toast_text("Персонаж для кооператива сохранён.", "Co-op character saved.")
+toast_text("Создайте персонажа для кооператива и нажмите «Continue» — затем начнётся подключение.",
     "Create your co-op character and press Continue: connecting starts after that.")
-toast_text("mod", "Измените персонажа и нажмите «Continue».", "Change your character and press Continue.")
-toast_text("mod", "Откройте главное меню (любая клавиша) — там откроется редактор персонажа.",
+toast_text("Измените персонажа и нажмите «Continue».", "Change your character and press Continue.")
+toast_text("Откройте главное меню (любая клавиша) — там откроется редактор персонажа.",
     "Open the main menu (press any key): the character editor opens there.")
-toast_text("mod", "Персонаж по умолчанию: своего можно создать в главном меню (панель кооператива).",
+toast_text("Персонаж по умолчанию: своего можно создать в главном меню (панель кооператива).",
     "Default character: you can make your own in the main menu (co-op panel).")
-toast_text("mod", "Персонажа для кооператива можно изменить только в главном меню.",
+toast_text("Персонажа для кооператива можно изменить только в главном меню.",
     "The co-op character can only be changed in the main menu.")
 -- sdc_dialogue: traders and NPC talks (its notices are always "warn")
-toast_text("game", "Это копия торговца только на вашем компьютере — она убирается. Подойдите к торговцу хоста и нажмите F снова.",
+toast_text("Это копия торговца только на вашем компьютере — она убирается. Подойдите к торговцу хоста и нажмите F снова.",
     "This trader exists only on your computer and is being removed. Go to the host's trader and press F again.")
-toast_text("game", "Окно диалогов ещё не готово — разговор с торговцем не начат. Попробуйте через несколько секунд.",
+toast_text("Окно диалогов ещё не готово — разговор с торговцем не начат. Попробуйте через несколько секунд.",
     "The dialogue window isn't ready yet, so the conversation didn't start. Try again in a few seconds.")
-toast_text("game", "Хост не нашёл этого торговца рядом с вашим персонажем — разговор не начат. Подойдите ближе и нажмите F снова.",
+toast_text("Хост не нашёл этого торговца рядом с вашим персонажем — разговор не начат. Подойдите ближе и нажмите F снова.",
     "The host found no such trader near your character, so the conversation didn't start. Come closer and press F again.")
-toast_text("mod", "Хост не смог начать разговор с торговцем (подробности — в журнале хоста).",
+toast_text("Хост не смог начать разговор с торговцем (подробности — в журнале хоста).",
     "The host couldn't start the conversation with the trader (details in the host's log).")
-toast_text("mod", "Хост не видит вашего персонажа — разговор не начат.",
+toast_text("Хост не видит вашего персонажа — разговор не начат.",
     "The host can't see your character, so the conversation didn't start.")
-toast_text("game", "Окно диалогов ещё не готово — разговор не начат. Попробуйте через несколько секунд.",
+toast_text("Окно диалогов ещё не готово — разговор не начат. Попробуйте через несколько секунд.",
     "The dialogue window isn't ready yet, so the conversation didn't start. Try again in a few seconds.")
-toast_text("game", "У торговца не хватает денег, чтобы это купить.", "The trader doesn't have enough money to buy this.")
+toast_text("У торговца не хватает денег, чтобы это купить.", "The trader doesn't have enough money to buy this.")
 -- sdc_quests: what the game shows at the host's HUD
-toast_text("game", "Задание отмечено на карте", "Quest marked on the map")
-toast_text("game", "Все задания с ноутбуков уже взяты. Приходите позже — ноутбук возвращён.",
+toast_text("Задание отмечено на карте", "Quest marked on the map")
+toast_text("Все задания с ноутбуков уже взяты. Приходите позже — ноутбук возвращён.",
     "All laptop quests are already taken. Come back later; the laptop is back.")
 -- sdc_savecheck, sdc_steam, sdc_session
-toast_text("mod", "Совместная игра: автосохранение мира каждые 10 минут включено (настройка игры не изменена).",
+toast_text("Совместная игра: автосохранение мира каждые 10 минут включено (настройка игры не изменена).",
     "Co-op: the world autosaves every 10 minutes (the game's setting is unchanged).")
-toast_text("mod", "Мод обновил сетевые настройки игры. Перезапустите игру один раз, чтобы открыть мир для друзей или подключиться.",
+toast_text("Мод обновил сетевые настройки игры. Перезапустите игру один раз, чтобы открыть мир для друзей или подключиться.",
     "The mod updated the game's network settings. Restart the game once to open your world to friends or to join.")
-toast_text("mod", "127.0.0.1 — это ваш собственный компьютер. Впишите IP хоста или подключитесь к другу на вкладке Steam.",
+toast_text("127.0.0.1 — это ваш собственный компьютер. Впишите IP хоста или подключитесь к другу на вкладке Steam.",
     "127.0.0.1 is your own computer. Enter the host's IP, or join a friend on the Steam tab.")
-toast_text("mod", "Мир не открылся для друзей. Открываю его ещё раз через обычные сетевые сокеты (порт 7777): друзья подключатся через Steam или по IP.",
-    "The world didn't open for friends. Opening it again with plain network sockets (port 7777): friends join through Steam or by IP.")
 -- arguments of catalog messages (sdc_players REFUSE_RU, sdc_vehicles buy.WHY)
-toast_text("arg", "нет персонажа", "no character")
-toast_text("arg", "персонаж мёртв", "the character is dead")
-toast_text("arg", "персонаж в транспорте", "the character is in a vehicle")
-toast_text("arg", "слишком часто", "too often")
-toast_text("arg", "нет места", "no free spot")
-toast_text("arg", "машина не найдена", "vehicle not found")
-toast_text("arg", "нет точки выдачи машин", "no vehicle delivery point")
-toast_text("arg", "цена неизвестна", "price unknown")
-toast_text("arg", "инвентарь не найден", "inventory not found")
-toast_text("arg", "деньги не списались", "the money wasn't taken")
+toast_text("нет персонажа", "no character")
+toast_text("персонаж мёртв", "the character is dead")
+toast_text("персонаж в транспорте", "the character is in a vehicle")
+toast_text("слишком часто", "too often")
+toast_text("нет места", "no free spot")
+toast_text("машина не найдена", "vehicle not found")
+toast_text("нет точки выдачи машин", "no vehicle delivery point")
+toast_text("цена неизвестна", "price unknown")
+toast_text("инвентарь не найден", "inventory not found")
+toast_text("деньги не списались", "the money wasn't taken")
 
--- Strings with names / numbers: { Lua pattern, English with %1.., class }.
+-- Strings with names / numbers: { Lua pattern, English with %1.. }.
 -- Captures that are Russian themselves go through TOAST_EXACT.
--- sdc_bench / sdc_perf: the single-player benchmark (sdcoop_bench)
-toast_text("mod", "Режим замера: перехваты Blueprint мода выключены (perf_bench_no_bp_hooks). Кооператив в этом режиме не работает - после замера выключите настройку.",
-    "Bench mode: the mod's Blueprint hooks are off (perf_bench_no_bp_hooks). Co-op does not work in this mode: turn the setting off after measuring.")
-toast_text("arg", " (игрок сдвинулся - замер не сравнивать)", " (the player moved: do not compare this run)")
-
 M.TOAST_PATTERNS = {
-    { "^Замер окончен: FPS ([%d%.]+), кадр p50 ([%d%.]+) / p95 ([%d%.]+) / p99 ([%d%.]+) мс(.-)%. Строка %[BENCH%] в UE4SS%.log%.$",
-      "Benchmark done: FPS %1, frame p50 %2 / p95 %3 / p99 %4 ms%5. The [BENCH] line is in UE4SS.log.", "mod" },
-    { "^Замер затрат: перехват ([%d%.%-]+) мкс, наш Lua ([%d%.%-]+) мкс, вызов Blueprint ([%d%.%-]+) мкс%. Строка %[BENCH%] floor в UE4SS%.log%.$",
-      "Cost measured: hook %1 us, our Lua %2 us, Blueprint call %3 us. The [BENCH] floor line is in UE4SS.log.", "mod" },
     { "^Рядом найден другой UE4SS%-мод %((.-)%)%. Он может сломать SDCoop: см%. README_SDCoop%.txt%.$",
-      "Another UE4SS mod was found next to SDCoop (%1). It can break SDCoop: see README_SDCoop.txt.", "mod" },
+      "Another UE4SS mod was found next to SDCoop (%1). It can break SDCoop: see README_SDCoop.txt." },
     { "^Сохранения: «Продолжить» снова указывает на ваше сохранение (.-) %(имя прошлого слота было испорчено модом, сохранения с ним нет%)%.$",
-      "Saves: Continue points to your save %1 again (the previous slot name was broken by the mod; there is no save with it).", "mod" },
+      "Saves: Continue points to your save %1 again (the previous slot name was broken by the mod; there is no save with it)." },
     { "^Сохранения: «Продолжить» снова указывает на ваше сохранение (.-) %(игра была закрыта во время подключения к другу%)%.$",
-      "Saves: Continue points to your save %1 again (the game was closed while connected to a friend).", "mod" },
+      "Saves: Continue points to your save %1 again (the game was closed while connected to a friend)." },
     { "^Мир сохранён в новый слот (.-) %(текущим был временный слот клиента%)%.$",
-      "The world was saved into a new slot %1 (the current one was the client's temporary slot).", "mod" },
-    { "^Задания группы: (%d+)$", "Group quests: %1", "game" },
-    { "^Новое задание: (.+)$", "New quest: %1", "game" },
-    { "^Выполнено: (.+)$", "Done: %1", "game" },
-    { "^Задание завершено: (.+)$", "Quest finished: %1", "game" },
-    { "^Задание выполнено: (.+) %(%+(%d+) опыта%)$", "Quest completed: %1 (+%2 XP)", "game" },
+      "The world was saved into a new slot %1 (the current one was the client's temporary slot)." },
+    { "^Задания группы: (%d+)$", "Group quests: %1" },
+    { "^Новое задание: (.+)$", "New quest: %1" },
+    { "^Выполнено: (.+)$", "Done: %1" },
+    { "^Задание завершено: (.+)$", "Quest finished: %1" },
+    { "^Задание выполнено: (.+) %(%+(%d+) опыта%)$", "Quest completed: %1 (+%2 XP)" },
 }
-
--- Catalog messages (log.say keys, sdc_log.TEXT and the modules' additions).
-M.SAY_CLASS = {
-    -- players, respawn, beds, unstuck, characters coming back, vehicles
-    player_connecting = "game", player_joined = "game", player_left = "game",
-    respawning = "game", respawn_wait_host = "game",
-    respawn_no_point_host = "game", respawn_no_point_client = "game",
-    bed_slept = "game", bed_sleep_off = "game", bed_early = "game", bed_spawn_set = "game",
-    sleep_wait = "game", sleep_other = "game", sleep_all = "game", sleep_late = "game",
-    unstuck_not_client = "game", unstuck_dead = "game", unstuck_vehicle = "game", unstuck_wait = "game",
-    unstuck_asked = "game", unstuck_done = "game", unstuck_done_start = "game", unstuck_failed = "game",
-    unstuck_refused = "game",
-    -- the host's pull (sdc_players): the host's notices, the pulled player's
-    pull_asked = "game", pull_done_host = "game", pull_failed_host = "game", pull_unconfirmed = "game",
-    pull_dead = "game", pull_vehicle = "game", pull_ladder = "game", pull_sitting = "game", pull_joining = "game",
-    pull_waiting = "game", pull_no_char = "game", pull_gone = "game", pull_gone_anon = "game", pull_wait = "game",
-    pull_host_dead = "game",
-    pull_host_nochar = "game", pull_host_vehicle = "game", pull_host_air = "game",
-    pull_done_client = "game", pull_failed_client = "game",
-    persist_restored_client = "game", persist_inv_client = "game", persist_fresh_client = "game",
-    persist_restored_host = "game", persist_map_client = "game",
-    veh_full = "game", veh_rejected = "game", veh_passenger = "game", veh_driver_now = "game",
-    veh_seat = "game", veh_seat_driver = "game", veh_full_n = "game",
-    veh_wheel_free = "game", veh_wheel_free_nokey = "game", veh_switch_none = "game", veh_switch_failed = "game",
-    veh_switch_old_host = "game", veh_wheel_taken = "game", veh_seat_free = "game",
-    veh_buy_money = "game", veh_buy_failed = "game", veh_radio_missing = "game", veh_radio_empty = "game",
-    -- the horde beacon (sdc_horde): the host's wave notices, a death the horde goes on after, its end
-    horde_wave = "game", horde_done = "game", horde_final = "game", horde_kept = "game", horde_over = "game",
-    horde_over_all = "game",
-    -- the mod: opening / joining / leaving, versions, settings, its failures
-    menu_listen = "mod", already_host = "mod", is_client = "mod", single_world = "mod",
-    reopen_saving = "mod", reopen_loading = "mod", reopen_done = "mod", reopen_save_failed = "mod",
-    reopen_continue_hand = "mod", reopen_busy = "mod", reopen_need_alive = "mod",
-    admin_kicked_you = "mod", admin_banned_you = "mod", admin_kick_done = "game", admin_ban_done = "game",
-    admin_banned_join = "game", admin_player_kicked = "game", admin_cheats_off = "mod", admin_unbanned = "mod",
-    -- who may join (sdc_admin): the host's notices and the joining player's
-    admin_unbanned_one = "game", access_ask = "game", access_allowed = "game", access_allowed_once = "game",
-    access_denied = "game",
-    access_timeout = "game", access_not_listed = "game", access_full = "game", access_listed = "game",
-    access_unlisted = "game", access_invited = "game", world_saved = "game", world_save_failed = "game",
-    access_wait_you = "game", access_ok_you = "game", access_list_you = "game", access_denied_you = "game",
-    access_timeout_you = "game", access_full_you = "game",
-    -- the join password (join_access password): the host's notices and the joining player's
-    access_pw_wrong = "game", access_pw_none = "game", access_pw_locked = "game", access_pw_unset = "game",
-    access_pw_ok = "game", access_pw_set = "game", access_pw_cleared = "game", access_pw_wrong_nc = "game",
-    access_pw_need_you = "game", access_pw_wrong_you = "game", access_pw_locked_you = "game",
-    access_pw_unset_you = "game",
-    -- friendly fire (sdc_ffire): the host's switch, the players' notices
-    ff_on_host = "game", ff_off_host = "game", ff_join_on = "game", ff_turned_on = "game", ff_turned_off = "game",
-    server_needs_solo = "mod", server_starting = "mod", already_client = "mod", host_cannot_join = "mod",
-    need_ip = "mod", connecting = "mod", disconnecting = "mod", host_quit_hint = "mod", no_connection = "mod",
-    no_local_pawn = "mod", listen_failed = "mod", server_started = "mod", connected = "mod",
-    connected_to = "mod", disconnected = "mod", connection_lost = "mod", server_closed = "mod",
-    host_no_answer = "mod", host_no_answer_steam = "mod",
-    peer_version = "mod", host_version = "mod", settings_saved = "mod", settings_failed = "mod",
-    settings_num_bad = "mod",
-    persist_inv_failed = "mod",
-    -- the panel's own (sdc_ui)
-    steam_invite = "mod", steam_join = "mod", bug_open = "mod", players_hud = "mod",
-    -- Steam link (sdc_steamlink): progress / status = gameplay, failures and helper problems = mod
-    sl_joining = "game", sl_wait_host = "game", sl_hosting = "game", sl_invite_menu = "game",
-    sl_invite_host = "game", sl_st_off = "game", sl_st_starting = "game", sl_st_relay = "game",
-    sl_st_ready = "game", sl_st_hosting = "game", sl_st_waiting = "game", sl_st_connected = "game",
-    sl_join_failed = "mod", sl_rejected = "mod", sl_tunnel_lost = "mod", sl_no_helper = "mod",
-    sl_self = "mod", sl_bad_id = "mod", sl_overlay = "mod", sl_st_no_steam = "mod", sl_st_no_dll = "mod",
-    sl_st_crashed = "mod", sl_st_restart = "mod",
-    -- the host's Steam does not answer while a join retries (its game closed / crashed?)
-    sl_host_silent = "game", sl_host_silent_left = "game", sl_st_silent = "game", sl_st_silent_left = "game",
-    -- still trying: not "closed or crashed" until the grace is over
-    sl_host_no_answer = "game", sl_st_no_answer = "game",
-}
-
--- The topic of a notification: "game" (play) | "mod" (the mod's own:
--- connection, versions, saves, settings), or nil when not listed.
-function M.topic(text, key)
-    local c = key and M.SAY_CLASS[key] or nil
-    if not c and type(text) == "string" then
-        c = M.TOAST_CLASS[text]
-        if not c then
-            for _, p in ipairs(M.TOAST_PATTERNS) do
-                if p[3] and text:match(p[1]) then c = p[3] break end
-            end
-        end
-    end
-    return c
-end
 
 -- Where a notification goes: "game" | "mod". The rule (2026-11-13, the
 -- user): in a world as much as possible the game's own way - its
@@ -1567,24 +1453,12 @@ M.STR.ru.pl_state_lag = "не отвечает"
 M.STR.en.pl_state_menu = "in the menu"
 M.STR.en.pl_state_lag = "not responding"
 -- settings
-M.DESC_EN.sync_weather_overrides = "Client: the host's weather comes every 5 s and is written into the weather channels by hand (the client's weather is exactly the host's, but changes in steps). Off = a test of the game's own random weather: smooth changes, and once a minute a \"native weather check\" line in UE4SS.log compares the host's weather with yours; turn it back on if the weather differs from the host's"
 M.DESC_EN.teleport_to_players = "Host: players can move to any teammate (console sdcoop_goto <name or row number in the list>): to the host at once, to another player only after that player agrees (sdcoop_goto_yes). Not more often than every 10 s. The host can always move to a player with the same command"
 M.DESC_EN.host_difficulty_sync = "Host: the difficulty settings the game works out on each player's own machine are the host's on the clients - the XP multiplier, search time, weapon and suppressor wear, jams, headshot-only mode, backpack in backpack, selling to traders, the map without a GPS. A client gets its own values back when it leaves (and at the next start if the game closed while connected). Off = only the map without a GPS, as before"
-M.LABEL.sync_weather_overrides = { "Погода хоста по каналам (шагами)", "Host weather by channels (in steps)" }
 M.LABEL.teleport_to_players = { "Перенос к любому напарнику", "Move to any teammate" }
 M.LABEL.host_difficulty_sync = { "Сложность хоста у клиентов", "The host's difficulty on clients" }
-M.GROUP_OF.sync_weather_overrides = "connect"
 M.GROUP_OF.teleport_to_players = "players"
 M.GROUP_OF.host_difficulty_sync = "players"
--- notifications: the game's own notification widget (sdc_log TEXT entries are
--- added by sdc_session: peer_paks / host_paks, and sdc_players: goto_*)
-for _, k in ipairs({ "peer_paks", "host_paks", "goto_off", "goto_gone", "goto_self", "goto_nopawn", "goto_dead",
-                     "goto_vehicle", "goto_soon", "goto_target_nochar", "goto_target_dead", "goto_target_vehicle",
-                     "goto_target_air", "goto_pending", "goto_asked", "goto_denied", "goto_noanswer", "goto_nospot",
-                     "goto_done", "goto_failed", "goto_arrived", "goto_ask", "goto_allowed_you",
-                     "goto_ladder", "goto_sitting", "goto_noreply" }) do
-    M.SAY_CLASS[k] = "game"
-end
 
 -- sdc_chat: the text chat (0.7.3): its line, feed notes and settings
 M.STR.ru.chat_hint = "Enter — отправить, Esc — закрыть"   -- one line of the input line (414 px): the longer one took two
@@ -1593,8 +1467,6 @@ M.STR.ru.chat_slow = "не так быстро"
 M.STR.en.chat_slow = "not so fast"
 M.STR.ru.chat_undelivered = "не доставлено"
 M.STR.en.chat_undelivered = "not delivered"
-M.STR.ru.chat_old_host = "Чата нет: у хоста старая версия мода."
-M.STR.en.chat_old_host = "No chat: the host has an older version of the mod."
 M.DESC_EN.chat = "Text chat in co-op: Enter opens a line at the bottom left, Enter sends, Esc closes. Off = you do not see messages and cannot write; the host still passes the others' messages on"
 M.DESC_EN.chat_sound = "A quiet click when another player's message comes (at most every 3 seconds)"
 M.DESC_EN.chat_key = "The key that opens the chat, as an Unreal key name: Enter, Slash... (not the names menu_key uses; not vehicle_seat_key, G). Sending is always Enter, closing Esc"
@@ -1631,12 +1503,6 @@ M.STR.ru.down_bar_giveup = "Сдаться"
 M.STR.en.down_bar_giveup = "Giving up"
 M.STR.ru.down_mate = "напарника"
 M.STR.en.down_mate = "a teammate"
-for _, k in ipairs({ "down_you", "down_left", "down_up_by", "down_up", "down_up_off", "down_hint", "down_on_host",
-                     "down_off_host", "down_join_on", "down_turned_on", "down_turned_off", "down_save_refused",
-                     "pull_down", "pull_host_down", "goto_target_down", "goto_down", "unstuck_down" }) do
-    M.SAY_CLASS[k] = "game"
-end
-M.SAY_CLASS.down_fuse = "mod"
 
 -- sdc_reloadcap: a loop reload stops at the gun's capacity (reload_cap_fix)
 M.DESC_EN.reload_cap_fix = "A one-round-at-a-time reload stops at the gun's capacity (on a client a network delay used to fill a sawn-off with dozens of shells). Client: every round put in counts on its screen at once, without waiting for the host, so the game itself stops the reload when the gun is full, at any ping. Host: never keeps more rounds in a gun than it holds - the extra round goes back onto the player's ammo stack (or at their feet when there is none); a gun already loaded past its capacity is set right at its next reload"

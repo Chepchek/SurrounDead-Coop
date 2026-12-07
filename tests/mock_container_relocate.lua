@@ -20,7 +20,7 @@ os.clock = function() return T end
 
 -- ---------------------------------------------------------------- log capture
 local logs = {}
-package.loaded["sdc_log"] = setmetatable({ debug_enabled = true, TEXT = {}, probes_enabled = false }, {
+package.loaded["sdc_log"] = setmetatable({ debug_enabled = true, TEXT = {} }, {
     __index = function(_, k)
         return function(a, ...)
             local fmt, args = a, { ... }

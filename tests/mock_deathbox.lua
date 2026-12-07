@@ -640,7 +640,6 @@ local _n = nb
 -- 9g. the game deletes the slot: its box files go
 BS.on_delete({ get = function() return "Slot2" end })
 check(blobs["Slot2_SDCoop_box1_1"] == nil and mem["MEM/Slot2_SDCoop_boxes.json"] == nil, "slot deleted: its boxes deleted")
-check(deathbox.store_status():find("saved=", 1, true) ~= nil, "status line: " .. deathbox.store_status())
 
 -- 9h. the hooks: EMS's save / load / delete (shared native pre-hooks) and the
 -- game's save end (BP_PlayerController OnCompleted / OnFailed); single player too
@@ -729,7 +728,6 @@ containers.reset()
 check(BS.pend == nil and jdoc("Solo1").gen == 2 and blobs["Solo1_SDCoop_box3_1"] == nil,
   "the world closes before the game reported the save done: not kept (sdc_persist commits nothing then either)")
 check(has_log("warn", "the world closed before the game reported it done") ~= nil, "logged")
-check(deathbox.store_status():find("not kept=", 1, true) ~= nil, "status line: " .. deathbox.store_status())
 -- "open for friends" reopens the world right after its save: the game's
 -- "done" came, the world changes within the 50 ms before it is applied
 subs[1].fn(); run("deathbox-save")

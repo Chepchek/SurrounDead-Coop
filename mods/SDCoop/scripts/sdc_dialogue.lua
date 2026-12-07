@@ -122,7 +122,7 @@ local ue  = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
 local ctx = require("sdc_ctx")
-local consume = require("sdc_consume")   -- shared helpers (param, guid_str)
+local util = require("sdc_util")
 
 local M = {}
 
@@ -133,9 +133,6 @@ local S   -- sdc_session.state
 -- ---------------------------------------------------------------------------
 
 local GNC   = "/Script/Narrative.NarrativeFunctionLibrary:GetNarrativeComponent"
-local BEGIN = "/Script/Narrative.NarrativeComponent:BeginDialogue"
-local CLIENT_BEGIN = "/Script/Narrative.NarrativeComponent:ClientBeginDialogue"
-local CLIENT_EXIT = "/Script/Narrative.NarrativeComponent:ClientExitDialogue"
 local SPAWN_FN = "/Script/Engine.GameplayStatics:BeginDeferredActorSpawnFromClass"
 local NOT_AN_ACTOR = "/Script/CoreUObject.Object"
 local TRADE_EVENT_CLASS = "/Game/Quests/Events/Quest_Event_OnInteractNPC.Quest_Event_OnInteractNPC_C"
@@ -168,7 +165,7 @@ local GHOST_PASS_S = 10      -- client: look for traders only this machine has
 -- ---------------------------------------------------------------------------
 
 local addr = ctx.addr
-local pget = consume.param
+local pget = util.param
 
 local function role()
     return S and S.role or "unknown"
@@ -301,11 +298,7 @@ local function client_only(o)
     return ue.role(o) == ue.ROLE_AUTHORITY and ue.is_runtime_spawned(o)
 end
 
-local function dist2(a, b)
-    if not a or not b then return math.huge end
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return dx * dx + dy * dy + dz * dz
-end
+local dist2 = util.dist_sq_or_huge
 
 local function short_class(c)
     if not ue.valid(c) then return "<none>" end
@@ -779,47 +772,6 @@ local function on_gnc(_, wco_p)
 end
 
 -- ---------------------------------------------------------------------------
--- Log only, hooked with config debug_probes only: BeginDialogue pre / post
--- (host: it is BlueprintAuthorityOnly, a client's own call never runs it),
--- ClientBegin / ClientExit (client)
--- ---------------------------------------------------------------------------
-
-local function comp_owner(comp_p)
-    local comp = pget(comp_p)
-    if not ue.valid(comp) then return nil, nil end
-    return comp, ue.try(function() return comp:GetOwner() end)
-end
-
-local function on_begin_pre(comp_p, cls_p)
-    if role() ~= "host" or not log.probes_enabled then return end
-    local comp, owner = comp_owner(comp_p)
-    trace("begin-pre" .. tostring(addr(comp)), "host: BeginDialogue %s on the component of %s (who=%s)",
-        short_class(pget(cls_p)), ue.short(owner), who(owner))
-end
-
-local function on_begin_post(comp_p, ret_p, cls_p)
-    if role() ~= "host" or not log.probes_enabled then return end
-    local comp, owner = comp_owner(comp_p)
-    trace("begin-post" .. tostring(addr(comp)), "host: BeginDialogue %s on the component of %s returned %s",
-        short_class(pget(cls_p)), ue.short(owner), tostring(pget(ret_p)))
-end
-
--- ClientBeginDialogue(Dialogue, NPCReplyChainIDs, AvailableResponseIDs) /
--- ClientExitDialogue(Reason): the host's dialogue arriving on this client.
-local function on_client_begin(comp_p, dlg_p)
-    if role() ~= "client" or not log.probes_enabled then return end
-    local comp = pget(comp_p)
-    local d = pget(dlg_p)
-    log.info("dlg: client: the host started %s on %s (ClientBeginDialogue): the dialogue shows here%s",
-        ue.valid(d) and ue.class_name(d) or "?", ue.short(comp), M.hud_ok() and "" or " - but this machine has no dialogue HUD")
-end
-
-local function on_client_exit(_, reason_p)
-    if role() ~= "client" or not log.probes_enabled then return end
-    log.info("dlg: client: dialogue ended (ClientExitDialogue, reason %s)", tostring(pget(reason_p)))
-end
-
--- ---------------------------------------------------------------------------
 -- Host: QD request
 -- ---------------------------------------------------------------------------
 
@@ -994,7 +946,7 @@ local F_INFO = "ItemInfo_25_937A083B4BD3D9B590E0A69C76A4F6F7"
 local F_ITEMID = "ItemID_28_01CA27D84AF7D1014D9E2E83894C1848"
 local F_COUNT = "Count_8_DD79AF2A46126A338C8DCCB4616D91CD"
 
-local guid_str = consume.guid_str
+local guid_str = util.guid_str
 
 -- The item with this UID in the component's main containers: name, count.
 local function find_item(comp, uid)
@@ -1292,18 +1244,14 @@ end
 -- Native hooks (the Narrative module is loaded with the engine). Called at
 -- load and again from the ticks until all are in; each is registered once.
 -- sdc_gaptrace hooks the same natives read-only; native hooks stack.
--- probe = log only: registered with config debug_probes only.
 local NATIVE_HOOKS = {
     -- pre only: an empty post callback made UE4SS wrap the parameters again on
     -- every call (~600 a second on a host)
     { GNC, "GetNarrativeComponent", function() return safe("gnc", on_gnc), nil end },
-    { BEGIN, "BeginDialogue", function() return safe("begin", on_begin_pre), safe("begin-post", on_begin_post) end, probe = true },
-    { CLIENT_BEGIN, "ClientBeginDialogue", function() return safe("client-begin", on_client_begin), nil end, probe = true },
-    { CLIENT_EXIT, "ClientExitDialogue", function() return safe("client-exit", on_client_exit), nil end, probe = true },
 }
 function M.install()
     for i, h in ipairs(NATIVE_HOOKS) do
-        if not native_done[i] and (not h.probe or log.probes_enabled) and ue.find_object(h[1]) then
+        if not native_done[i] and ue.find_object(h[1]) then
             local pre, post = h[3]()
             local ok, err = pcall(RegisterHook, h[1], pre, post)
             native_done[i] = ok

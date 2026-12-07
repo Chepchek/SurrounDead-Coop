@@ -161,6 +161,17 @@ local function join(key, addr)
     return S.remote[key]
 end
 local function reset_world() S.remote, S.remote_pcs = {}, {} end
+-- every player has its own key, as its mod shows it right before the id
+local function key_of(who)
+    local h = 5381
+    for i = 1, #who do h = (h * 33 + who:byte(i)) % 0x7fffffff end
+    return string.format("%032x", h)
+end
+local early = admin.on_early_id
+admin.on_early_id = function(r, name, sid)
+    r.client_key = r.client_key or key_of(tostring(sid or name):lower())
+    return early(r, name, sid)
+end
 local function sid(n) return string.format("765611900000%05d", n) end
 local PW = "Сезам 1"
 
@@ -177,12 +188,12 @@ check(i18n.schema_row("join_access")[4]:find("password", 1, true) and i18n.DESC_
 check(i18n.T("wa_mode_open") == "Все" and i18n.T("wa_mode_password") == "По паролю" and i18n.T("wa_mode_approve") == "По одобрению"
     and i18n.T("wa_mode_list") == "Только приглашённые", "the four modes: Все / По паролю / По одобрению / Только приглашённые")
 local keys = { "access_pw_wrong", "access_pw_none", "access_pw_locked", "access_pw_unset", "access_pw_ok", "access_pw_set",
-               "access_pw_cleared", "access_pw_need_you", "access_pw_wrong_you", "access_pw_locked_you", "access_pw_wrong_nc",
+               "access_pw_cleared", "access_pw_need_you", "access_pw_wrong_you", "access_pw_locked_you",
                "access_pw_unset_you" }
 local bad = {}
 for _, k in ipairs(keys) do
     local t = log.TEXT[k]
-    if not (t and t[1] and t[2] and not t[1]:find("[\208\209]") and t[2]:find("[\208\209]") and i18n.SAY_CLASS[k] == "game") then
+    if not (t and t[1] and t[2] and not t[1]:find("[\208\209]") and t[2]:find("[\208\209]")) then
         bad[#bad + 1] = k
     end
 end
@@ -232,18 +243,13 @@ check(admin.on_early_id(a2, "Ann", sid(10)) == false and a2.access == "ok" and #
     "listed: the next time no password")
 
 section("Steam players are asked too")
-local b = join("b")   -- a friend through the Steam helper: 127.0.0.1, its SteamID
-b.pc.GetPlayerNetworkAddress = function() return "127.0.0.1:61000" end
+local b = join("b")
 check(admin.on_early_id(b, "Bob", sid(20)) == true and last_of("ACCESS", "b").f[1] == "pw", "a SteamID does not skip the password")
-local nw = said_n("access_pw_wrong")
 handlers.JPW({ "wrong" }, b.pc)
 check(b.access == "refused" and fields(last_of("KICK", "b")) == "6|1|0", "wrong: KICK|6|1")
-local w = said_last("access_pw_wrong_nc")
-check(w.args[1] == "Bob" and #w.args == 1 and w.kind == "warn" and said_n("access_pw_wrong") == nw
-    and log.tr("access_pw_wrong_nc", "Bob") == "Bob ввёл неверный пароль — не впущен.",
-    "loopback (not counted): the host gets «… не впущен.», no «(1 из 5)»")
-check(log.tr("access_pw_wrong", "Bob", 1, 5) == "Bob ввёл неверный пароль — не впущен (1 из 5).", "the counted text: «… (1 из 5)»")
-check(logged("a wrong password (no network address: not counted)") ~= nil, "the log says it was not counted")
+local w = said_last("access_pw_wrong")
+check(w.args[1] == "Bob" and w.args[2] == 1 and w.args[3] == 10 and w.kind == "warn", "the host: «… (1 из 10)»")
+check(log.tr("access_pw_wrong", "Bob", 1, 10) == "Bob ввёл неверный пароль — не впущен (1 из 10).", "the counted text")
 local rc = admin.recent()[1]
 check(rc.name == "Bob" and rc.sid == sid(20) and rc.reason == "pw_wrong", "recently turned away: wrong password")
 handlers.JPW({ PW }, b.pc)
@@ -252,9 +258,9 @@ check(b.access == "refused" and not cfg.get("allowed_players"):find("Bob", 1, tr
 section("empty answer, no answer")
 local c = join("c", "26.10.0.30:7777")
 admin.on_early_id(c, "Cid", sid(30))
+local tries = #admin._pw()
 handlers.JPW({ "" }, c.pc)
-local pf, pl = admin._pw()
-check(fields(last_of("KICK", "c")) == "6|0|0" and said_last("access_pw_none").args[1] == "Cid" and pf["a:26.10.0.30"] == nil,
+check(fields(last_of("KICK", "c")) == "6|0|0" and said_last("access_pw_none").args[1] == "Cid" and #admin._pw() == tries,
     "no password kept by the player: KICK|6|0, not counted as a guess")
 check(admin.recent()[1].reason == "pw_none", "recently turned away: no password")
 local d = join("d")
@@ -262,136 +268,56 @@ admin.on_early_id(d, "Dan", sid(40))
 advance(19); admin.tick()
 check(d.access == "pw", "19 s without an answer: still asked")
 advance(1); admin.tick()
-check(fields(last_of("KICK", "d")) == "6|0|0" and logged("no answer to the password request in 20 s (an older mod?)") ~= nil,
-    "20 s: refused (an older mod has no ACCESS|pw)")
+check(fields(last_of("KICK", "d")) == "6|0|0" and logged("no answer to the password request in 20 s") ~= nil,
+    "20 s without an answer: refused")
 
-section("guess limit: 5 wrong in 10 minutes (one address)")
-local EVE = "26.10.0.50:7777"
-for n = 1, 4 do
-    local e = join("e" .. n, EVE)
-    admin.on_early_id(e, "Eve", sid(50))
+section("guess limit: 10 wrong in 10 minutes, everyone's together")
+-- nothing a client says tells two of them apart: a new name and SteamID each time
+admin._pw_reset()
+for n = 1, 9 do
+    local e = join("e" .. n)
+    admin.on_early_id(e, "E" .. n, sid(50 + n))
     handlers.JPW({ "guess" .. n }, e.pc)
-    check(fields(last_of("KICK", "e" .. n)) == "6|1|0" and said_last("access_pw_wrong").args[2] == n, "wrong " .. n .. " of 5")
+    check(fields(last_of("KICK", "e" .. n)) == "6|1|0" and said_last("access_pw_wrong").args[2] == n, "wrong " .. n .. " of 10")
     advance(30)
 end
-local e5 = join("e5", EVE)
-admin.on_early_id(e5, "Eve", sid(50))
-handlers.JPW({ "guess5" }, e5.pc)
-check(fields(last_of("KICK", "e5")) == "6|2|10" and said_last("access_pw_locked").args[2] == 10
-    and log.tr("access_pw_locked", "Eve", 10) == "Eve: слишком много неверных паролей — вход закрыт на 10 мин.", "the 5th: locked for 10 min")
+local e10 = join("e10")
+admin.on_early_id(e10, "Eve", sid(60))
+handlers.JPW({ "guess10" }, e10.pc)
+check(fields(last_of("KICK", "e10")) == "6|2|10" and said_last("access_pw_locked").args[2] == 10
+    and log.tr("access_pw_locked", "Eve", 10) == "Eve: слишком много неверных паролей — вход закрыт на 10 мин.",
+    "the 10th: no more tries for 10 min")
 check(admin.recent()[1].reason == "pw_locked", "recently turned away: too many tries")
-local e6 = join("e6", EVE)
-check(admin.on_early_id(e6, "Eve", sid(50)) == true and #sent_of("ACCESS", "e6") == 0 and fields(last_of("KICK", "e6")) == "6|2|10",
-    "locked: refused at once, not even asked")
-check(pl["a:26.10.0.50"] ~= nil, "the lock is on the address")
+local e11 = join("e11")
+check(admin.on_early_id(e11, "Other", sid(61)) == true and #sent_of("ACCESS", "e11") == 0
+    and fields(last_of("KICK", "e11")) == "6|2|10", "a stranger now: refused at once, not even asked")
+local known_ann = join("ann_locked")
+check(admin.on_early_id(known_ann, "Ann", sid(10)) == false and known_ann.access == "ok",
+    "a player the host knows comes in as ever")
 advance(5 * 60)
-local e7 = join("e7", EVE)
-admin.on_early_id(e7, "Eve", sid(50))
-check(fields(last_of("KICK", "e7")) == "6|2|5", "5 minutes later: 5 minutes left")
-local f = join("f", "26.10.0.60:7777")
-check(admin.on_early_id(f, "Fay", sid(60)) == true and last_of("ACCESS", "f").f[1] == "pw", "another address is not locked")
+local e12 = join("e12")
+admin.on_early_id(e12, "Eve", sid(60))
+check(fields(last_of("KICK", "e12")) == "6|2|5", "5 minutes later: 5 minutes left")
 advance(5 * 60)
-local e8 = join("e8", EVE)
-check(admin.on_early_id(e8, "Eve", sid(50)) == true and last_of("ACCESS", "e8").f[1] == "pw", "10 minutes later: asked again")
-handlers.JPW({ PW }, e8.pc)
-check(e8.access == "ok" and cfg.get("allowed_players"):find(sid(50) .. ":Eve", 1, true), "the right password then: in")
+local e13 = join("e13")
+check(admin.on_early_id(e13, "Eve", sid(60)) == true and last_of("ACCESS", "e13").f[1] == "pw", "10 minutes later: asked again")
+handlers.JPW({ PW }, e13.pc)
+check(e13.access == "ok" and cfg.get("allowed_players"):find(sid(60) .. ":Eve", 1, true), "the right password then: in")
 
 section("the window")
-for n = 1, 4 do
-    local g = join("g" .. n, "26.10.0.70:7777")
+admin._pw_reset()
+for n = 1, 9 do
+    local g = join("g" .. n)
     admin.on_early_id(g, "Gus", sid(70))
     handlers.JPW({ "x" }, g.pc)
 end
 advance(601)
-local g5 = join("g5", "26.10.0.70:7777")
-admin.on_early_id(g5, "Gus", sid(70))
-handlers.JPW({ "x" }, g5.pc)
-check(fields(last_of("KICK", "g5")) == "6|1|0" and said_last("access_pw_wrong").args[2] == 1, "older than 10 min: not counted (1 of 5)")
+local g10 = join("g10")
+admin.on_early_id(g10, "Gus", sid(70))
+handlers.JPW({ "x" }, g10.pc)
+check(fields(last_of("KICK", "g10")) == "6|1|0" and said_last("access_pw_wrong").args[2] == 1, "older than 10 min: not counted (1 of 10)")
 check(admin.recent()[1].name == "Gus" and #admin.recent() <= 8, "the recent list keeps one entry per player, at most 8")
-
-section("by address only")
--- no SteamID, no address: a claimed name never counts
-for n = 1, 5 do
-    local h = join("h" .. n)
-    admin.on_early_id(h, "Hal", nil)
-    handlers.JPW({ "x" }, h.pc)
-end
-check(fields(last_of("KICK", "h5")) == "6|1|0" and said_last("access_pw_wrong_nc").args[1] == "Hal",
-    "no address: a name is not counted (the 5th still only «wrong»)")
-local h6 = join("h6")
-check(admin.on_early_id(h6, "Hal", nil) == true and last_of("ACCESS", "h6").f[1] == "pw", "and the next one is still asked")
-local addr = admin._addr_of
-local function pcs(v) return { GetPlayerNetworkAddress = function() return v end } end
-check(addr(pcs("26.10.0.5:7777")) == "26.10.0.5" and addr(pcs("26.10.0.5")) == "26.10.0.5", "IPv4 (the port cut)")
-check(addr(pcs("[2001:db8::5]:7777")) == "2001:db8::5", "IPv6 in brackets")
-check(addr(pcs("127.0.0.1:55000")) == nil and addr(pcs("[::1]:7777")) == nil and addr(pcs("[::ffff:127.0.0.1]:7777")) == nil,
-    "loopback (the Steam helper, a local tunnel): no address")
-check(addr(pcs("garbage")) == nil and addr(pcs("")) == nil and addr({}) == nil
-    and addr({ GetPlayerNetworkAddress = function() error("no such function") end }) == nil, "not an address / no function: nil")
--- an edited mod changing its SteamID each time: the address still counts
-for n = 1, 5 do
-    local k = join("k" .. n, "26.10.0.9:7777")
-    admin.on_early_id(k, "K" .. n, sid(100 + n))
-    handlers.JPW({ "x" }, k.pc)
-end
-check(fields(last_of("KICK", "k5")) == "6|2|10", "a new SteamID each time from one address: locked by the address")
-local k6 = join("k6", "26.10.0.9:7777")
-check(admin.on_early_id(k6, "K6", sid(106)) == true and fields(last_of("KICK", "k6")) == "6|2|10", "the next one from it: refused at once")
-local k7 = join("k7", "127.0.0.1:61001")
-check(admin.on_early_id(k7, "K7", sid(107)) == true and last_of("ACCESS", "k7").f[1] == "pw", "a Steam friend (loopback): not locked")
-
-section("a claimed SteamID locks nobody out")
--- a griefer by IP claims friend Fred's SteamID 5 times with wrong passwords
-local FRED, GRIEFER = sid(900), "26.10.0.99:7777"
-for n = 1, 5 do
-    local z = join("z" .. n, GRIEFER)
-    admin.on_early_id(z, "Fred", FRED)
-    handlers.JPW({ "nope" .. n }, z.pc)
-end
-check(fields(last_of("KICK", "z5")) == "6|2|10" and pl["a:26.10.0.99"] ~= nil, "the griefer's own address is locked")
-local function claimed_keys()
-    local out = {}
-    for _, t in ipairs({ pf, pl }) do
-        for k in pairs(t) do
-            if not k:find("^a:") or k:find(FRED, 1, true) then out[#out + 1] = k end
-        end
-    end
-    return out
-end
-check(#claimed_keys() == 0, "no lock or count on a SteamID or name: " .. table.concat(claimed_keys(), ","))
-local z6 = join("z6", GRIEFER)
-check(admin.on_early_id(z6, "Zed", sid(902)) == true and fields(last_of("KICK", "z6")) == "6|2|10" and #sent_of("ACCESS", "z6") == 0,
-    "the griefer with another SteamID: still locked by its address")
-local fr1 = join("fr1", "26.10.0.98:7777")
-check(admin.on_early_id(fr1, "Fred", FRED) == true and last_of("ACCESS", "fr1").f[1] == "pw", "Fred by IP from his own address: asked")
-handlers.JPW({ "typo" }, fr1.pc)
-check(fields(last_of("KICK", "fr1")) == "6|1|0" and said_last("access_pw_wrong").args[2] == 1, "his typo: 1 of 5 on his own address")
-local fr2 = join("fr2", "127.0.0.1:61010")
-check(admin.on_early_id(fr2, "Fred", FRED) == true and last_of("ACCESS", "fr2").f[1] == "pw" and #sent_of("KICK", "fr2") == 0,
-    "Fred through Steam (loopback): asked, not locked")
-handlers.JPW({ PW }, fr2.pc)
-check(fr2.access == "ok" and last_of("ACCESS", "fr2").f[1] == "ok" and cfg.get("allowed_players"):find(FRED .. ":Fred", 1, true),
-    "the right password: Fred is in")
-
-section("rotating ids through loopback: never locked")
-local nf, nl0 = 0, 0
-for _ in pairs(pf) do nf = nf + 1 end
-for _ in pairs(pl) do nl0 = nl0 + 1 end
-local all_wrong = true
-for n = 1, 8 do
-    local y = join("y" .. n, "127.0.0.1:" .. (62000 + n))
-    if not (admin.on_early_id(y, "Y" .. n, sid(910 + n)) == true and last_of("ACCESS", "y" .. n).f[1] == "pw") then all_wrong = false end
-    handlers.JPW({ "guess" .. n }, y.pc)
-    if fields(last_of("KICK", "y" .. n)) ~= "6|1|0" then all_wrong = false end
-end
-local nf2, nl2 = 0, 0
-for _ in pairs(pf) do nf2 = nf2 + 1 end
-for _ in pairs(pl) do nl2 = nl2 + 1 end
-check(all_wrong and nf2 == nf and nl2 == nl0, "8 tries, a new SteamID each: each only «wrong», nothing counted or locked")
-local y9 = join("y9", "127.0.0.1:62009")
-admin.on_early_id(y9, "Yan", sid(919))
-handlers.JPW({ PW }, y9.pc)
-check(y9.access == "ok", "a right password through loopback: in")
+admin._pw_reset()
 
 section("the mode switched while a player is asked")
 local m1 = join("m1")
@@ -463,6 +389,7 @@ admin.set_join_password(PW)
 section("invite only, the Steam tab's Invite")
 admin.set_access_mode("list")
 check(admin.invited("Kate", sid(500)) == true and cfg.get("allowed_players"):find(sid(500) .. ":Kate", 1, true), "Invite: on the list")
+package.loaded["sdc_steamlink"] = { peer_ping = function(s) return s == sid(500) and 40 or nil end }
 local kt = join("kt")
 check(admin.on_early_id(kt, "Kate", sid(500)) == false and kt.access == "ok", "invite only: the invited friend gets in")
 local st = join("st")
@@ -470,6 +397,7 @@ check(admin.on_early_id(st, "Stranger", sid(501)) == true and fields(last_of("KI
 admin.set_access_mode("password")
 local kt2 = join("kt2")
 check(admin.on_early_id(kt2, "Kate", sid(500)) == false and #sent_of("ACCESS", "kt2") == 0, "password: the invited friend is not asked")
+package.loaded["sdc_steamlink"] = nil
 
 section("a password not asked for")
 local u = join("u")
@@ -574,7 +502,7 @@ local function auto_stub()
 end
 -- every sdc_ module not loaded yet (sync, ctx, items, ai ...): an automatic stub
 local function stub_searcher(name)
-    if name == "sdc_session" or not name:match("^sdc_") then return nil end
+    if name == "sdc_session" or name == "sdc_util" or not name:match("^sdc_") then return nil end
     return function() return auto_stub() end
 end
 table.insert(package.searchers, 2, stub_searcher)

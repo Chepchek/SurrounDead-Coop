@@ -519,38 +519,6 @@ ok(okb2 and UI.tab == "char", "rebuild keeps the last tab")
 -- ---------------------------------------------------------------------------
 -- 5. notification routing, the menu label, bug reports
 -- ---------------------------------------------------------------------------
--- every catalog key the modules say (and the host sends as MSG) has a class
-local say_keys = {}
-for _, name in ipairs(files) do
-    if name ~= "sdc_i18n.lua" and name ~= "sdc_log.lua" then
-        local h = io.open(dir .. "/" .. name, "r")
-        if h then
-            local text = h:read("a"); h:close()
-            for key in text:gmatch('log%.say%(%s*"([%w_]+)"') do say_keys[key] = name end
-            for a, b in text:gmatch('log%.say%([^\n]-and%s+"([%w_]+)"%s+or%s+"([%w_]+)"') do
-                say_keys[a] = name; say_keys[b] = name
-            end
-            for key in text:gmatch('"MSG",%s*"([%w_]+)"') do say_keys[key] = name end
-        end
-    end
-end
-local n_keys = 0
-for key, name in pairs(say_keys) do
-    n_keys = n_keys + 1
-    if not (i18n.SAY_CLASS[key] == "game" or i18n.SAY_CLASS[key] == "mod") then
-        io.stderr:write(string.format("note: log.say key %s (%s) has no class: %s by default%s", key, name,
-            "game unless its kind is err", string.char(10)))
-    end
-end
-ok(n_keys >= 50, "log.say keys found in the modules (" .. n_keys .. ")")
-local counts = { game = 0, mod = 0 }
-for _, c in pairs(i18n.SAY_CLASS) do counts[c] = counts[c] + 1 end
-local tcounts = { game = 0, mod = 0 }
-for _, c in pairs(i18n.TOAST_CLASS) do tcounts[c] = tcounts[c] + 1 end
-for _, pt in ipairs(i18n.TOAST_PATTERNS) do tcounts[pt[3]] = tcounts[pt[3]] + 1 end
-io.stderr:write(string.format("classes: log.say keys game=%d mod=%d; toast texts/patterns game=%d mod=%d%s",
-    counts.game, counts.mod, tcounts.game, tcounts.mod, string.char(10)))
-
 -- routing (rule of 2026-11-13): everything goes the game's way (toast_sink: its
 -- widget in a world; sdc_lobby falls back to the mod's toast with no HUD or the
 -- panel open); only the mod's own failures (kind err) -> the panel-style toast
@@ -574,8 +542,6 @@ ok(#game_got == 2 and #UI.toasts == 1 and UI.toasts[1].class == "mod" and UI.toa
 log.toast("Мод обновил сетевые настройки игры. Перезапустите игру один раз, чтобы открыть мир для друзей или подключиться.",
     "warn", 12, "steam restart")
 ok(#game_got == 3 and #UI.toasts == 1, "a mod warning (not a failure) -> the game's way")
-ok(i18n.topic("Мод обновил сетевые настройки игры. Перезапустите игру один раз, чтобы открыть мир для друзей или подключиться.")
-    == "mod", "its topic is still the mod's")
 log.toast("Some new mod failure", "err", 6)
 ok(#UI.toasts == 2 and UI.toasts[2].class == "mod", "an unlisted error -> the mod's toast")
 log.toast("Some new gameplay line", "info", 6)
@@ -882,19 +848,6 @@ ok(UI.steam_status._text == "Steam link error." and vis(UI.steam_to_ip), "steam:
 package.loaded["sdc_steamlink"] = nil
 session.state.role = "standalone"
 
-local slh = io.open(dir .. "/sdc_steamlink.lua", "r")
-if slh then
-    local slsrc = slh:read("a")
-    slh:close()
-    local n_sl = 0
-    for key in slsrc:gmatch('notify%(%s*"(sl_[%w_]+)"') do
-        n_sl = n_sl + 1
-        ok(i18n.SAY_CLASS[key] == "game" or i18n.SAY_CLASS[key] == "mod", "class for the Steam link notice " .. key)
-    end
-    ok(n_sl >= 8, "Steam link notices found (" .. n_sl .. ")")
-end
-ok(i18n.SAY_CLASS.sl_join_failed == "mod" and i18n.SAY_CLASS.sl_no_helper == "mod" and i18n.SAY_CLASS.sl_joining == "game"
-    and i18n.SAY_CLASS.sl_hosting == "game", "Steam link: failures are mod, progress is game")
 log.TEXT.sl_st_hosting = log.TEXT.sl_st_hosting or { "Open to Steam friends · connected: %d", "Открыт для друзей в Steam · подключено: %d" }
 cfg.set("language", "ru")
 ok(log.tr("sl_st_hosting", 2) == "Мир открыт для друзей в Steam. Подключено: 2", "Steam link texts without '·' (RU)")

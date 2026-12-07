@@ -191,8 +191,7 @@ end
 
 say("== 0. features and hooks")
 local lines = H.ai.status_lines()
-check(lines[1]:find("chase=on", 1, true) and lines[1]:find("spawnnear=on", 1, true) and lines[1]:find("scale=on", 1, true)
-    and lines[1]:find("optguard=off", 1, true), "chase / spawnnear / scale on, optguard off by default: " .. lines[1])
+check(lines[1]:find("chase=on", 1, true) and lines[1]:find("spawnnear=on", 1, true) and lines[1]:find("scale=on", 1, true), "chase / spawnnear / scale on by default: " .. lines[1])
 local CTRL = "/Game/AI/Zombies/BP_ZombieAIController.BP_ZombieAIController_C:PerceptionUpdate"
 local KSLP = "/Script/Engine.KismetSystemLibrary:"
 local SPAWNER = "/Game/AI/AISpawners/BP_AISpawner_Master.BP_AISpawner_Master_C:AddGroupToSpawn"

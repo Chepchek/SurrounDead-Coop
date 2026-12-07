@@ -1,13 +1,7 @@
 -- Mock test (0.7.3 wave, group "session"): client pieces.
 -- sdc_sync's weather on a client:
---   4. sync_weather_overrides on (default): the host's weather state goes into
---      the UDW channels and their "Manual Override" switches (as before);
---      off: the overrides this machine has on go off again (OnRep), nothing is
---      written into the channels, a "native weather check" line every 60 s
---      compares the host's state with this machine's and its random weather
---      manager, and once - the manager not started while the world is in
---      random weather mode - UDW's own Initialize Random Weather Variation;
---      back on: the overrides again; a new connection checks afresh
+--   4. the host's weather state goes into the UDW channels and their "Manual
+--      Override" switches
 -- sdc_ai_kills (2, the host's difficulty): a client's kill XP uses the
 --      Difficulty.XPMultiplier CVar (the host's for the session): when the
 --      own LevellingComponent's Difficulty_MultiplierValue differs, the
@@ -42,7 +36,7 @@ local function stub()
         return f
     end })
 end
-local REAL = { sdc_sync = true, sdc_log = true, sdc_config = true, sdc_ai_kills = true }
+local REAL = { sdc_util = true, sdc_sync = true, sdc_log = true, sdc_config = true, sdc_ai_kills = true }
 table.insert(package.searchers, 2, function(name)
     if REAL[name] or not name:match("^sdc_") then return nil end
     return function() return stub() end
@@ -55,11 +49,8 @@ os.clock = function() return T end
 -- the weather actor
 local CH = { "Cloud Coverage", "Rain", "Snow", "Thunder/Lightning", "Wind Intensity", "Fog", "Dust", "Material Wetness",
              "Material Snow Coverage", "Material Dust Coverage" }
-local mgr = { _valid = true, _name = "Random_Weather_Variation", Started = false }
-local W = { _valid = true, _name = "Ultra_Dynamic_Weather_0", calls = {}, ["Random Weather Manager"] = mgr,
-            ["Random Weather Variation State"] = 1 }
+local W = { _valid = true, _name = "Ultra_Dynamic_Weather_0", calls = {} }
 for _, c in ipairs(CH) do W[c] = 0; W[c .. " - Manual Override"] = false end
-local function calls(fn, from) local n = 0 for i = (from or 0) + 1, #W.calls do if W.calls[i] == fn then n = n + 1 end end return n end
 
 local ue = stub()
 ue.valid = function(o) return type(o) == "table" and o._valid == true end
@@ -69,6 +60,7 @@ ue.call = function(o, fn) if not ue.valid(o) then return false end o.calls[#o.ca
 ue.short = function(o) return ue.valid(o) and o._name or "<none>" end
 ue.name = ue.short
 ue.find_first = function(cls) if cls == "Ultra_Dynamic_Weather_C" then return W end return nil end
+ue.find_all_recent = function(cls) if cls == "Ultra_Dynamic_Weather_C" then return { W } end return {} end
 ue.role = function() return 3 end
 ue.path = function() return "" end
 ue.ROLE_SIMULATED = 1
@@ -80,50 +72,40 @@ cfg.set("sync_env", true)
 local HOST = "cc=0.800;r=0.500;s=0.000;t=0.000;w=0.300;f=1.000;d=0.000;mw=0.200;ms=0.000;md=0.000"
 
 print("weather")
-check(cfg.get("sync_weather_overrides") == true, "sync_weather_overrides defaults to on")
 sync.apply_env(nil, "", HOST)
 check(W["Cloud Coverage"] == 0.8 and W["Rain"] == 0.5 and W["Cloud Coverage - Manual Override"] == true
-    and W["Rain - Manual Override"] == true, "on: the host's state in the channels, overrides on (as before)")
--- off: the game's own random weather
-cfg.set("sync_weather_overrides", false)
-local mark = #LOGS
-local n_rep = #W.calls
-sync.apply_env(nil, "", "cc=0.100;r=0.900")
-local all_off = true
-for _, c in ipairs(CH) do if W[c .. " - Manual Override"] ~= false then all_off = false end end
-check(all_off, "off: every manual override released")
-check(calls("OnRep_Cloud Coverage - Manual Override", n_rep) == 1 and calls("OnRep_Rain - Manual Override", n_rep) == 1,
-    "  with the game's own OnRep")
-check(W["Cloud Coverage"] == 0.8 and W["Rain"] == 0.5, "off: nothing written into the channels")
-check(count("manual override(s) released", mark) == 1, "  logged once")
-check(count("native weather check: host cc=0.100;r=0.900 | here cc=0.800;r=0.500", mark) == 1
-    and count("started=false", mark) == 1, "the check line: the host's and this machine's state, the manager")
-check(calls("Initialize Random Weather Variation") == 1, "the manager not started in random weather mode: UDW's own init once")
-T = T + 30
-sync.apply_env(nil, "", "cc=0.100;r=0.900")
-check(count("native weather check", mark) == 1, "30 s later: no new line")
-T = T + 31
-sync.apply_env(nil, "", "cc=0.100;r=0.900")
-check(count("native weather check", mark) == 2 and calls("Initialize Random Weather Variation") == 1,
-    "61 s: a new line, no second init")
-check(count("manual override(s) released", mark) == 1, "the overrides released only once")
--- a manager that started: never nudged
--- back on
-cfg.set("sync_weather_overrides", true)
-mark = #LOGS
-sync.apply_env(nil, "", HOST)
-check(W["Cloud Coverage - Manual Override"] == true and W["Cloud Coverage"] == 0.8, "on again: overrides and channels again")
-check(count("sync_weather_overrides on again", mark) == 1, "  logged")
--- a new connection: the check starts afresh; a started manager is left alone
-cfg.set("sync_weather_overrides", false)
-sync.reset_client_state()
-mgr.Started = true
-mark = #LOGS
-sync.apply_env(nil, "", HOST)
-check(count("manual override(s) released", mark) == 1 and count("native weather check", mark) == 1,
-    "a new connection: released and checked again")
-check(calls("Initialize Random Weather Variation") == 1, "a started manager: no init")
+    and W["Rain - Manual Override"] == true, "the host's state in the channels, overrides on")
+-- the next states move there over the 5 s between them, no jumps
+do
+    local function near(a, b) return math.abs(a - b) < 0.001 end
+    sync.apply_env(nil, "", "cc=0.300;r=0.500")
+    check(W["Cloud Coverage"] == 0.8, "ramp: a channel under the override does not jump")
+    T = T + 1
+    sync.weather_ramp_tick()
+    check(near(W["Cloud Coverage"], 0.7) and W["Rain"] == 0.5, "ramp: a fifth of the way after 1 s, an unchanged channel left")
+    T = T + 1.5
+    sync.weather_ramp_tick()
+    check(near(W["Cloud Coverage"], 0.55), "ramp: half way after 2.5 s")
+    sync.apply_env(nil, "", "cc=0.050;r=0.500")
+    T = T + 2.5
+    sync.weather_ramp_tick()
+    check(near(W["Cloud Coverage"], 0.3), "ramp: a newer state starts from where the channel is")
+    T = T + 10
+    sync.weather_ramp_tick()
+    check(near(W["Cloud Coverage"], 0.05), "ramp: arrives exactly and stops")
+    W["Cloud Coverage"] = 0.99
+    T = T + 1
+    sync.weather_ramp_tick()
+    check(W["Cloud Coverage"] == 0.99, "ramp: nothing more written once there")
+    sync.apply_env(nil, "", "cc=0.800")
+    sync.reset_client_state()
+    T = T + 3
+    sync.weather_ramp_tick()
+    check(W["Cloud Coverage"] == 0.99, "ramp: a new connection drops it")
+    W["Cloud Coverage"] = 0.8
+end
 cfg.set("sync_env", false)
+W["Cloud Coverage - Manual Override"] = false   -- (applied, it would call the channel's OnRep)
 local before = #W.calls
 sync.apply_env(nil, "", HOST)
 check(#W.calls == before, "sync_env off: nothing at all")

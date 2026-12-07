@@ -42,6 +42,7 @@
 --   player.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue  = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
@@ -147,7 +148,6 @@ local function sound_info(s)
     if a then infos[a] = i end
     return i
 end
-M.sound_info = sound_info
 
 -- The game's attenuation asset `name` if it is in memory (the host may load
 -- it once; a client never loads on a message / hook path).
@@ -173,10 +173,7 @@ function M.range_of(sound)
     return i.range, att_object(i.att), i.att .. " (it has no attenuation of its own)"
 end
 
-local function dist(a, b)
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return math.sqrt(dx * dx + dy * dy + dz * dz)
-end
+local dist = util.dist
 M.dist = dist
 
 -- How far the sound asset at `path` carries (cm): its range when it is in
@@ -442,7 +439,7 @@ local function describe()
         r("GunshotsPistol"), r("GunshotsPistolSuppressed"), r("GunshotsRifleSuppressed"), r("GunshotsRifle"),
         r("GunshotsShotgun"), r("GunshotsSniper"))
     log.info("sound relay far shots (sdc_sync SND, host): to clients from 120 m up to the cue's own range (before: 350 m for every gun), played there with the cue's attenuation")
-    log.info("sound relay SND (sdc_sync: boss growl / roar from sdc_npc, debug mirror): played at the source with the sound's attenuation, skipped beyond its range (ZombieGrowlShort / ZombieDeathShort: FootSteps %.0f m)",
+    log.info("sound relay SND (sdc_sync: boss growl / roar from sdc_npc): played at the source with the sound's attenuation, skipped beyond its range (ZombieGrowlShort / ZombieDeathShort: FootSteps %.0f m)",
         r("FootSteps"))
     log.info("sound relay WNOISE (sdc_world, a search's break-open sound): client -> host always (the AI noise); host -> clients only within BreakOpen_Cue's range + %.0f m (Radio %.0f m; before: every client), played at the container with its attenuation",
         MARGIN / 100, r("Radio"))

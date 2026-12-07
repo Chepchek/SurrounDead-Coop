@@ -1,6 +1,6 @@
 -- Mock harness: sdc_ctx's player-0 hook fast path and its caches (0.6.75 perf
--- work), sdc_world's resolver fast prefix, sdc_perf's bench switch / hook
--- kinds and sdcoop_bench (sdc_bench). Real modules against fake UE objects.
+-- work) and sdc_world's resolver fast prefix. Real modules against fake UE
+-- objects.
 -- usage: lua mock_ctx_fastpath.lua <scripts dir>
 local SCRIPTS = arg[1]
 package.path = SCRIPTS .. "/?.lua;" .. package.path
@@ -155,7 +155,6 @@ local cfg = require("sdc_config")
 cfg.load(ini)
 local ue = require("sdc_ue")
 local ctx = require("sdc_ctx")
-check(console.sdcoop_bench ~= nil, "sdcoop_bench console command registered by sdc_perf")
 
 -- calls one player-0 hook the way UE4SS does: (Context, WorldContextObject, PlayerIndex)
 local function call(fname, wco, idx)
@@ -172,7 +171,6 @@ check(ctx.active, "remote player connected: redirection active")
 for _, f in ipairs({ "GetPlayerCharacter", "GetPlayerPawn", "GetPlayerController", "GetPlayerCameraManager" }) do
     check(hooks["/Script/Engine.GameplayStatics:" .. f] ~= nil, f .. " hooked")
 end
-check(perf.reg.native == 4 and perf.reg.bp == 0, "the four natives counted as native hooks")
 
 -- ------------------------------------------------------------ 2. fast path, cache
 print("== 2. fast path and the per-second cache")
@@ -343,74 +341,8 @@ do
     end
 end
 
--- ------------------------------------------------------------ 9. bench switch
-print("== 9. perf_bench_no_bp_hooks")
-do
-    check(perf.hook_kind("/Script/Engine.GameplayStatics:GetPlayerController") == "native", "native by flags")
-    check(perf.hook_kind("/Game/Blueprints/BP_X.BP_X_C:Foo") == "bp", "Blueprint function")
-    check(perf.hook_kind("/Script/Engine.Actor:ReceiveTick") == "bp", "a C++ class's Blueprint event is a script hook (flags)")
-    check(perf.bench_no_bp() == false, "switch off by default")
-    local r0 = raw_regs
-    local a1 = RegisterHook("/Game/Blueprints/BP_X.BP_X_C:Foo", function() end)
-    check(a1 == 7 and raw_regs == r0 + 1 and perf.reg.bp == 1, "switch off: Blueprint hook registered and counted")
-    -- a fresh sdc_perf reading a config.ini with the switch (the SCHEMA key through
-    -- sdc_config once it exists there, else the raw line); the mod loads config.ini at startup
-    local f = io.open(ini, "a"); f:write("\nperf_bench_no_bp_hooks = true\n"); f:close()
-    cfg.load(ini)
-    package.loaded["sdc_perf"] = nil
-    local perf2 = require("sdc_perf")
-    perf2.wrap_register_hook()
-    check(perf2.bench_no_bp() == true, "switch read from config.ini")
-    r0 = raw_regs
-    local x, y = RegisterHook("/Game/Blueprints/BP_Y.BP_Y_C:Bar", function() end)
-    check(x == -1 and y == -1 and raw_regs == r0, "switch on: Blueprint hook NOT registered (ids -1)")
-    check(perf2.reg.skipped_bp == 1, "skipped counted")
-    local n1 = RegisterHook("/Script/Engine.GameplayStatics:SpawnSound2D", function() end)
-    check(n1 == 7 and raw_regs == r0 + 1, "native hook still registered")
-    package.loaded["sdc_perf"] = perf
-    -- sdc_ue.hook_native: also asks
-    local ok1 = ue.hook_native("/Game/Blueprints/BP_Z.BP_Z_C:Baz", "t", function() end)
-    check(ok1 == true, "hook_native returns ok in either case")
-end
-
--- ------------------------------------------------------------ 10. sdcoop_bench
-print("== 10. sdcoop_bench")
-do
-    local replies = {}
-    local out = { Log = function(_, s) replies[#replies + 1] = s end }
-    package.loaded["sdc_session"] = { state = { role = "host", remote = { k = { pc = rpc } } } }
-    console.sdcoop_bench("sdcoop_bench 10", { "10" }, out)
-    check(replies[#replies] and replies[#replies]:find("single player only", 1, true) ~= nil, "refused with a player connected")
-    package.loaded["sdc_session"] = { state = { role = "host", remote = {} } }
-    ctx.reset()
-    console.sdcoop_bench("sdcoop_bench 10", { "10" }, out)
-    check(replies[#replies]:find("starts in 5 s", 1, true) ~= nil, "accepted: " .. replies[#replies])
-    run_delayed()
-    check(perf.bench_frame ~= nil, "sampling on")
-    for i = 1, 700 do
-        delta_ms = (i % 50 == 0) and 50 or (1000 / 60)
-        T = T + delta_ms / 1000
-        perf.frame()
-    end
-    check(perf.bench_frame == nil, "window over: sampling off")
-    local line = find_line("[BENCH] window")
-    check(line ~= nil, "a [BENCH] line: " .. tostring(line))
-    if line then
-        check(line:find("p50 16.67", 1, true) ~= nil, "p50 = the normal frame")
-        check(line:find("p99 50.00", 1, true) ~= nil and line:find("p95 16.67", 1, true) ~= nil, "p95 normal, p99 = the 2% spikes")
-        check(line:find("world delta", 1, true) ~= nil, "from the world's delta time")
-        check(line:find("Blueprint hooks on", 1, true) ~= nil, "mode on the line")
-    end
-    -- the floor
-    console.sdcoop_bench("sdcoop_bench floor", { "floor" }, out)
-    for _ = 1, 10 do run_delayed() end
-    local fl = find_line("[BENCH] floor")
-    check(fl ~= nil, "a floor line: " .. tostring(fl and fl:sub(1, 200)))
-    check(bp_calls > 0 and ctx.active == false, "Blueprint call measured, sdc_ctx left inactive")
-end
-
--- ------------------------------------------------------------ 11. idle shortcut
-print("== 11. idle shortcut: PlayerIndex not even read")
+-- ------------------------------------------------------------ 9. idle shortcut
+print("== 9. idle shortcut: PlayerIndex not even read")
 do
     package.loaded["sdc_session"] = nil
     ctx.reset()

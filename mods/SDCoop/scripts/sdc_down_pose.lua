@@ -7,7 +7,7 @@
 -- and started again when another montage took it (own character: 10 times
 -- a second; copies: every 250 ms). The host's copy of a client gets
 -- bOnlyAllowAutonomousTickPose off while downed (else the host sees a frozen
--- pose). The capsule is left as it is unless `sdcoop_down capsule use on`.
+-- pose).
 -- Own downed character, every frame:
 --   * flags IsPlayerRolling? / CurrentlyChangingWeapon? (no shot, aim,
 --     swing, jump, roll, the game's interact) and, once the weapon is put
@@ -66,19 +66,17 @@ local LOOK_DEG = 8
 -- down): the bar 20 times a second, the pose and the movement check 10 / 20
 -- times, the rescuer's aim (camera, distance, line of sight) 10 times
 local BAR_EVERY_S, POSE_EVERY_S, FREEZE_EVERY_S, AIM_EVERY_S = 0.05, 0.1, 0.05, 0.1
-P.FLOOR, P.LOOT, P.IA_INTERACT = FLOOR, LOOT, IA_INTERACT
 
 local O = { on = false }      -- this machine's own downed player
 local R = nil                 -- reviving { id, since, anim_at, name }
 local A = { at = -100, id = nil }   -- the rescuer's aim (AIM_EVERY_S): the downed player looked at
 local B = { kind = nil }      -- the game's timer bar while ours
 local K = { at = -100 }       -- the interact key
-local T = { freeze = false, pose = {}, capsule_use = false }   -- sdcoop_down test switches
-local copies = {}             -- [character address] = { id, name, tickpose, cap }
+local copies = {}             -- [character address] = { id, name, tickpose }
 local near = {}               -- downed ids within NEAR_CM
 local hint_at = {}
 local montages = { tried = {} }
-P._O, P._T = function() return O end, T
+P._O = function() return O end
 
 -- ---------------------------------------------------------------------------
 -- Helpers
@@ -110,7 +108,6 @@ local function montage(path)
     montages[path] = m
     return m
 end
-P.montage = montage
 
 local function playing(p, m)
     local cur = ue.try(function() return p:GetCurrentMontage() end)
@@ -123,7 +120,6 @@ local function hold_pose(p)
     if playing(p, m) then return true end
     return (pcall(function() p:PlayAnimMontage(m, 1.0, FName("None")) end))
 end
-P.hold_pose = hold_pose
 
 -- The pose off here; `everywhere`: the game's replicated stop too.
 local function stop_pose(p, everywhere)
@@ -132,7 +128,6 @@ local function stop_pose(p, everywhere)
     if playing(p, m) then pcall(function() p:StopAnimMontage(m) end) end
     if everywhere then pcall(function() p:StopMontage(m, false) end) end
 end
-P.stop_pose = stop_pose
 
 local function all_chars()
     local out = {}
@@ -149,7 +144,6 @@ local function char_by_id(id)
     end
     return nil
 end
-P.char_by_id = char_by_id
 
 local function remote_controlled(p)
     local pc = ue.prop(p, "Controller")
@@ -244,7 +238,6 @@ local function looks_at(pc, p, pl, cl, fwd)
     local ok, v = pcall(function() return pc:LineOfSightTo(p, { X = 0, Y = 0, Z = 0 }, false) end)
     return not ok or v == true
 end
-P.looks_at = looks_at
 
 -- ---------------------------------------------------------------------------
 -- The game's timer bar
@@ -282,7 +275,6 @@ local function bar(kind, text, cur, max)
     end
     return true
 end
-P.bar = bar
 
 local function bar_off()
     if not B.kind then return end
@@ -290,7 +282,6 @@ local function bar_off()
     local hud = game_hud()
     if hud then pcall(function() hud:InteractTimerUI(false, FText("")) end) end
 end
-P.bar_off = bar_off
 
 -- ---------------------------------------------------------------------------
 -- Movement and flags
@@ -517,10 +508,6 @@ local function release_copy(p, c)
     if c.tickpose ~= nil and ue.valid(mesh) and remote_controlled(p) then
         ue.set_prop(mesh, "bOnlyAllowAutonomousTickPose", c.tickpose)
     end
-    if c.cap ~= nil then
-        local cap = ue.prop(p, "CapsuleComponent")
-        if ue.valid(cap) then pcall(function() cap:SetCollisionResponseToChannel(2, c.cap) end) end
-    end
 end
 
 -- Every 250 ms (sdc_down.tick): the pose on the downed copies here, who is
@@ -529,7 +516,7 @@ function P.tick(now)
     now = now or clock()
     local role = S and S.role
     if role ~= "host" and role ~= "client" then
-        P.want_frame = O.on or T.freeze or P.frozen or B.kind ~= nil
+        P.want_frame = O.on or P.frozen or B.kind ~= nil
         return
     end
     local views = D.views()
@@ -558,14 +545,6 @@ function P.tick(now)
                     if c.tickpose == nil then c.tickpose = true end
                     ue.set_prop(mesh, "bOnlyAllowAutonomousTickPose", false)
                 end
-                if T.capsule_use and c.cap == nil then
-                    local cap = ue.prop(p, "CapsuleComponent")
-                    local was = ue.valid(cap) and ue.try(function() return cap:GetCollisionResponseToChannel(2) end)
-                    if type(was) == "number" then
-                        c.cap = was
-                        pcall(function() cap:SetCollisionResponseToChannel(2, 0) end)
-                    end
-                end
                 local pl = ue.location(p)
                 if ml and pl and D.dist(ml, pl) <= D.C.NEAR_CM then nb[#nb + 1] = id end
             end
@@ -580,14 +559,8 @@ function P.tick(now)
             log.info("[DOWN] player %s's character no longer shown down here", tostring(c.id))
         end
     end
-    -- sdcoop_down pose: the pose on a character here (test)
-    for a in pairs(T.pose) do
-        for _, p in ipairs(ue.player_chars() or {}) do
-            if ue.valid(p) and addr(p) == a then hold_pose(p) end
-        end
-    end
     near = nb
-    P.want_frame = (my ~= nil and views[my] ~= nil) or O.on or #near > 0 or R ~= nil or B.kind ~= nil or T.freeze
+    P.want_frame = (my ~= nil and views[my] ~= nil) or O.on or #near > 0 or R ~= nil or B.kind ~= nil
         or P.frozen
 end
 
@@ -620,12 +593,11 @@ function P.frame_tick()
     end
     rescue_frame(pc, me, views, now)
     if not O.on and not R and B.kind then bar_off() end
-    if O.on or R or T.freeze then
+    if O.on or R then
         freeze(pc, me, now)
     elseif P.frozen then
         unfreeze(pc, me)
     end
-    if T.freeze then flags(me, true) end
 end
 
 -- A role change in the same world (sdc_down.tick): this machine's own
@@ -650,40 +622,11 @@ function P.reset(why)
     O, R, B, A = { on = false }, nil, { kind = nil }, { at = -100, id = nil }
     copies, near, hint_at = {}, {}, {}
     montages = { tried = {} }
-    T.freeze, T.pose = false, {}
     P.frozen, P.want_frame, P.my, P.freeze_at = false, false, nil, nil
 end
 
--- sdcoop_down freeze on / off (this machine's own player, test).
-function P.test_freeze(on)
-    T.freeze = on == true
-    if not on then
-        local me = ue.local_pawn()
-        if me and not O.on then flags(me, false) end
-    end
-    P.want_frame = true
-end
--- sdcoop_down pose <who> on / off (test).
-function P.test_pose(p, on)
-    local a = addr(p)
-    if not a then return false end
-    if on then T.pose[a] = true else
-        T.pose[a] = nil
-        stop_pose(p, false)
-    end
-    return true
-end
-function P.capsule_use(on) T.capsule_use = on == true end
-
 function P.install(state, down)
     S, D = state, down
-end
-
-function P.status()
-    local n = 0
-    for _ in pairs(copies) do n = n + 1 end
-    return string.format("own=%s rescuing=%s bar=%s copies=%d near=%d frozen=%s key=%s", tostring(O.on),
-        tostring(R and R.id), tostring(B.kind), n, #near, tostring(P.frozen), tostring(K.name))
 end
 
 -- tests

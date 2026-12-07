@@ -164,7 +164,7 @@ end
 local host_pawn, host_pc = player("Host", 256, 0, 0, false)
 local a_pawn, a_pc = player("Ann", 257, 150, 0, true)
 local b_pawn, b_pc = player("Bob", 258, 0, 150, true)
-local o_pawn, o_pc = player("Old", 259, 5000, 0, true)   -- an older mod: no DOWNCAP
+local o_pawn, o_pc = player("Old", 259, 5000, 0, true)   -- never sends DOWNCAP
 W.me_pc = host_pc
 local CAM = obj("CameraManager", "Cam", { loc = { X = 0, Y = 0, Z = 160 }, pitch = 0, yaw = 0 })
 CAM.GetCameraLocation = function(self) return self.loc end
@@ -438,10 +438,9 @@ check(i18n.group_of("down_enabled") == "combat" and i18n.NUMS_OF.down_enabled[1]
 check(type(i18n.DESC_EN.down_enabled) == "string" and type(i18n.DESC_EN.down_bleedout_s) == "string", "English descriptions")
 local bad = {}
 for k, t in pairs(D.TEXT) do
-    if not (t[1] and t[2] and not t[1]:find("[\208\209]") and t[2]:find("[\208\209]") and i18n.SAY_CLASS[k]) then bad[#bad + 1] = k end
+    if not (t[1] and t[2] and not t[1]:find("[\208\209]") and t[2]:find("[\208\209]")) then bad[#bad + 1] = k end
 end
-check(#bad == 0, "every notice: English log, Russian screen, a class " .. table.concat(bad, ","))
-check(i18n.SAY_CLASS.down_you == "game" and i18n.SAY_CLASS.down_up_by == "game", "notices are the game's (class game)")
+check(#bad == 0, "every notice: English log, Russian screen " .. table.concat(bad, ","))
 check(i18n.STR.ru.wa_down_cap and i18n.STR.en.wa_down_cap and i18n.STR.ru.pl_state_down == "ранен" and i18n.STR.en.pl_state_down == "down",
     "World tab caption, F7 state RU / EN")
 check(i18n.STR.ru.down_bar_bleed and i18n.STR.en.down_bar_giveup, "bar captions RU / EN")
@@ -489,12 +488,12 @@ check(D.rescuers("host") == 2 and D.rescuers("Ann_PC") == 2, "rescuers besides o
 clear_all()
 connect({ o_pc, { downcap = false } })
 tick(4)
-check(not cand_has(host_pawn) and not cand_has(o_pawn), "host + an older client: nobody goes down")
+check(not cand_has(host_pawn) and not cand_has(o_pawn), "host + a client without DOWNCAP: nobody goes down")
 hit(host_pawn, 150, NONE, NONE)
 check(host_pawn["PlayerDead?"] == true, "... the host dies as usual")
 clear_all()
 connect({ a_pc }, { o_pc, { downcap = false } })
-check(sent_of("DOWN", "Old_PC")[1] == nil, "an older client gets no DOWN")
+check(sent_of("DOWN", "Old_PC")[1] == nil, "a client without DOWNCAP gets no DOWN")
 a_pawn["PlayerDead?"] = true
 S.remote["Ann_PC"].dead = true
 tick(4)
@@ -1094,13 +1093,14 @@ D.restore_later("Ann_PC", a_pawn, 40, 3, "Ann")
 tick(16)
 check(H.downs["Ann_PC"] == nil and a_pawn.MedicalComponent.Health == 10, "rule off at its return: stands with 10")
 cfg.set("down_enabled", true)
--- an older mod at its return
+-- never ready at its return: stands after RESTORE_MAX_S
 clear_all()
-connect({ a_pc, { downcap = false } }, { b_pc })
+connect({ a_pc }, { b_pc })
+S.remote["Ann_PC"].down_ready = false
 a_pawn.MedicalComponent.Health = 1
 D.restore_later("Ann_PC", a_pawn, 40, 30, "Ann")
-tick(4 * 22)
-check(H.downs["Ann_PC"] == nil and a_pawn.MedicalComponent.Health == 25, "an older mod at its return: stands (25)")
+tick(4 * 122)
+check(H.downs["Ann_PC"] == nil and a_pawn.MedicalComponent.Health == 25, "never ready at its return: stands (25)")
 -- nobody can help at its return: dies the game's way, after its inventory
 clear_all()
 connect({ a_pc })
@@ -1559,69 +1559,6 @@ if okp then
 end
 package.loaded["sdc_players"] = {}
 
--- ================================================================ 15b
-say("== 15b. debug commands: their delayed calls take fresh objects")
-do
-    package.loaded["sdc_session"] = package.loaded["sdc_session"] or { state = S, roster = function() return {} end }
-    local CMDS = {}
-    D.register_commands(function(name, _, fn) CMDS[name] = fn end)
-    local function run(...) CMDS.sdcoop_down({ ... }, function() end) end
-    clear_all()
-    connect({ a_pc }, { b_pc })
-    tick(1)
-    local c0 = CRASHES
-    -- pause: the menu of 3 s ago closed and collected, another one open now
-    local function menu(name)
-        local m = obj("PauseScreen_C", name, { kids = { Save = { vis = "v" }, QuickSave = { vis = "v" }, Suicide = { vis = "v" } } })
-        m.IsInViewport = function() return true end
-        m.restored = 0
-        m.RemoveSaveAndSuicideButton = function(self) self.restored = self.restored + 1 end
-        return m
-    end
-    local old_m, new_m = menu("OldPause"), menu("NewPause")
-    W.find["PauseScreen_C"] = { old_m }
-    DELAYED = {}
-    run("pause")
-    check(old_m.kids.Save.vis == "hidden" and #DELAYED == 1, "sdcoop_down pause: hidden now, put back in 3 s")
-    old_m._gone = true
-    old_m.RemoveSaveAndSuicideButton = function() CRASHES = CRASHES + 1 end
-    W.find["PauseScreen_C"] = { old_m, new_m }
-    DELAYED[1]()
-    check(CRASHES == c0 and new_m.restored == 1, "... 3 s later: the menu open then, never the old object")
-    W.find["PauseScreen_C"] = nil
-    -- freeze: the controller looked up again after 0.5 s
-    local old_pc = W.me_pc
-    DELAYED = {}
-    run("freeze", "on")
-    local _, fresh_pc = player("Fresh", 290, 0, 0, false)
-    W.me_pc = fresh_pc
-    local old_ign = old_pc.IsMoveInputIgnored
-    old_pc.IsMoveInputIgnored = function() CRASHES = CRASHES + 1 return false end
-    DELAYED[1]()
-    check(CRASHES == c0, "sdcoop_down freeze: 0.5 s later the controller of that moment, not the old one")
-    old_pc.IsMoveInputIgnored = old_ign
-    W.me_pc = old_pc
-    fresh_pc.Pawn._gone = true
-    DELAYED = {}
-    run("freeze", "off")
-    -- prompt game: the HUD looked up again after 3 s
-    local shown, real_show = {}, HUD.ShowInteractWidget
-    HUD.ShowInteractWidget = function(_, on) shown[#shown + 1] = on end
-    DELAYED = {}
-    run("prompt", "game")
-    check(shown[1] == true and #DELAYED == 1, "sdcoop_down prompt game: shown, closed in 3 s")
-    local HUD2 = obj("HUD_Game_C", "HUD2")
-    HUD2.ShowInteractWidget = function(_, on) shown[#shown + 1] = "new:" .. tostring(on) end
-    local real_gethud = host_pc.GetHUD
-    host_pc.GetHUD = function() return HUD2 end
-    HUD.ShowInteractWidget = function() CRASHES = CRASHES + 1 end
-    DELAYED[1]()
-    check(CRASHES == c0 and shown[#shown] == "new:false", "... 3 s later: the HUD of that moment, not the old one")
-    host_pc.GetHUD = real_gethud
-    HUD.ShowInteractWidget = real_show
-    DELAYED = {}
-end
-
 -- ================================================================ 16
 say("== 16. sources")
 local function src(f)
@@ -1634,8 +1571,8 @@ end
 local main = src("main.lua")
 check(main:find('require("sdc_down")', 1, true) and main:find("down.install(session.state)", 1, true)
     and main:find('ue.every("down", 250, down.tick)', 1, true) and main:find("down.frame_wanted()", 1, true)
-    and main:find("down.register_commands(add)", 1, true) and main:find("session.world_reset_hooks.down", 1, true),
-    "main.lua: install, tick, frame, commands, world reset")
+    and main:find("session.world_reset_hooks.down", 1, true),
+    "main.lua: install, tick, frame, world reset")
 check(main:find('require("sdc_ffire")', 1, true) < main:find('require("sdc_down")', 1, true), "main.lua: after sdc_ffire")
 local net = src("sdc_net.lua")
 check(net:find('"DOWN", "DOWNCAP", "REVIVE", "GIVEUP", "DOWNQ"', 1, true) and net:find("DOWN = true", 1, true), "sdc_net: NOW and FREQUENT")
@@ -1654,7 +1591,7 @@ check(src("sdc_savecheck.lua"):find("M.someone_down()", 1, true), "sdc_savecheck
 local ps = src("sdc_persist.lua")
 check(ps:find("v.down_left, v.down_h0", 1, true) and ps:find("dn.restore_later, r.key", 1, true), "sdc_persist: record and restore")
 check(src("sdc_session.lua"):find('state = "down"', 1, true) and src("sdc_session.lua"):find("dn.downcap_level(key)", 1, true),
-    "sdc_session: F7 down, game for older clients")
+    "sdc_session: F7 down, the client's knockdown cap in the list")
 check(keybinds == 0 and not src("sdc_down.lua"):find("RegisterKeyBind", 1, true) and not src("sdc_down_pose.lua"):find("RegisterKeyBind", 1, true),
     "no RegisterKeyBind (keys read on the game thread)")
 check(CRASHES == 0, "no null-object call anywhere in the run")

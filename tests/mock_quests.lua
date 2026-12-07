@@ -160,9 +160,6 @@ local POWER_TASK = "/Game/Quests/Tasks/Quest_Task_PowerOnGenerator.Quest_Task_Po
 local SAFEZONE = "/Game/Quests/Quests/Random/Quest_TheSafeZone.Quest_TheSafeZone_C"
 local LAPTOP = "/Game/Inventory/Items/DataAssets/Quest/DA_MilitaryIntelLaptop.DA_MilitaryIntelLaptop"
 local MARKER = "/Game/Quests/Blueprints/Objects/BP_QuestMarker.BP_QuestMarker_C"
-local NC_BEGINQ = "/Script/Narrative.NarrativeComponent:BeginQuest"
-local NC_FORGETQ = "/Script/Narrative.NarrativeComponent:ForgetQuest"
-local NC_ONREP = "/Script/Narrative.NarrativeComponent:OnRep_PendingUpdateList"
 
 local function new_world(is_server)
     W = { objects = {}, paths = {}, hooks = {}, out = {}, cndt = {} }
@@ -199,8 +196,7 @@ local function new_world(is_server)
     class_asset(MARKER, "BP_QuestMarker_C")
     for _, p in ipairs({ GNC, BEGIN, CBEGIN, CEXIT, SPAWN, CNDT, TEVENT, JIG .. ":Handle Comp to Comp Move",
             JIG .. ":CheckVendorAmountOfMoney", WANDERER .. ":OnExecuteInteractEnded", GIVER_SERVER,
-            SPAWN_MARKER, SPAWN_MARKER_OBJ, REMOVE_MARKER, REWARD_XP, CRATE_OPEN, JOURNAL .. ":Show Quest", JOURNAL .. ":ForgetQuest",
-            NC_BEGINQ, NC_FORGETQ, NC_ONREP }) do
+            SPAWN_MARKER, SPAWN_MARKER_OBJ, REMOVE_MARKER, REWARD_XP, CRATE_OPEN, JOURNAL .. ":Show Quest", JOURNAL .. ":ForgetQuest" }) do
         fn_obj(p)
     end
     W.interact = asset("NarrativeDataTask", INTERACT_TASK)
@@ -287,8 +283,6 @@ local function fresh_modules(values)
     }
     local cfg = require("sdc_config")
     cfg.values = values or {}
-    -- the log-only quest hooks (BeginQuest, PendingUpdateList) need debug_probes
-    require("sdc_log").probes_enabled = true
     local quests = require("sdc_quests")
     return quests, require("sdc_dialogue"), require("sdc_net")
 end
@@ -306,7 +300,7 @@ ctx_map[rpawn] = { pc = rpc, pawn = rpawn }
 ctx_map[rpc] = { pc = rpc, pawn = rpawn }
 local S = { role = "host", remote_pcs = { rpc } }
 dlg.init(S); quests.init(S)
-dlg.install(); quests.install()
+dlg.install()
 dlg.register_handlers(); quests.register_handlers()
 dlg.host_tick(1000); quests.host_tick(1000)
 check(W.hooks[GIVER_SERVER] ~= nil, "host: quest giver OnServerExecuteInteract hook registered")
@@ -390,8 +384,6 @@ advance(11)
 quests.host_tick(1011)
 local bq = rcomp._calls[#rcomp._calls]
 check(bq[1] == "BeginQuest" and bq[2] == W.lab_quest, "host: the area's quest begun on the client's own log")
-fire(NC_BEGINQ, param(rcomp), param(W.lab_quest), param("None"))
-check(logged("quests: host: BeginQuest Quest_Dungeon_LaboratoryBunker_C on a client's component") ~= nil, "host: BeginQuest logged with whose component")
 local nbq = n_called(rcomp, "BeginQuest")
 quests.host_tick(1012)
 check(n_called(rcomp, "BeginQuest") == nbq, "host: not begun twice")
@@ -520,7 +512,7 @@ quests, dlg, net = fresh_modules()
 local cpc, cpawn, ccomp = make_pc(true, { X = 0, Y = 0, Z = 0 })
 S = { role = "client", remote_pcs = {} }
 dlg.init(S); quests.init(S)
-dlg.install(); quests.install()
+dlg.install()
 dlg.register_handlers(); quests.register_handlers()
 dlg.client_tick(2000, cpc, cpawn); quests.client_tick(2000, cpc, cpawn)
 local function deliver(msg)
@@ -571,14 +563,6 @@ check(#qq == 1 and qq[1].f[3] == "forget" and qq[1].f[4] == "/Game/Quests/Quests
     "client: journal forget -> QQ with the quest class")
 deliver("SDC1|QN|pinned")
 check(logged("Quest pinned to your map") ~= nil, "client: QN pinned shown")
-ccomp._p.PendingUpdateList = tarray({ { UpdateType = 2, QuestClass = W.bounties[1], Payload = "" },
-    { UpdateType = 6, QuestClass = W.bounties[1], Payload = "Kill Bandits" } })
-fire(NC_ONREP, param(ccomp))
-check(logged("from the host, on this player's own quest log: quest begun Quest_Bounty_1_C") ~= nil
-    and logged("task progress Quest_Bounty_1_C (Kill Bandits)") ~= nil, "client: the host's quest updates logged as they replicate")
-local nlog = #LOG
-fire(NC_ONREP, param(ccomp))
-check(#LOG == nlog, "client: the same updates again: not logged twice")
 
 -- ============================================================== host, group design
 quiet_print("== host (group design)")
@@ -592,7 +576,7 @@ ctx_map[rpawn] = { pc = rpc, pawn = rpawn }
 ctx_map[rpc] = { pc = rpc, pawn = rpawn }
 S = { role = "host", remote_pcs = { rpc } }
 dlg.init(S); quests.init(S)
-dlg.install(); quests.install()
+dlg.install()
 dlg.register_handlers(); quests.register_handlers()
 dlg.host_tick(3000); quests.host_tick(3000)
 local gx = new({ "Quest_Event_RewardPlayerXP_C" }, "Event_RewardPlayerXP", { Amount = 300 })

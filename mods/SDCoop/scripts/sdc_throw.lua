@@ -122,7 +122,7 @@ local cfg = require("sdc_config")
 local net = require("sdc_net")
 local ctx = require("sdc_ctx")
 local appearance = require("sdc_appearance")   -- player_id
-local consume = require("sdc_consume")         -- shared helpers (param)
+local util = require("sdc_util")
 
 local M = {
     stats = {
@@ -256,7 +256,7 @@ local function num(v)
     return n
 end
 
-local get = consume.param
+local get = util.param
 
 local function vec(v)
     if v == nil then return nil end
@@ -297,10 +297,7 @@ local function parse_rot(s)
     return { Pitch = p, Yaw = y, Roll = r }
 end
 
-local function dist(a, b)
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return math.sqrt(dx * dx + dy * dy + dz * dz)
-end
+local dist = util.dist
 
 local function len(v) return math.sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z) end
 

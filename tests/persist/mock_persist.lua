@@ -387,7 +387,6 @@ check(bob.pc._p.Pawn == nil, "first character waits for the id (gate)")
 deliver("PSID", { "76561190000000001", "00112233445566778899", "Bob" }, bob.pc)
 local fr = last("PSFRESH")
 check(fr and fr.to == bob.pc, "PSFRESH sent (no record)")
-check(fr and fr.args[3] == "tree", "PSFRESH says the host reads the skills from PSPROG (\"tree\")")
 local gen = fr.args[1]
 advance(3)
 host_tick()
@@ -506,7 +505,6 @@ check(set and set.args[2]:find("L.CurrentLevel=4", 1, true) and set.args[3] == "
 -- replaces the character's, hooks in or not: an item the game gave the new
 -- character anyway stayed on the client's screen, 0.8.1)
 check(set and set.args[5]:find("inv", 1, true) and set.args[5]:find("clear", 1, true), "inventory flag + UI clear (the saved inventory replaces the character's)")
-check(set and set.args[5]:find("tree", 1, true) ~= nil, "flag \"tree\": the host reads the skills from PSPROG")
 local gen2 = set.args[1]
 advance(3)
 host_tick()
@@ -1293,7 +1291,7 @@ host_tick()
 
 end)()
 
-print("16. client: the host reads the skills from PSPROG only when it says so (PSFRESH / PSSET \"tree\")")
+print("16. client: PSPROG carries the skills once a report with the list went out")
 ;(function()
 local function client_view(id)
     S.role = "client"; S.client = { id = id }; S.remote = {}
@@ -1310,31 +1308,19 @@ local function count_kind(kind) local k = 0; for _, m in ipairs(sent) do if m.ki
 local function client_run(s)
     for _ = 1, s do advance(1); loops.progress(); loops.persist(); loops.skilltree(); run_delayed() end
 end
--- an older host: PSFRESH with two fields - it still needs SKTREE
-local opc = client_view(21)
-loops.persist()
-deliver("PSFRESH", { "gOld", "1" })
-client_run(8)
-local op = last("PSPROG")
-check(op and op.args[1] == "gOld" and op.args[3] ~= "?", "(old host: the record is applied, PSPROG with the skill list went out)")
-check(persist.carries_tree() == false, "an older host (no \"tree\" in PSFRESH): the skills are NOT taken as carried by PSPROG")
-local sk0 = count_kind("SKTREE")
-opc._unlocked.Skill_Parkour = true
-client_run(4)
-check(count_kind("SKTREE") > sk0, "an older host: a skill change still goes out as SKTREE")
--- a newer host: PSFRESH "tree"; the skill list unreadable for a while ("?") does not count as carried
+-- the skill list unreadable for a while ("?") does not count as carried
 local npc = client_view(22)
 loops.persist()
 local real_tech = npc._p.TechTreeComponent
 npc._p.TechTreeComponent = nil
-deliver("PSFRESH", { "gNew", "1", "tree" })
+deliver("PSFRESH", { "gNew", "1" })
 client_run(8)
 local np = last("PSPROG")
-check(np and np.args[1] == "gNew" and np.args[3] == "?", "(new host: a PSPROG went out without a skill list: \"?\")")
+check(np and np.args[1] == "gNew" and np.args[3] == "?", "(a PSPROG went out without a skill list: \"?\")")
 check(persist.carries_tree() == false, "a PSPROG without the skill list (\"?\"): not carried yet")
 npc._p.TechTreeComponent = real_tech
 client_run(5)
-check(persist.carries_tree() == true, "a newer host (\"tree\"): once a PSPROG with the list went out, it carries the skills")
+check(persist.carries_tree() == true, "once a PSPROG with the list went out, it carries the skills")
 S.role = "host"; S.client = nil; S.remote = {}
 registry["PlayerController"] = { host_pc }
 ue.forget_world()

@@ -388,15 +388,21 @@ end
 -- in a new area, froze the client for good (client_12.log 15:26:37, a new
 -- zombie group, AIAPP every 0.5 s). The copies' own async loads bring the
 -- zombie meshes / materials in soon; a missing part is retried (RETRY_S).
+-- (the class a part is looked up among: a miss costs nothing then, ue.find_object)
+local PART_CLASS = {
+    SkeletalMesh = "/Script/Engine.SkeletalMesh", Material = "/Script/Engine.MaterialInterface",
+    BlendSpace = "/Script/Engine.BlendSpace", Niagara = "/Script/Niagara.NiagaraSystem",
+    ParticleSystem = "/Script/Engine.ParticleSystem",
+}
 local function asset(path, class_part)
     if type(path) ~= "string" or path:sub(1, 6) ~= "/Game/" then return nil end
-    local a = ue.find_object(path)
+    local a = ue.find_object(path, class_part and PART_CLASS[class_part])
     if a and class_part and not ue.class_name(a):find(class_part, 1, true) then return nil end
     return a
 end
 
 -- A retry re-runs the whole apply (~18 ms); do it only when one of the
--- missing assets is in memory now (find_object, cheap), else back off.
+-- missing assets is in memory now (find_object with its class), else back off.
 local function missing_ready(snap, parts)
     if not snap then return false end
     for p in tostring(parts):gmatch("[^,]+") do

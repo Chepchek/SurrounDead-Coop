@@ -107,6 +107,25 @@ local i18n = require("sdc_i18n")
 local admin = require("sdc_admin")
 local S = { role = "host", remote = {}, remote_pcs = {} }
 admin.install(S)
+-- every player has its own key, as its mod shows it right before the id
+local function key_of(who)
+    local h = 5381
+    for i = 1, #who do h = (h * 33 + who:byte(i)) % 0x7fffffff end
+    return string.format("%032x", h)
+end
+local early = admin.on_early_id
+admin.on_early_id = function(r, name, sid)
+    r.client_key = r.client_key or key_of(tostring(sid or name):lower())
+    return early(r, name, sid)
+end
+-- friends the host let in before: their keys are on file
+local function known(...)
+    local parts = {}
+    for _, who in ipairs({ ... }) do
+        parts[#parts + 1] = (who:match("^%d+$") and who or ("n:" .. who)) .. "=" .. key_of(who)
+    end
+    cfg.set("player_keys", table.concat(parts, ";"))
+end
 check(players.access_gate == admin.access_gate, "the access gate is put into sdc_players")
 check(handlers.KICK and handlers.ACCESS and handlers.RULES, "KICK / ACCESS / RULES handlers")
 
@@ -148,10 +167,9 @@ local new_keys = { "admin_unbanned_one", "access_ask", "access_allowed", "access
 local bad = {}
 for _, k in ipairs(new_keys) do
     local t = log.TEXT[k]
-    if not (t and t[1] and t[2] and not t[1]:find("[\208\209]") and t[2]:find("[\208\209]")
-        and i18n.SAY_CLASS[k] == "game") then bad[#bad + 1] = k end
+    if not (t and t[1] and t[2] and not t[1]:find("[\208\209]") and t[2]:find("[\208\209]")) then bad[#bad + 1] = k end
 end
-check(#bad == 0, "new notices: English log, Russian screen, class game: " .. table.concat(bad, ","))
+check(#bad == 0, "new notices: English log, Russian screen: " .. table.concat(bad, ","))
 check(log.ascii("a → b") == "a -> b", "the log writes → as ->")
 
 print("open (the default): as before")
@@ -170,6 +188,7 @@ print("list: only players on allowed_players")
 reset_world()
 cfg.set("join_access", "list")
 cfg.set("allowed_players", "76561190000000002:Bob;Carl")
+known("76561190000000002", "carl")
 local b = join("bpc")
 check(admin.on_early_id(b, "Bobby", "76561190000000002") == false, "on the list by SteamID (another name): in")
 local c = join("cpc")
@@ -301,12 +320,13 @@ check(admin.on_early_id(join("q3"), "Q3", nil) == true and last_of("KICK", "q3")
 check(admin.allow("q1") == true and q1.access == "ok", "the waiting one can always be let in (its place was kept)")
 cfg.set("max_players", 0)
 
-print("the hello as the fallback (no early id: an older mod, persist_early_id off)")
+print("the hello as the fallback (no early id: persist_early_id off)")
 reset_world()
 cfg.set("join_access", "list")
 cfg.set("allowed_players", "76561190000000002:Bob")
 local r1 = join("r1pc")
 r1.hello, r1.name, r1.spawned_once = true, "Bob", true      -- its character came after 25 s
+r1.client_key = key_of("76561190000000002")                 -- (IDKEY came, the early id not yet)
 sent = {}
 check(admin.on_hello(r1) == false and r1.access == nil and r1.access_hello_at == NOW,
     "a hello before its SteamID: not decided yet (an entry may need it)")
@@ -329,6 +349,7 @@ admin.on_early_id(r3, "Ray", "76561190000000003")   -- its early id came first (
 check(r3.access == "refused", "list: refused at its id")
 local r4 = join("r4pc")
 r4.hello, r4.name, r4.spawned_once = true, "Bob", true
+r4.client_key = key_of("76561190000000002")
 SIDS.r4pc = "76561190000000002"
 check(admin.on_hello(r4) == false and r4.access == "ok", "a hello with its SteamID known: decided at once")
 cfg.set("join_access", "approve")
@@ -464,10 +485,13 @@ check(admin.invited("Kate", "76561190000000033") == true and cfg.get("allowed_pl
 check(admin.invited("Kate", "76561190000000033") == true and cfg.get("allowed_players") == "76561190000000033:Kate",
     "invited again: no second entry")
 check(admin.invited("X", "123") == false and admin.invited("X", nil) == false, "not a SteamID: nothing")
-check(log.tr("access_invited", "Kate") == "Приглашение через Steam отправлено: Kate (в списке допущенных)."
-    and i18n.SAY_CLASS.access_invited == "game", "its notice: Russian on screen, the game's notification")
+check(log.tr("access_invited", "Kate") == "Приглашение через Steam отправлено: Kate (в списке допущенных).",
+    "its notice: Russian on screen")
 cfg.set("join_access", "list")
-check(admin.on_early_id(join("katepc"), "Kate", "76561190000000033") == false, "invite only: the invited friend gets in")
+package.loaded["sdc_steamlink"] = { peer_ping = function(s) return s == "76561190000000033" and 40 or nil end }
+check(admin.on_early_id(join("katepc"), "Kate", "76561190000000033") == false,
+    "invite only: the invited friend, come through Steam, gets in")
+package.loaded["sdc_steamlink"] = nil
 cfg.set("join_access", "open")
 cfg.set("allowed_players", "")
 

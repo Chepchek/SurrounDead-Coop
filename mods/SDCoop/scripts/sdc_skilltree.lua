@@ -44,14 +44,12 @@
 --   * one report, not two (2026-11-13, backlog 9.4): the client's
 --     progression report (sdc_persist PSPROG, every 3 s check, checked against
 --     the record's generation) carries the same skill list. The host takes it
---     from there too (M.report, "PSPROG"), and says so in its answer to the
---     player's id (sdc_persist: PSSET flag / PSFRESH field "tree"). Once such a
---     report went out for the current record (sdc_persist.carries_tree), the
---     client neither polls its tree here nor sends SKTREE; a change here
---     (M.relock / M.unlock) asks for the next report at once
---     (sdc_persist.prog_soon). SKTREE stays for the time before the record
---     is applied (a new connection, a 2nd verdict after the host loaded a
---     save) and for a host without that flag (an older mod).
+--     from there too (M.report, "PSPROG"). Once such a report went out for
+--     the current record (sdc_persist.carries_tree), the client neither polls
+--     its tree here nor sends SKTREE; a change here (M.relock / M.unlock)
+--     asks for the next report at once (sdc_persist.prog_soon). SKTREE stays
+--     for the time before the record is applied (a new connection, a 2nd
+--     verdict after the host loaded a save).
 
 local log = require("sdc_log")
 local ue = require("sdc_ue")

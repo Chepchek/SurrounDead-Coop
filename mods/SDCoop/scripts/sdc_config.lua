@@ -22,7 +22,6 @@ local SCHEMA = {
     { "auto_host_map",    "string", "/Game/Levels/LongdownValley", "Карта для auto_host и команды sdcoop_server" },
     { "no_pause",         "bool",   true,        "Не ставить мир на паузу, пока подключены другие игроки" },
     { "sync_env",         "bool",   true,        "Синхронизировать время суток и погоду с хостом" },
-    { "sync_weather_overrides", "bool", true,    "Клиент: погода хоста приходит раз в 5 с и записывается в каналы погоды вручную (так погода у клиента точно как у хоста, но меняется шагами). Выкл = проверка родной случайной погоды игры: плавные переходы, а в UE4SS.log раз в минуту строка «native weather check» со сравнением погоды хоста и вашей; если погода расходится с хостом — включите обратно" },
     { "unload_menu_level", "bool",  true,        "Клиент: выгружать свою сцену главного меню в игре (её небо и погода рисовались поверх мира хоста: вечный день, снег)" },
     { "block_menu_level", "bool",   true,        "Клиент: не загружать свою сцену главного меню при подключении (её небо и погода рисовались поверх мира хоста; «Выйти в меню» на экране смерти отключает от хоста)" },
     { "respawn_native",   "bool",   true,        "Клиент: возрождение кнопками самой игры (её «сохранять инвентарь» по сложности, статистика смерти); выкл = кнопки мода" },
@@ -61,7 +60,6 @@ local SCHEMA = {
     { "ai_player_scaling", "bool",  true,        "Хост: больше зомби, когда игроков несколько: группа спавнера зомби (и собак), которая появляется, когда игрок подходит к нему, больше на ai_player_scaling_pct % за каждого следующего живого игрока в радиусе срабатывания спавнера (обычно 140 м), но не больше ai_player_scaling_cap_pct % от обычной; настройки сложности игры не меняются" },
     { "ai_player_scaling_pct", "int", 35,        "На сколько процентов больше зомби в группе спавнера за каждого следующего игрока рядом (ai_player_scaling)" },
     { "ai_player_scaling_cap_pct", "int", 200,   "Предел размера группы спавнера при ai_player_scaling, в процентах от обычного (200 = не больше чем вдвое)" },
-    { "ai_client_optimizer_guard", "bool", false, "Проверка, клиент: пока персонаж клиента мёртв, оптимизатор ИИ игры у клиента не трогает копии зомби и животных хоста (раньше через несколько секунд после смерти он «убирал» все копии вокруг); когда появляется новый персонаж, копии снова под оптимизатором. В лог пишется, когда это срабатывает и когда оптимизатор клиента всё же убирает копию хоста. Выключено, пока не проверено в игре" },
     { "ai_client_far_movement", "bool", true, "Клиент: дальние зомби хоста (122–150 м) двигаются плавно: оптимизатор ИИ игры у клиента больше не выключает им движение (раньше они могли двигаться рывками, «телепортироваться»). Нужна проверка в игре" },
     { "ai_host_cap",      "bool",   true,        "Хост: общий предел живых зомби в мире. Предел гибкий и зависит от того, сколько игроков в мире: пока игроков не больше четырёх — ai_host_cap_zombies, за каждого игрока сверх четырёх — ещё ai_host_cap_per_player, но не больше ai_host_cap_max. По умолчанию: 2–4 игрока — 250 зомби (как раньше), 5 — 275, 6 и больше — 300. Когда живых зомби столько, спавнеры зомби откладывают следующие группы, пока зомби не станет меньше 90 % предела и рядом со спавнером не окажется игрок; отложенные группы не теряются. Предел мягкий: первый зомби новой группы и одиночные возрождения появляются и сверх него. Нужен, когда 3–4 игрока в разных концах карты" },
     { "ai_host_cap_zombies", "int", 250,         "Хост: предел живых зомби в мире, пока игроков не больше четырёх (ai_host_cap); не меньше 40" },
@@ -92,7 +90,6 @@ local SCHEMA = {
     { "relay_sounds",     "string", "S_EmptyFire_Cue", "Звуки, которые игра играет только у самого игрока (через ';'): их слышат и остальные. Щелчок пустого оружия" },
     { "whistle_sync",     "bool",   true,        "Свист (отвлечение) слышат другие игроки; свист клиента отвлекает зомби. Навык проверяет только тот, кто свистит" },
     { "shot_sounds",      "bool",   true,        "Звук чужих выстрелов: звук оружия (из его BP_WeaponsPickupComponent) там, где пришёл MC_WeaponEffects; хост пересылает дальние выстрелы (120–350 м)" },
-    { "mirror_sounds",    "bool",   false,       "Запасной путь: хост пересылает клиентам звуки предметов игроков сообщением SND" },
     { "sound_range_guard", "bool", true, "Звуки другого игрока, у которых в игре нет затухания с расстоянием (фонарик, еда и питьё, шприц, досылание патронов, выстрел и перезарядка арбалета, выстрел ракетницы, револьвер с глушителем), слышны только рядом с ним — с затуханием, которое игра даёт таким же звукам; раньше их было слышно по всей карте" },
     { "melee_client_hits", "bool",  true,        "Обычный удар холодным оружием клиента: попадание определяет сам клиент, урон наносит хост игровыми HitBody/HitHead (на хосте копия удара по движущимся зомби промахивалась)" },
     { "reload_loop_fix",  "bool",   true,        "Перезарядка по одному патрону (охотничья винтовка, Мосин, дробовики, Winchester, револьвер, гранатомёт): когда игрок закончил перезарядку, у других игроков его анимация тоже останавливается (раньше крутилась бесконечно)" },
@@ -137,6 +134,9 @@ local SCHEMA = {
     { "join_password",    "string", "",          "Хост: пароль для входа при join_access = password; задаётся на вкладке «Мир». Верный пароль добавляет игрока в allowed_players. Хранится здесь открытым текстом — не используйте пароль от Steam, почты и т.п." },
     { "allowed_players",  "string", "",          "Хост: список допущенных игроков через ';' — SteamID (можно с именем: SteamID:Имя) или имя. «Пустить» на вкладке «Мир» добавляет игрока сюда" },
     { "max_players",      "int",    0,           "Хост: сколько игроков может быть в мире одновременно, считая вас; 0 = без ограничения. В заполненный мир новых игроков не пускают" },
+    { "host_id",          "string", "",          "Хост: случайный номер вашего хоста, по нему клиент выбирает свой ключ (создаётся сам; файл keys.ini)" },
+    { "player_keys",      "string", "",          "Хост: ключи известных вам игроков — <SteamID или n:имя>=<ключ>,...;... Пишет мод: по ним тот, кто назвался чужим SteamID или именем, не пройдёт за своего. Чтобы мод запомнил игрока заново, удалите его запись (файл keys.ini)" },
+    { "host_keys",        "string", "",          "Клиент: ваши ключи для хостов (пишет мод; не пересылайте их никому). Без прежнего ключа хост увидит вас как незнакомца и попросит подтверждения (файл keys.ini)" },
     { "players_hud",      "bool",   true,        "Таблица игроков в правом верхнем углу во время игры: кто в мире и пинг (хост видит пинг каждого клиента, клиент — свой пинг до хоста). Показать и скрыть — клавишей players_hud_key (F8)" },
     { "players_hud_key",  "string", "F8",        "Клавиша, которая показывает и скрывает таблицу игроков (имя из таблицы Key UE4SS)" },
     { "chat",             "bool",   true,        "Текстовый чат в кооперативе: Enter открывает строку внизу слева, Enter отправляет, Esc закрывает. Выкл. = вы не видите сообщений и не можете писать; хост при этом всё равно пересылает сообщения остальным" },
@@ -228,15 +228,13 @@ local SCHEMA = {
     { "partial_bunch_limit", "int", 1048576,  "Хост и клиент: предел размера одного надёжного сетевого сообщения, байт (net.MaxConstructedPartialBunchSizeBytes; в движке 65536). Инвентарь игрока игра шлёт ему одним сообщением; при сотнях контейнеров оно не доходило, и экран инвентаря оставался пустым. Ставится при входе у каждого, у кого стоит мод, и никогда не снижается. 0 = как в движке" },
     { "ai_net_rate",      "int",    30,          "Хост: сколько раз в секунду зомби и другие ИИ отправляются клиентам (в игре 100). Меньше — меньше нагрузка на хост и сеть; движение у клиента сглаживается. 0 = как в игре" },
     { "net_send_budget",  "bool",   true,        "Сообщения мода каждому игроку (и клиента — хосту) идут не лавиной: до 48 сообщений сразу, дальше не больше 24 в секунду, лишние ждут в очереди по порядку; движение, бой, машины и вход в игру — без очереди. Пока от другой стороны ничего не приходит (её игра стоит), очередь ждёт. Без этого 2569 сообщений за 4 с выкинули клиента из игры" },
-    { "lua_gc",           "string", "incremental", "Отладка: режим сборщика мусора Lua — incremental (по шагам, по умолчанию), generational (по поколениям, в замерах не лучше) или paced (ЭКСПЕРИМЕНТАЛЬНЫЙ: уборка шагами в каждом кадре; в замере в игре шаги доходили до 26-50 мс, а память мода росла на десятки МБ — не включать без нужды)" },
+    { "lua_gc",           "string", "incremental", "Отладка: режим сборщика мусора Lua — incremental (по шагам, по умолчанию) или generational (по поколениям, в замерах не лучше)" },
     { "lua_gc_pause",     "int",    150,         "Сборщик мусора Lua (режим incremental): новый цикл сборки начинается, когда память Lua дорастает до N% от живых данных. В Lua 200; при 150 пик памяти мода примерно вдвое меньше. 0 = как в Lua" },
     { "lua_gc_stepmul",   "int",    200,         "Сборщик мусора Lua (режим incremental): скорость сборки относительно выделения памяти, %. В Lua 100; при 200 цикл заканчивается вдвое быстрее. 0 = как в Lua" },
     { "log_flush_ms",     "int",    1000,        "Лог: если запись строки в UE4SS.log хоть раз задержала игру (100 мс и больше — медленный диск или антивирус; у клиента такие записи останавливали игру на 2–9 с), дальше строки пишутся пачками не чаще раза в N мс. 0 = всегда каждую строку сразу" },
     { "log_batch_always", "bool",   false,       "Лог: писать UE4SS.log пачками (раз в log_flush_ms) с самого запуска, не дожидаясь первой медленной записи. При вылете игры пропадут последние строки лога (не больше log_flush_ms)" },
     { "perf_report",      "int",    60,          "Отладка: раз в N секунд писать в лог [PERF] — FPS и сколько времени игры занимают самые тяжёлые перехваты и задачи мода; 0 = выкл" },
-    { "perf_bench_no_bp_hooks", "bool", false,   "Отладка, только одиночная игра: мод не ставит ни одного перехвата Blueprint-функций (UE4SS тогда не проверяет каждый вызов Blueprint). Для замера sdcoop_bench: прогон с этой настройкой и без неё показывает, сколько стоит проверка UE4SS. Кооператив в этом режиме НЕ работает; действует после перезапуска игры" },
     { "debug_net",        "bool",   false,       "Отладка: писать в лог каждое сетевое сообщение мода (их десятки в секунду; без этого частые сообщения не пишутся)" },
-    { "debug_probes",     "bool",   false,       "Отладка: тяжёлые датчики движения (перехват функций перемещения и репликации каждый кадр) — сильно нагружают игру; только для поиска рывков движения" },
 }
 
 local SPEC = {}
@@ -305,47 +303,92 @@ end
 
 local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 
-function M.load(path)
-    M.path = path
-    for _, s in ipairs(SCHEMA) do M.values[s[1]] = s[3] end
+-- The player keys (sdc_admin) live in their own file, keys.ini beside
+-- config.ini: the release archive carries a config.ini, so unpacking an update
+-- over the mod would lose them and every friend joining by IP would be a
+-- stranger to the host again. (A settings file by another name holds all.)
+local APART = { host_id = true, player_keys = true, host_keys = true }
+
+function M.keys_path()
+    local dir = M.path and M.path:match("^(.*)config%.ini$")
+    return dir and (dir .. "keys.ini") or nil
+end
+
+local function belongs(key, in_keys_file)
+    if not M.keys_path() then return true end
+    return (APART[key] == true) == in_keys_file
+end
+
+local function read_settings(path, in_keys_file)
     local f = path and io.open(path, "r")
-    if not f then
-        log.info("config: %s not found, writing defaults", tostring(path))
-        M.save()
-        return
-    end
+    if not f then return false end
     for line in f:lines() do
         line = line:gsub("\r$", "")
         if not line:match("^%s*[#;]") then
             local k, v = line:match("^%s*([%w_]+)%s*=%s*(.-)%s*$")
-            if k and SPEC[k] then M.set(k, trim(v)) end
+            if k and SPEC[k] and belongs(k, in_keys_file) then M.set(k, trim(v)) end
         end
     end
     f:close()
+    return true
+end
+
+function M.load(path)
+    M.path = path
+    for _, s in ipairs(SCHEMA) do M.values[s[1]] = s[3] end
+    -- the keys first: writing the defaults below must not empty them
+    read_settings(M.keys_path(), true)
+    if not read_settings(path, false) then
+        log.info("config: %s not found, writing defaults", tostring(path))
+        M.save()
+        return
+    end
     log.debug_enabled = M.get("debug") == true
-    log.probes_enabled = M.get("debug_probes") == true
     log.net_enabled = M.get("debug_net") == true
     log.flush_ms = M.get("log_flush_ms")
     log.batch_always = M.get("log_batch_always") == true
     log.info("config loaded from %s", path)
 end
 
-function M.save()
-    if not M.path then return false end
-    local f, err = io.open(M.path, "w")
+local function write_settings(path, head, in_keys_file)
+    local f, err = io.open(path, "w")
     if not f then
-        log.err("config: cannot write %s: %s", tostring(M.path), tostring(err))
+        log.err("config: cannot write %s: %s", tostring(path), tostring(err))
         return false
     end
-    f:write("# SDCoop settings. Меняются из игрового меню (F7) или вручную при закрытой игре.\n")
+    f:write(head)
     for _, s in ipairs(SCHEMA) do
-        local v = M.values[s[1]]
-        if v == nil then v = s[3] end
-        f:write(string.format("\n# %s\n%s = %s\n", s[4], s[1], tostring(v)))
+        if belongs(s[1], in_keys_file) then
+            local v = M.values[s[1]]
+            if v == nil then v = s[3] end
+            f:write(string.format("\n# %s\n%s = %s\n", s[4], s[1], tostring(v)))
+        end
     end
     f:close()
+    return true
+end
+
+-- keys.ini: written once there is a key to keep, and from then on with the rest.
+local function keys_wanted(path)
+    for k in pairs(APART) do
+        if (M.get(k) or "") ~= "" then return true end
+    end
+    local f = io.open(path, "r")
+    if f then f:close() end
+    return f ~= nil
+end
+
+function M.save()
+    if not M.path then return false end
+    if not write_settings(M.path, "# SDCoop settings. Меняются из игрового меню (F7) или вручную при закрытой игре.\n", false) then
+        return false
+    end
+    local keys = M.keys_path()
+    if keys and keys_wanted(keys)
+        and not write_settings(keys, "# SDCoop: ключи игроков. Пишет мод; никому не пересылайте этот файл.\n", true) then
+        return false
+    end
     log.debug_enabled = M.get("debug") == true
-    log.probes_enabled = M.get("debug_probes") == true
     log.net_enabled = M.get("debug_net") == true
     log.flush_ms = M.get("log_flush_ms")
     log.batch_always = M.get("log_batch_always") == true

@@ -510,7 +510,7 @@ do
     ctruck:Interact_GetInVehicle()
     T = T + 0.1
     run_delayed()
-    deliver("VSEAT", { "driver", "" }, cl_pc)
+    deliver("VSEAT", { "driver", "", "1", "1", "2", "L", "0", "0", "0", "0", "car", "d", "1" }, cl_pc)
     check(me._parent == ctruck and panels() == 1, "H8: seated here with its panel")
     me._parent = nil               -- the host detached it (no exit call here)
     T = T + 2.5

@@ -71,7 +71,6 @@ local FN_CONTINUE = CREATOR_CLASS .. ":BndEvt__CharacterCreatorMenu_ContinueButt
 local FN_BACK = CREATOR_CLASS .. ":BndEvt__BackButton_K2Node_ComponentBoundEvent_13_OnButtonClickedEvent__DelegateSignature"
 local FN_ESCAPE = CREATOR_CLASS .. ":InpActEvt_Escape_K2Node_InputKeyEvent_0"
 
-local NO_REPLY_S = 8        -- host: a player that says nothing this long after its HI (older mod) gets the default character
 local LOOK_COOLDOWN_S = 3   -- host: look changes per player
 local MENU_WAIT_S = 120     -- main menu: how long a held join waits for the main menu to show up
 
@@ -439,7 +438,7 @@ local function apply_direct(pawn, res)
         local mesh = load_object(body_mesh(male and "Male" or "Female", part))
         if ue.valid(comp) and mesh then
             if not pcall(function() comp:SetSkeletalMeshAsset(mesh) end) then
-                pcall(function() comp:SetSkinnedAssetAndUpdate(mesh, true) end)
+                pcall(function() comp:SetSkinnedAssetAndUpdate(mesh, false) end)   -- the pose kept, as the game does
             end
         end
         if ue.valid(comp) and skin then pcall(function() comp:SetMaterial(0, skin) end) end
@@ -511,15 +510,12 @@ local function once(h, tag, msg, ...)
 end
 
 -- sdc_players.host_player_tick: may this player's FIRST character spawn now?
--- A client of this version sends CHAR / CHARNONE as soon as its controller
--- in this world is there; an older one says nothing and gets the default
--- character. A joining game loads the map before its controller in this
--- world can send anything (13.11: ~15 s; the host gave up after 8 s while the
--- client was still loading, spawned the default character, then changed its
--- look): the wait is JOIN_WAIT_S from the connection - as long as sdc_persist
--- waits for the player's id, which the client sends at the same moment as
--- CHAR - or NO_REPLY_S from its first HI (r.hello, sdc_session) when that
--- comes first.
+-- A client sends CHAR / CHARNONE as soon as its controller in this world is
+-- there. A joining game loads the map first (13.11: ~15 s; the host gave up
+-- after 8 s while the client was still loading, spawned the default
+-- character, then changed its look): the wait is JOIN_WAIT_S from the
+-- connection - as long as sdc_persist waits for the player's id, which the
+-- client sends at the same moment as CHAR.
 local JOIN_WAIT_S = 25
 function M.join_gate(r, now)
     if cfg.get("char_create") == false then return true end
@@ -527,14 +523,8 @@ function M.join_gate(r, now)
     h.last_seen = now
     h.first_gate = h.first_gate or now
     if h.state == "char" or h.state == "default" then return true end
-    if r.hello and not h.heard_at then h.heard_at = now end
-    if h.heard_at and now - h.heard_at >= NO_REPLY_S then
-        once(h, "silent", "charcreate: host: no character message from %s in %d s after its HI (older mod?), default character",
-            r.name, NO_REPLY_S)
-        return true
-    end
     if now - h.first_gate < JOIN_WAIT_S then return false end
-    once(h, "silent", "charcreate: host: no character message from %s in %d s since it connected (older mod?), default character",
+    once(h, "silent", "charcreate: host: no character message from %s in %d s since it connected, default character",
         r.name, JOIN_WAIT_S)
     return true
 end

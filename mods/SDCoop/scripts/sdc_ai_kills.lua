@@ -75,6 +75,7 @@
 -- Messages (host -> client): AIKILL|kind|popup(1/0, empty = the CVar)|skill(1/0)   AIDAY
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local net = require("sdc_net")
 local ctx = require("sdc_ctx")
@@ -247,10 +248,7 @@ local function note_drivers(now)
     if ha and not taken[ha] then note_driver(ha, hv, false, now) end
 end
 
-local function dist2(p, q)
-    local dx, dy, dz = p.X - q.X, p.Y - q.Y, p.Z - q.Z
-    return dx * dx + dy * dy + dz * dz
-end
+local dist2 = util.dist_sq
 
 -- A vehicle's hit on an AI: the plain DamageType class, no instigator and a
 -- player character as the causer (BP_VehicleMaster @130, see the header).

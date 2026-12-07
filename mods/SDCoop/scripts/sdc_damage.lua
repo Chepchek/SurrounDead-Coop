@@ -75,7 +75,7 @@ local net = require("sdc_net")
 local wire = require("sdc_wire")   -- UIDs on the wire: 22 characters, not 43
 local ctx = require("sdc_ctx")
 local items = require("sdc_items")
-local consume = require("sdc_consume")
+local util = require("sdc_util")
 
 local M = { stats = {} }
 for _, k in ipairs({ "fixed", "replaced", "absent", "missing", "distance", "differ",
@@ -162,7 +162,7 @@ local function xp_active()
     return S ~= nil and S.role == "host" and #(S.remote_pcs or {}) > 0 and xp_enabled()
 end
 
-local guid_str = consume.guid_str
+local guid_str = util.guid_str
 
 -- nil for an unknown / empty UID
 local function known_uid(u)

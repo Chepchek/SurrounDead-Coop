@@ -33,7 +33,7 @@ end
 -- ---------------------------------------------------------------- logs
 local logs = {}
 local WHO = "?"
-local log = setmetatable({ debug_enabled = false, probes_enabled = false }, { __index = function(_, k)
+local log = setmetatable({ debug_enabled = false }, { __index = function(_, k)
     return function(a, ...)
         local fmt, args = a, { ... }
         if k == "err_throttled" then fmt = args[1]; table.remove(args, 1) end

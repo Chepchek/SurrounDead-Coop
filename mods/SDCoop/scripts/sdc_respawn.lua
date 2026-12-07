@@ -120,7 +120,6 @@ local SLEEP_TARGET, SLEEP_SECONDS, SLEEP_EASING, SLEEP_EXPONENT = 650, 2, 7, 2  
 local SLEEP_HOST_MIN_S = 15
 local SLEEP_EXIT_FN = "/Game/UI/Widgets/Buildable/SleepingUI.SleepingUI_C:Exit"
 local SLEEP_ANIM_S = 2.5        -- SleepingUI: Delay(2.5) after the button, then Exit
-local LEGACY_SLEEP_S = 20       -- an older client's SLEEP (no waiting window) counts this long
 local ANSWER_WAIT_S = 6         -- a client with no answer from the host stops waiting
 local HURT_HP = 3               -- a sleeper's health fell more than this within a tick: hurt, it gets up
 -- (2b "hurt": a hit, but also the game's own health drains: Bleed 2-4 every
@@ -660,9 +659,9 @@ local function on_spawnpt(f, pc)
         record_name(players.record_for(pc), pc), t.X, t.Y, t.Z, tostring(ok))
 end
 
--- Host, coop_sleep_all off (the older rule): SLEEP from a client runs the
--- same time transition as the sleep widget.
-local function legacy_sleep(_, pc)
+-- Host, coop_sleep_all off (any player's sleep skips the night): SLEEP from
+-- a client runs the same time transition as the sleep widget.
+local function skip_night_for(pc)
     if not S or S.role ~= "host" or not remote_pc(pc) then return end
     local name = record_name(players.record_for(pc), pc)
     if cfg.get("client_sleep_skips_night") == false then
@@ -713,10 +712,7 @@ end
 --   * hurt = its health fell more than HURT_HP within a 1 s tick. The health
 --     is the game's own on the host: MedicalComponent.Health of the host's
 --     character and of each client's server-side one (the host gets a hurt
---     sleeping client up itself and tells it, BED|sleepst|hurt, then
---     BED|sleepst|off|..|hurt: the mods up to 0.10.0 have no "hurt" state and
---     would stay in bed, uncounted, but close the window on "off"; for a
---     newer one the "off" finds nothing left to close).
+--     sleeping client up itself and tells it, BED|sleepst|hurt).
 --     MedicalComponent does not replicate: a client's own copy stays 100, so
 --     a client reads what the host sends to its HUD (Client_UpdateHealthUI ->
 --     BP_Ingame.UpdateHealth -> HealthBar.PB_SetPercent(Health / 100),
@@ -736,17 +732,16 @@ end
 --     встать"; the game's notification says the same, awake players are told
 --     who sleeps. A client always holds its own copy's transition: the host's
 --     replicates.
--- Messages: client -> host SLEEP|2 (asleep, waits), SLEEP|x (got up; only to
--- a host that answered), SLEEP (an older client: asleep for LEGACY_SLEEP_S);
+-- Messages: client -> host SLEEP|2 (asleep, waits), SLEEP|x (got up);
 -- host -> client BED|sleepst|state|n|N|name|event, state wait / skip / late
 -- (the night is over) / early (a Sleep in the day) / off (coop_sleep_all
--- off; with event "hurt": the follow-up to a hurt for older mods) / hurt
--- (only to the hurt client: it gets up), event in / out / end / all / "".
+-- off) / hurt (only to the hurt client: it gets up), event in / out / end /
+-- all / "".
 -- Logged on both machines ("bed: ..."); the time jump itself in sdc_sync.
 
-local coop = { sleepers = {}, last = nil }   -- host: [controller name | "host"] = { name, since, till }
+local coop = { sleepers = {}, last = nil }   -- host: [controller name | "host"] = { name, since, hp }
 local nap = { active = false, orig = nil, widget = nil, pressed_at = -1000, closing = false, pending = false,
-              n = nil, total = nil, hp = nil, host_v2 = false }   -- this machine's own sleep
+              n = nil, total = nil, hp = nil }   -- this machine's own sleep
 local host_evaluate   -- below
 
 local function sleep_all_on() return cfg.get("coop_sleep_all") ~= false end
@@ -873,7 +868,7 @@ local function got_up(how)
     nap.active, nap.pending = false, false
     log.info("bed: got up while waiting for the others (%s)", how)
     if S.role == "client" then
-        if nap.host_v2 then net.send_to_host("SLEEP", "x") end
+        net.send_to_host("SLEEP", "x")
     elseif S.role == "host" and coop.sleepers.host then
         coop.sleepers.host = nil
         host_evaluate("the host got up (" .. how .. ")", cfg.player_name(), "out")
@@ -882,7 +877,6 @@ end
 
 -- A sleep status on this machine (the host's own view, or BED|sleepst).
 on_sleep_status = function(state, n, total, name, event, from_host)
-    if from_host then nap.host_v2 = true end
     if from_host then
         log.info("bed: the host says %s, asleep %s/%s (%s %s)", tostring(state), tostring(n), tostring(total),
             tostring(name), tostring(event))
@@ -917,10 +911,7 @@ on_sleep_status = function(state, n, total, name, event, from_host)
             stop_nap(state == "late" and "the night is over" or "not night yet", true)
         end
     elseif state == "off" then
-        -- event "hurt": what the host adds after a "hurt" for older mods (here
-        -- the "hurt" already ended the waiting: nothing left to stop)
-        stop_nap(event == "hurt" and "hurt (the host saw the health fall)"
-            or "the host's rule: any player's sleep skips the night (coop_sleep_all off)", true)
+        stop_nap("the host's rule: any player's sleep skips the night (coop_sleep_all off)", true)
     elseif state == "hurt" then
         -- the host saw this player's health fall (its server-side character)
         if nap.active then
@@ -956,9 +947,9 @@ host_evaluate = function(why, name, event, own_press)
     local present = {}
     for _, pc in ipairs(list) do present[ue.name(pc)] = true end
     for id, sl in pairs(coop.sleepers) do
-        if id ~= "host" and (not present[id] or (sl.till and now > sl.till)) then
+        if id ~= "host" and not present[id] then
             coop.sleepers[id] = nil
-            log.info("bed: %s no longer counts as asleep (%s)", sl.name, present[id] and "an older mod's sleep ended" or "left")
+            log.info("bed: %s no longer counts as asleep (left)", sl.name)
         end
     end
     if coop.sleepers.host and not nap.active then coop.sleepers.host = nil end
@@ -1085,15 +1076,16 @@ local function install_sleep_hook()
     end
 end
 
--- Host: SLEEP|2 / SLEEP|x / SLEEP from a client.
+-- Host: SLEEP|2 / SLEEP|x from a client.
 local function on_sleep(f, pc)
     if not S or S.role ~= "host" or not remote_pc(pc) then return end
     local arg = f and f[1] or ""
+    if arg ~= "2" and arg ~= "x" then return end
     local name = record_name(players.record_for(pc), pc)
     if not sleep_all_on() then
         if arg == "x" then return end
-        if arg == "2" then net.send_to(pc, "BED", "sleepst", "off", "0", "0", "", "") end
-        legacy_sleep(f, pc)
+        net.send_to(pc, "BED", "sleepst", "off", "0", "0", "", "")
+        skip_night_for(pc)
         return
     end
     local id = ue.name(pc)
@@ -1104,21 +1096,15 @@ local function on_sleep(f, pc)
         if was then host_evaluate(name .. " got up", name, "out") end
         return
     end
-    local now = os.clock()
-    coop.sleepers[id] = { name = name, since = now, till = (arg ~= "2") and (now + LEGACY_SLEEP_S) or nil,
-                          hp = host_hp(ue.pawn_of(pc)) }
-    if arg ~= "2" then
-        log.info("bed: %s pressed Sleep (an older mod: no waiting window, counted asleep for %d s)", name, LEGACY_SLEEP_S)
-    end
+    coop.sleepers[id] = { name = name, since = os.clock(), hp = host_hp(ue.pawn_of(pc)) }
     host_evaluate(name .. " pressed Sleep", name, "in")
 end
 
 -- Host: a sleeping client hurt (its server-side character's health fell
 -- more than HURT_HP since the last tick) gets up: it is told
--- (BED|sleepst|hurt closes its window; then "off" with event "hurt", which
--- closes it in the mods up to 0.10.0 that have no "hurt"), the others get the
--- new count. A dead one (PlayerDead? or health 0) only stops counting: its
--- own death screen, not the "hurt" words.
+-- (BED|sleepst|hurt closes its window), the others get the new count. A dead
+-- one (PlayerDead? or health 0) only stops counting: its own death screen,
+-- not the "hurt" words.
 local function watch_sleepers()
     local list = S.remote_pcs or {}
     for _, pc in ipairs(list) do
@@ -1136,7 +1122,6 @@ local function watch_sleepers()
             for _ in pairs(coop.sleepers) do n = n + 1 end
             log.info("bed: %s was hurt while asleep (health %.0f -> %.0f on the host): gets up", sl.name, sl.hp, hp)
             net.send_to(pc, "BED", "sleepst", "hurt", tostring(n), tostring(1 + #list), sl.name, "out")
-            net.send_to(pc, "BED", "sleepst", "off", "0", "0", sl.name, "hurt")
             host_evaluate(sl.name .. " was hurt", sl.name, "out")
         elseif sl and hp then
             sl.hp = hp
@@ -1162,7 +1147,7 @@ local function sleep_tick()
                 S.role == "client" and " (HUD)" or ""))
             close_wait_window(hp > 0 and "hurt" or "no living character")
         elseif S.role == "client" and nap.pending and now - nap.pressed_at > ANSWER_WAIT_S then
-            log.info("bed: no answer from the host in %d s (an older mod?): the host decides the night", ANSWER_WAIT_S)
+            log.info("bed: no answer from the host in %d s: the host decides the night", ANSWER_WAIT_S)
             stop_nap("no answer from the host", true)
         elseif nap.widget and not in_viewport(nap.widget) then
             nap.widget = nil
@@ -1290,7 +1275,6 @@ local function tick()
         if role == "client" then
             if S.client ~= cap.client then
                 cap.client, cap.host_native = S.client, false
-                nap.host_v2 = false
             end
             install_bed_hooks()
             install_sleep_hook()
@@ -1328,7 +1312,7 @@ function M.register_handlers()
     end)
     -- host -> client: BED|sleep|early|spawn|sleepst|...
     net.on("BED", function(f) if not applying_bed then on_bed(f) end end)
-    -- client -> host: SPAWNPT|transform; SLEEP[|2|x] (section 2b)
+    -- client -> host: SPAWNPT|transform; SLEEP|2|x (section 2b)
     net.on("SPAWNPT", on_spawnpt)
     net.on("SLEEP", on_sleep)
 end

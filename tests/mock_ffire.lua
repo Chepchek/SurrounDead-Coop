@@ -183,10 +183,9 @@ check(in_group, "listed in the combat group")
 local bad = {}
 for _, k in ipairs({ "ff_on_host", "ff_off_host", "ff_join_on", "ff_turned_on", "ff_turned_off" }) do
     local t = log.TEXT[k]
-    if not (t and t[1] and t[2] and not t[1]:find("[\208\209]") and t[2]:find("[\208\209]")
-        and i18n.SAY_CLASS[k] == "game") then bad[#bad + 1] = k end
+    if not (t and t[1] and t[2] and not t[1]:find("[\208\209]") and t[2]:find("[\208\209]")) then bad[#bad + 1] = k end
 end
-check(#bad == 0, "notices: English log, Russian screen, class game " .. table.concat(bad, ","))
+check(#bad == 0, "notices: English log, Russian screen " .. table.concat(bad, ","))
 check(i18n.STR.ru.wa_sec_rules and i18n.STR.en.wa_sec_rules and i18n.STR.ru.wa_ff_cap and i18n.STR.en.wa_ff_cap,
     "World tab: the rules heading and the caption in RU / EN")
 

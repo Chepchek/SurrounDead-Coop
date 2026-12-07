@@ -90,6 +90,7 @@
 -- addresses and numbers only).
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
@@ -152,24 +153,11 @@ local st = {
 local function on() return cfg.get("world_sync") ~= false and cfg.get("world_build_shower") ~= false end
 local function power_on() return on() and cfg.get("world_build_power") ~= false end
 
-local function pget(p)
-    if p == nil then return nil end
-    local ok, v = pcall(function() return p:get() end)
-    if ok then return v end
-    return nil
-end
+local pget = util.param
 local function addr(o) return ue.valid(o) and ctx.addr(o) or nil end
-local function loc_str(l) return string.format("%.0f,%.0f,%.0f", l.X, l.Y, l.Z) end
-local function parse_loc(s)
-    local x, y, z = tostring(s or ""):match("^(%-?[%d%.]+),(%-?[%d%.]+),(%-?[%d%.]+)$")
-    if not x then return nil end
-    return { X = tonumber(x), Y = tonumber(y), Z = tonumber(z) }
-end
-local function d2(a, b)
-    if not a or not b then return math.huge end
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return dx * dx + dy * dy + dz * dz
-end
+local loc_str = util.loc_str
+local parse_loc = util.parse_loc
+local d2 = util.dist_sq_or_huge
 local function near(a, b) return d2(a, b) <= PLACE_MATCH * PLACE_MATCH end
 local function remote_pc(pc) return ue.valid(pc) and ue.valid(ue.prop(pc, "NetConnection")) end
 local function remote_pcs() return (S and S.remote_pcs) or {} end

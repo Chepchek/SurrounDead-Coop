@@ -170,7 +170,4 @@ function M.status_line()
         total.secs, total.slow, SLOW, total.lost, total.paused, total.restarts)
 end
 
-M.PERIOD_S = PERIOD_S
-M.SLOW = SLOW
-
 return M

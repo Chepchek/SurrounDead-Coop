@@ -90,6 +90,7 @@
 -- main.lua: require + install(session.state), world reset hook, a 250 ms tick.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
@@ -186,12 +187,7 @@ st.summary = { t = 0, last = "" }
 -- Helpers
 -- ---------------------------------------------------------------------------
 
-local function get(p)
-    if p == nil then return nil end
-    local ok, v = pcall(function() return p:get() end)
-    if ok then return v end
-    return nil
-end
+local get = util.param
 
 local function enabled()
     local v = cfg.get("turret_sync")

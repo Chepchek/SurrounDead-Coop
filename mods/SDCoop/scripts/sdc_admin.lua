@@ -1,52 +1,60 @@
 -- SDCoop: the host's say over the players of its world (0.7.3): kick, ban,
 -- who may join, and the game's cheats switched off on clients.
 --
+-- Who a player is (host): the SteamID and name a client says it has can be
+--   made up by an edited mod, and the engine gives no network address to go
+--   by. So each client keeps a random key for each host (host_keys, in keys.ini beside config.ini;
+--   HOSTID|<the host's number> asks for it, IDKEY|<key> shows it, hidden in
+--   logs) and the host remembers the keys of those it has let in
+--   (player_keys: per SteamID, and per name where the list or the bans hold a
+--   name alone). A claim is proven by a key on file for it, or by Steam: the
+--   claimed SteamID is a player connected through the host's Steam link and
+--   nobody else here says it. A claim on file with OTHER keys (an impostor,
+--   or the same player after a reinstall / on another computer) is always the
+--   host's to decide, whatever join_access says.
 -- Kick (host, the co-op panel's player list): KICK|<code> to that client
---   (0 kick, 1 ban, 2..5 not let in: see Access; an older mod reads every
---   code but 1 as a kick). Its mod leaves at once (the game's own
---   "disconnect", as the panel's Disconnect button) and says why. If the
---   player is still there 6 s later (an older mod or none):
+--   (0 kick, 1 ban, 2..6 not let in: see Access). Its mod leaves at once (the
+--   game's own "disconnect", as the panel's Disconnect button) and says why.
+--   A player still there 6 s later (no mod, or it does not answer):
 --   ClientReturnToMainMenuWithTextReason on its controller (the engine's own
 --   way back to the menu); 12 s: its character and controller are destroyed
 --   (what the engine's KickPlayer does).
--- Ban (host): config banned_players gets the player's SteamID (as its mod
---   reported it, sdc_persist.steam_of) and name - only after its handshake
---   (HI): a "connecting" player has neither and can only be kicked. A banned
---   player is kicked (KICK|1) as soon as its handshake or its SteamID
---   arrives. A player joining by IP can change its name and claimed id: a
---   ban holds for honest clients.
+-- Ban (host): config banned_players gets the player's SteamID and name, and
+--   its key is kept with that entry - only after its handshake (HI): a
+--   "connecting" player has neither and can only be kicked. A banned player
+--   (by SteamID, name or key) is kicked (KICK|1) as soon as it says who it
+--   is. Someone who changes the name and SteamID AND throws the key away is
+--   a stranger again: password / approve / list stop strangers, open does not.
+--   A player whose claim is not proven is not banned by that claim (the ban
+--   would hit the real one): it is only turned away.
 -- Access (host; config join_access open | password | approve | list,
 --   allowed_players, max_players, join_password): decided once per player,
---   at its early id (sdc_persist's
---   PSID: in the host's world, no character yet), else at its hello (an
---   older mod, persist_early_id off: its character exists by then). With
---   password / approve / list an undecided player gets no character: no id within
---   ID_WAIT_S of its connection, the host decides by what it knows (no
---   SteamID, the placeholder name: approve - it waits; list - KICK|2). The
---   ban list first, then max_players (the host and everyone in or waiting
---   count, not an earlier connection of the same player that the engine has
---   not dropped yet; full: KICK|5), then the mode. open: everyone in (as
---   before). list ("invite only"): only players on allowed_players (the
---   Steam tab's Invite puts a friend there), the rest KICK|2. approve: players on the
---   list at once; anyone else waits - ACCESS|wait to its client, one notice
---   to the host, its first character held (sdc_players.access_gate, the id
---   gate of sdc_persist) - until the host's Allow (it goes on the list;
---   ACCESS|ok), Deny (KICK|3), or ACCESS_WAIT_S without an answer (KICK|4).
---   password: players on the list at once; anyone else - by IP or through
---   Steam alike - is asked (ACCESS|pw, again every PW_ASK_EVERY_S) and its
---   mod answers JPW|<the password it keeps for this host> (config
---   host_passwords, per join target); its first character is held as with
---   approve. Right: on the list (a later new password does not lock it out),
---   ACCESS|ok. Else KICK|6|<0 none, 1 wrong, 2 locked, 3 unset>|<minutes>: no
---   answer within PW_WAIT_S (an older mod) or an empty one = none; the host
---   has set no password yet = unset (an older mod reads it as none); PW_TRIES wrong
---   ones within PW_WINDOW_S from one network address lock that address out
---   for PW_LOCK_S (in memory, until the game restarts). Only a real address
---   counts, never the SteamID or name a client claims (they would let anyone
---   lock a friend out, or dodge the limit); loopback (a Steam friend, a
---   local tunnel) is no address: not counted, each try costs a world load. No log
---   line holds a password (sdc_net hides JPW). A client joining by IP still
---   says its own SteamID / name: a listed id skips the password.
+--   at its early id (sdc_persist's PSID: in the host's world, no character
+--   yet). An undecided player gets no character with password / approve /
+--   list: no id within ID_WAIT_S of its connection, the host decides by what
+--   it knows (approve: it waits; list - KICK|2). The ban list first, then
+--   max_players (the host and everyone in or waiting count, not an earlier
+--   connection of the same player that the engine has not dropped yet; full:
+--   KICK|5), then who it is, then the mode. open: everyone in. list ("invite
+--   only"): only players on allowed_players (the Steam tab's Invite puts a
+--   friend there), the rest KICK|2. approve: players on the list at once;
+--   anyone else waits - ACCESS|wait to its client, one notice to the host,
+--   its first character held (sdc_players.access_gate, the id gate of
+--   sdc_persist) - until the host's Allow (it goes on the list; ACCESS|ok),
+--   Deny (KICK|3), or ACCESS_WAIT_S without an answer (KICK|4). password:
+--   players on the list at once; anyone else is asked (ACCESS|pw, again every
+--   PW_ASK_EVERY_S) and its mod answers JPW|<the password it keeps for this
+--   host> (config host_passwords, per join target); its first character is
+--   held as with approve. Right: on the list (a later new password does not
+--   lock it out), ACCESS|ok. Else KICK|6|<0 none, 1 wrong, 2 locked,
+--   3 unset>|<minutes>: no answer within PW_WAIT_S or an empty one = none;
+--   the host has set no password yet = unset. PW_TRIES wrong passwords within
+--   PW_WINDOW_S, from anyone together (nothing a client says can be trusted
+--   to tell them apart), stop password tries for PW_LOCK_S (in memory, until
+--   the game restarts); players already known come in as ever. No log line
+--   holds a password or a key. A player on the list whose claim is not proven
+--   (never seen with a key) proves it once: the password, or the host's Allow
+--   (approve and list ask the host).
 --   The co-op panel's World tab shows the waiting and the recently refused
 --   players, the list and the bans.
 -- Cheats (host setting client_cheats = false): RULES|cheats|0 to every
@@ -78,12 +86,15 @@ local M = {}
 local S = nil                  -- sdc_session.state
 local FALLBACK_MS, DESTROY_MS = 6000, 12000
 local ACCESS_WAIT_S = 120      -- approve: a player the host has not answered is refused after this long
-local SID_WAIT_S = 6           -- a hello before its SteamID: the access waits this long for the early id
+local SID_WAIT_S = 6           -- a hello before its early id: the access waits this long for it
+local KEY_WAIT_S = 6           -- asked for its key (HOSTID) and none this long after: it has none
+local KEYS_PER_ID = 4          -- host: keys kept for one identity (a player's computers), the oldest dropped
+local KEY_KEEP = 20            -- client: hosts' keys kept (host_keys), the oldest dropped
 local ID_WAIT_S = 60           -- approve / list: no id this long after the connection -> decided without it
 local RECENT_MAX = 8           -- refused players kept for the panel
-local PW_WAIT_S = 20           -- password: no answer this long -> refused (an older mod has no ACCESS|pw)
+local PW_WAIT_S = 20           -- password: no answer this long -> refused
 local PW_ASK_EVERY_S = 4       -- password: asked again this often while unanswered
-local PW_TRIES, PW_WINDOW_S, PW_LOCK_S = 5, 600, 600   -- 5 wrong within 10 min -> refused for 10 min
+local PW_TRIES, PW_WINDOW_S, PW_LOCK_S = 10, 600, 600   -- 10 wrong (everyone's) within 10 min -> no tries for 10 min
 local PW_MAX_CHARS = 64
 local PW_KEEP = 20             -- client: passwords kept (host_passwords), the oldest dropped
 -- KICK codes
@@ -91,7 +102,6 @@ local KICK_KICK, KICK_BAN, KICK_LIST, KICK_DENIED, KICK_TIMEOUT, KICK_FULL, KICK
 M.KICK = { kick = KICK_KICK, ban = KICK_BAN, list = KICK_LIST, denied = KICK_DENIED, timeout = KICK_TIMEOUT,
            full = KICK_FULL, password = KICK_PASSWORD }
 -- KICK|6|<sub>|<minutes>; unset: «По паролю» chosen, no password saved yet
--- (0.7.3 mods before it read 3 as none: the password prompt)
 local PW_NONE, PW_WRONG, PW_LOCKED, PW_UNSET = 0, 1, 2, 3
 M.PW = { none = PW_NONE, wrong = PW_WRONG, locked = PW_LOCKED, unset = PW_UNSET }
 local KICK_LOG = { [KICK_LIST] = "not on allowed_players", [KICK_DENIED] = "the host said no",
@@ -110,10 +120,11 @@ local checked_sid = {}         -- [session key] = the SteamID already checked ag
 local sent_rules = {}          -- [session key] = the rules string sent to that client
 local sent_ff = {}             -- [session key] = the friendly fire rule ("0" / "1") sent to that client
 local seen = {}                -- [session key] = { name, sid } its early id said
-local recent = {}              -- refused players, newest first: { name, sid, reason, at }
+local recent = {}              -- refused players, newest first: { name, sid, reason, at, guess, key }
 local saving = nil             -- os.time() of a running "save the world now"
-local pw_fails = {}            -- [lock key] = { os.time() of each wrong password within PW_WINDOW_S }
-local pw_locks = {}            -- [lock key] = os.time() its lock ends (kept across worlds, not on disk)
+local admit                    -- (below, with the access)
+local pw_fails = {}            -- os.time() of each wrong password within PW_WINDOW_S, everyone's
+local pw_lock_end = 0          -- os.time() password tries are stopped until (kept across worlds, not on disk)
 -- client
 local rules = { cheats = true }        -- the host's rules for this client
 local saved = {}                       -- [cvar] = this machine's own value before the host switched it off
@@ -187,18 +198,122 @@ local function parse_bans() return parse_list("banned_players") end
 local function save_bans(list) return save_list("banned_players", list) end
 M.bans = parse_bans
 
--- Banned by SteamID, or by name when the ban has no SteamID.
-function M.is_banned(name, sid)
-    local i, how = find_in(parse_bans(), name, sid)
-    if i then return true, how end
+-- ---------------------------------------------------------------------------
+-- Keys (see "Who a player is" above)
+-- ---------------------------------------------------------------------------
+
+local function clean_key(s)
+    s = tostring(s or ""):lower()
+    if #s >= 16 and #s <= 64 and s:match("^%x+$") then return s end
+    return nil
+end
+
+local function random_hex()
+    local salt = tonumber((tostring({}):match("(%x+)%s*$") or ""):sub(-7), 16) or 0
+    local parts = {}
+    for i = 1, 4 do
+        parts[i] = string.format("%08x", (math.random(0, 0x7fffffff) ~ (salt * (2 * i + 1)) ~ (os.time() << i)
+            ~ math.floor(os.clock() * 1e6)) & 0xffffffff)
+    end
+    return table.concat(parts)
+end
+
+-- config "<a>=<b>;..." as a list of { a, b } (the split at the last '=':
+-- a name may hold one, keys and numbers cannot).
+local function parse_pairs(key)
+    local out = {}
+    for item in tostring(cfg.get(key) or ""):gmatch("[^;]+") do
+        local a, b = item:match("^(.*)=([%x,]*)$")
+        if a and a ~= "" and b ~= "" then out[#out + 1] = { a = a, b = b } end
+    end
+    return out
+end
+
+local function save_pairs(key, list)
+    local parts = {}
+    for _, e in ipairs(list) do parts[#parts + 1] = e.a .. "=" .. e.b end
+    cfg.set(key, table.concat(parts, ";"))
+    return cfg.save()
+end
+
+-- Host: this host's own number, made once.
+function M.host_id()
+    local id = clean_key(cfg.get("host_id"))
+    if not id then
+        id = random_hex()
+        cfg.set("host_id", id)
+        cfg.save()
+    end
+    return id
+end
+
+-- Client: this player's key for the host with number `host`, made when first
+-- asked for.
+function M.client_key(host)
+    local list = parse_pairs("host_keys")
+    for _, e in ipairs(list) do
+        if e.a == host then return e.b end
+    end
+    local k = random_hex()
+    list[#list + 1] = { a = host, b = k }
+    while #list > KEY_KEEP do table.remove(list, 1) end
+    save_pairs("host_keys", list)
+    return k
+end
+
+-- Host: player_keys = "<SteamID or n:name>=<key>,<key>;..."
+local function pid(id) return (tostring(id):gsub(";", " ")) end
+
+local function keys_of(id)
+    id = pid(id)
+    for _, e in ipairs(parse_pairs("player_keys")) do
+        if e.a == id then
+            local out = {}
+            for k in e.b:gmatch("%x+") do out[#out + 1] = k end
+            return out
+        end
+    end
+    return {}
+end
+
+local function has_key(id, key)
+    if not key then return false end
+    for _, k in ipairs(keys_of(id)) do
+        if k == key then return true end
+    end
     return false
 end
 
--- Names of the banned players, for the panel.
-function M.banned_names()
-    local out = {}
-    for _, b in ipairs(parse_bans()) do out[#out + 1] = b.name or b.sid end
-    return out
+local function bind(id, key)
+    if not key or has_key(id, key) then return false end
+    local keys = keys_of(id)
+    keys[#keys + 1] = key
+    while #keys > KEYS_PER_ID do table.remove(keys, 1) end
+    id = pid(id)
+    local list = parse_pairs("player_keys")
+    local joined = table.concat(keys, ",")
+    local found = false
+    for _, e in ipairs(list) do
+        if e.a == id then e.b, found = joined, true end
+    end
+    if not found then list[#list + 1] = { a = id, b = joined } end
+    local ok = save_pairs("player_keys", list)
+    log.info("admin: a new player key kept for %s (%d now, saved: %s)", id, #keys, tostring(ok))
+    return true
+end
+
+-- Banned by SteamID, by name when the ban has no SteamID, or by a key kept
+-- with a ban.
+function M.is_banned(name, sid, key)
+    local list = parse_bans()
+    local i, how = find_in(list, name, sid)
+    if i then return true, how end
+    if key then
+        for _, b in ipairs(list) do
+            if has_key(entry_id(b), key) then return true, "player key" end
+        end
+    end
+    return false
 end
 
 function M.unban_all()
@@ -234,11 +349,23 @@ local function list_add(name, sid)
     return true, save_list("allowed_players", list)
 end
 
--- The panel: a recently refused player goes on allowed_players.
+-- The panel: a recently refused player goes on allowed_players, with the key
+-- it showed.
 function M.list_add(name, sid)
     if type(name) ~= "string" or name == "" then return false end
     local added, ok = list_add(name, sid)
     if not added then return false end
+    local id = entry_id({ sid = sid, name = name })
+    for _, e in ipairs(recent) do
+        if entry_id(e) == id and e.key then bind(id, e.key) end
+    end
+    -- waiting or being asked right now: the host's word lets it in
+    for _, r in pairs(S and S.role == "host" and S.remote or {}) do
+        if not r.kicked and (r.access == "wait" or r.access == "pw")
+            and entry_id({ sid = r.access_sid, name = r.access_name }) == id then
+            admit(r, "the host put it on allowed_players")
+        end
+    end
     log.info("admin: %s (%s) added to allowed_players (saved: %s)", name, sid or "no SteamID: by name", tostring(ok))
     log.say("access_listed", "info", 6, name)
     return true
@@ -435,9 +562,14 @@ function M.kick(key, ban, why, who, code, sub, mins)
             tostring(r.name or "?"), key)
         return false
     end
-    code = code or (ban and KICK_BAN or KICK_KICK)
     local name, pc = tostring(who or r.name or "?"), r.pc
-    local sid = sid_of(key)
+    local sid = sid_of(key) or r.access_sid
+    if ban and why ~= "ban list" and r.unproven then
+        log.info("admin: %s (%s): what it says it is was never proven, so no ban by that name or SteamID: kicked", name, key)
+        log.say("admin_ban_unproven", "warn", 10, name)
+        ban = false
+    end
+    code = code or (ban and KICK_BAN or KICK_KICK)
     if ban and why ~= "ban list" then
         local list = parse_bans()
         local dup = false
@@ -446,6 +578,7 @@ function M.kick(key, ban, why, who, code, sub, mins)
         end
         if not dup then list[#list + 1] = { sid = sid, name = name } end
         local saved_ok = save_bans(list)
+        bind(entry_id({ sid = sid, name = name }), r.client_key)
         log.info("admin: %s (%s) banned by %s (saved: %s)", name, sid or "no SteamID: by name", why or "the host",
             tostring(saved_ok))
     end
@@ -473,7 +606,7 @@ end
 
 local function check_ban(r, sid, when)
     if r.kicked then return end
-    local banned, how = M.is_banned(r.name, sid)
+    local banned, how = M.is_banned(r.name, sid, r.client_key)
     if not banned then return end
     log.info("admin: %s is banned (%s, at %s): kicked", tostring(r.name), how, when)
     log.say("admin_banned_join", "warn", 8, tostring(r.name))
@@ -487,8 +620,10 @@ end
 -- host's answer) | "pw" (its password) | "refused"; r.access_since
 -- (waiting since), r.pw_sent_at (ACCESS|pw last sent), r.access_name / r.access_sid
 -- (who it said it is), r.access_ok_at (let in after waiting: sdc_persist's
--- id gate counts from then), r.access_hello_at (a hello whose SteamID may
--- still come).
+-- id gate counts from then), r.access_hello_at (a hello whose early id may
+-- still come), r.client_key (IDKEY), r.key_asked (HOSTID first sent),
+-- r.unproven (it claims to be someone and has not proven it), r.access_why
+-- ("id": waits for the host because of that).
 
 -- Is session record `r` (key `key`) the player `name` / `sid`? By SteamID
 -- when either side has one, else by name (any case).
@@ -521,7 +656,8 @@ local function remember(r, name, sid, reason)
         if entry_id(recent[i]) == id then table.remove(recent, i) end
     end
     -- guess: refused before it said who it is (its placeholder name): not for the list
-    table.insert(recent, 1, { name = name, sid = sid, reason = reason, at = os.time(), guess = r.access_guess })
+    table.insert(recent, 1, { name = name, sid = sid, reason = reason, at = os.time(), guess = r.access_guess,
+                              key = r.client_key })
     while #recent > RECENT_MAX do table.remove(recent) end
 end
 
@@ -547,8 +683,62 @@ local function refuse(r, code, name, sid, when, n, max)
     M.kick(r.key, false, "access", name, code)
 end
 
+-- What a claim would give: the SteamID (its saved character, a list or ban
+-- entry), and the name where the list or the bans hold that name alone.
+local function claimed_ids(name, sid)
+    local ids = {}
+    if sid then ids[#ids + 1] = tostring(sid) end
+    for _, key in ipairs({ "allowed_players", "banned_players" }) do
+        local list = parse_list(key)
+        local i = find_in(list, name, nil)
+        if i then
+            ids[#ids + 1] = entry_id(list[i])
+            break
+        end
+    end
+    return ids
+end
+
+-- Through the Steam link the host's helper knows who is on the other end.
+-- Which game connection is which tunnel it cannot tell, so the claim counts
+-- only while no other player here says the same SteamID.
+local function steam_vouches(r, sid)
+    local sl = package.loaded["sdc_steamlink"]
+    if not sid or not (sl and sl.peer_ping) then return false end
+    local ok, ping = pcall(sl.peer_ping, sid)
+    if not ok or ping == nil then return false end
+    for key, other in pairs(S.remote or {}) do
+        if other ~= r and not other.kicked and tostring(known_sid(key) or other.access_sid) == tostring(sid) then
+            return false
+        end
+    end
+    return true
+end
+
+-- "proven": all it claims is on file with its key, or Steam says so (or it
+-- claims nothing); "new": some of it nobody has a key for yet; "other": some
+-- of it is on file with other keys.
+local function identity(r, name, sid)
+    local verdict = "proven"
+    for _, id in ipairs(claimed_ids(name, sid)) do
+        if not has_key(id, r.client_key) and not (id == tostring(sid) and steam_vouches(r, sid)) then
+            if #keys_of(id) > 0 then return "other" end
+            verdict = "new"
+        end
+    end
+    return verdict
+end
+
+-- The player is in: from now on its key stands for what it says it is.
+local function keep_key(r, name, sid)
+    r.unproven = nil
+    if not r.client_key or (r.access_guess and not sid) then return end
+    for _, id in ipairs(claimed_ids(name, sid)) do bind(id, r.client_key) end
+end
+
 -- A waiting player goes in: ACCESS|ok, its first character may spawn.
-local function admit(r, why)
+function admit(r, why)
+    keep_key(r, tostring(r.access_name or r.name or "?"), r.access_sid)
     local now = os.time()
     local waited = now - (r.access_since or now)
     -- decided without its id (ID_WAIT_S): the id gate had its time already
@@ -559,86 +749,41 @@ local function admit(r, why)
         r.access_sid or "no SteamID", waited, why)
 end
 
--- approve: the host decides (ACCESS|wait, one notice). true = held.
-local function ask_host(r, name, sid, when)
+-- The host decides (ACCESS|wait, one notice). true = held. `why` "id": the
+-- player is on the list or on file and has not proven it is that one.
+local function ask_host(r, name, sid, when, why)
     r.access, r.access_since, r.access_name, r.access_sid = "wait", os.time(), name, sid
-    r.pw_sent_at = nil
+    r.pw_sent_at, r.access_why = nil, why
     if not r.hello then r.name = name end   -- the panel's player list says who it is
     net.send_to(r.pc, "ACCESS", "wait")
-    log.info("admin: %s (%s) asks to join (join_access approve, not on allowed_players; %s): %s", name,
-        sid or "no SteamID", when, r.spawned_once and "its character is already in the world"
-            or "its first character waits for the host's answer")
-    log.say("access_ask", "info", 15, name, tostring(cfg.get("menu_key") or "F7"))
+    log.info("admin: %s (%s) asks to join (%s; %s): %s", name, sid or "no SteamID",
+        why == "id" and "it says it is a known player and cannot prove it" or "join_access approve, not on allowed_players",
+        when, r.spawned_once and "its character is already in the world" or "its first character waits for the host's answer")
+    log.say(why == "id" and "access_ask_id" or "access_ask", why == "id" and "warn" or "info", 15, name,
+        tostring(cfg.get("menu_key") or "F7"))
     return not r.spawned_once
 end
 
--- The network address of a player's connection (no port), when the engine
--- gives a real one: not loopback (a Steam friend comes through the helper's
--- 127.0.0.1, a local tunnel agent too), nothing that is not an address.
-local function addr_of(pc)
-    local ok, v = pcall(function() return pc:GetPlayerNetworkAddress() end)
-    if not ok or v == nil then return nil end
-    local s = type(v) == "string" and v or ""
-    if s == "" and type(ue.str) == "function" then
-        local oks, t = pcall(ue.str, v)
-        s = oks and type(t) == "string" and t or ""
-    end
-    s = s:lower():gsub("%s+", "")
-    local host = s:match("^%[([%x:%.]+)%]") or s:match("^(%d+%.%d+%.%d+%.%d+):%d+$") or s
-    if host:match("^%d+%.%d+%.%d+%.%d+$") then
-        if host:find("^127%.") or host == "0.0.0.0" then return nil end
-        return host
-    end
-    local _, colons = host:gsub(":", "")
-    if colons >= 2 and host:match("^[%x:%.]+$") then
-        if host == "::1" or host:find("^::ffff:127%.") or host:match("^[0:]+$") then return nil end
-        return host
-    end
-    return nil
+-- Minutes left of the stop on password tries, or nil.
+local function pw_locked(now)
+    if pw_lock_end <= now then return nil end
+    return math.max(1, math.ceil((pw_lock_end - now) / 60))
 end
 
--- The keys a wrong password counts on: the connection's real network
--- address only. Never the SteamID or name the client claims: anyone could
--- lock a friend out with them or dodge the limit by changing them. No
--- address (a Steam friend, a local tunnel): {} - not counted; each try
--- costs the joiner a world load.
-local function pw_keys(r)
-    local a = addr_of(r.pc)
-    return a and { "a:" .. a } or {}
-end
-
--- Minutes left of a lock on any of `keys`, or nil.
-local function pw_locked(keys, now)
-    local left = 0
-    for _, k in ipairs(keys) do
-        local u = pw_locks[k]
-        if u and u > now then
-            left = math.max(left, u - now)
-        elseif u then
-            pw_locks[k] = nil
-        end
+-- A wrong password: how many there were within PW_WINDOW_S (this one
+-- included), and whether that stopped the tries.
+local function pw_count(now)
+    local list = {}
+    for _, t in ipairs(pw_fails) do
+        if now - t < PW_WINDOW_S then list[#list + 1] = t end
     end
-    return left > 0 and math.max(1, math.ceil(left / 60)) or nil
-end
-
--- A wrong password, counted on each key: the most wrong ones on one key
--- within PW_WINDOW_S (this one included), and whether a key got locked.
-local function pw_count(keys, now)
-    local most, locked = 1, false
-    for _, k in ipairs(keys) do
-        local list = {}
-        for _, t in ipairs(pw_fails[k] or {}) do
-            if now - t < PW_WINDOW_S then list[#list + 1] = t end
-        end
-        list[#list + 1] = now
-        most = math.max(most, #list)
-        if #list >= PW_TRIES then
-            pw_locks[k], pw_fails[k], locked = now + PW_LOCK_S, nil, true
-        else
-            pw_fails[k] = list
-        end
+    list[#list + 1] = now
+    if #list >= PW_TRIES then
+        pw_lock_end, pw_fails = now + PW_LOCK_S, {}
+        return #list, true
     end
-    return most, locked
+    pw_fails = list
+    return #list, false
 end
 
 -- Not let in for its password: KICK|6|<sub>|<minutes>, the host's notice
@@ -662,13 +807,13 @@ local function ask_password(r, name, sid, when)
         refuse_pw(r, PW_UNSET, name, sid, "no join password is set yet (the World tab)", 0, "access_pw_unset", name)
         return true
     end
-    local mins = pw_locked(pw_keys(r), now)
+    local mins = pw_locked(now)
     if mins then
         refuse_pw(r, PW_LOCKED, name, sid, string.format("too many wrong passwords: locked for %d more min", mins),
             mins, "access_pw_locked", name, mins)
         return true
     end
-    r.access, r.access_since, r.pw_sent_at = "pw", now, now
+    r.access, r.access_since, r.pw_sent_at, r.access_why = "pw", now, now, nil
     net.send_to(r.pc, "ACCESS", "pw")
     log.info("admin: %s (%s) is not on allowed_players (join_access password; %s): asked for the join password; %s",
         name, sid or "no SteamID", when, r.spawned_once and "its character is already in the world"
@@ -681,7 +826,18 @@ end
 -- character is already in the world: nothing to hold).
 local function decide(r, name, sid, when)
     if r.kicked or r.access == "refused" then return true end
-    if r.access == "ok" then return false end
+    if r.access == "ok" then
+        -- let in before it claimed this SteamID: the claim is checked now
+        if sid and sid ~= r.access_sid then
+            if identity(r, name, sid) == "other" then
+                r.unproven = true
+                return ask_host(r, name, sid, when, "id")
+            end
+            r.access_sid, r.access_name = sid, name
+            keep_key(r, name, sid)
+        end
+        return false
+    end
     if r.access == "wait" or r.access == "pw" then
         -- waiting since ID_WAIT_S without its id: now it says who it is
         if r.access_guess and (sid or name ~= r.access_name) then
@@ -689,9 +845,14 @@ local function decide(r, name, sid, when)
             r.access_name, r.access_sid = name, sid
             if not r.hello then r.name = name end
             log.info("admin: the waiting %s said who it is (%s, %s)", name, sid or "no SteamID", when)
-            if M.is_allowed(name, sid) then
+            local who = identity(r, name, sid)
+            if who == "proven" and M.is_allowed(name, sid) then
                 admit(r, "on allowed_players: its id came while it waited")
                 return false
+            end
+            if who == "other" then
+                r.unproven = true
+                return ask_host(r, name, sid, when, "id")
             end
         end
         return not r.spawned_once
@@ -712,23 +873,28 @@ local function decide(r, name, sid, when)
         end
     end
     local mode = M.access_mode()
-    if mode == "open" then
+    local who = identity(r, name, sid)
+    local listed = M.is_allowed(name, sid)
+    r.access_name, r.access_sid = name, sid
+    r.unproven = who == "other" or (listed and who ~= "proven") or nil
+    if who ~= "other" and (mode == "open" or (listed and who == "proven")) then
         r.access = "ok"
-        if max > 0 then log.info("admin: %s let in (%d of max_players %d with it; %s)", name, n + 1, max, when) end
+        keep_key(r, name, sid)
+        if listed and mode ~= "open" then
+            log.info("admin: %s (%s) is on allowed_players: let in (join_access %s; %s)", name, sid or "no SteamID", mode, when)
+        elseif max > 0 then
+            log.info("admin: %s let in (%d of max_players %d with it; %s)", name, n + 1, max, when)
+        end
         return false
     end
-    if M.is_allowed(name, sid) then
-        r.access = "ok"
-        log.info("admin: %s (%s) is on allowed_players: let in (join_access %s; %s)", name, sid or "no SteamID", mode, when)
-        return false
-    end
-    if mode == "list" then
+    if mode == "list" and not listed then
         refuse(r, KICK_LIST, name, sid, when)
         return true
     end
+    -- somebody else's identity: no password settles that
+    if who == "other" then return ask_host(r, name, sid, when, "id") end
     if mode == "password" then return ask_password(r, name, sid, when) end
-    -- approve: the host decides
-    return ask_host(r, name, sid, when)
+    return ask_host(r, name, sid, when, listed and "id" or nil)
 end
 
 -- 1 s and after a change: answers that came by themselves (the mode or the
@@ -739,29 +905,31 @@ local function access_tick(now)
         if not r.kicked and ue.valid(r.pc) then
             if r.access == "wait" then
                 local name, sid = tostring(r.access_name or r.name or "?"), r.access_sid
-                if mode == "open" then
+                local who, listed = identity(r, name, sid), M.is_allowed(name, sid)
+                if who ~= "other" and mode == "open" then
                     admit(r, "join_access is open now")
-                elseif M.is_allowed(name, sid) then
-                    admit(r, "on allowed_players now")
-                elseif mode == "list" then
+                elseif listed and who == "proven" then
+                    admit(r, "on allowed_players, and it is who it says")
+                elseif mode == "list" and not listed then
                     refuse(r, KICK_LIST, name, sid, "join_access switched to list")
-                elseif mode == "password" then
+                elseif mode == "password" and who ~= "other" then
                     ask_password(r, name, sid, "join_access switched to password")
                 elseif now - (r.access_since or now) >= ACCESS_WAIT_S then
                     refuse(r, KICK_TIMEOUT, name, sid, "no answer")
                 end
             elseif r.access == "pw" then
                 local name, sid = tostring(r.access_name or r.name or "?"), r.access_sid
-                if mode == "open" then
+                local who, listed = identity(r, name, sid), M.is_allowed(name, sid)
+                if who ~= "other" and mode == "open" then
                     admit(r, "join_access is open now")
-                elseif M.is_allowed(name, sid) then
-                    admit(r, "on allowed_players now")
-                elseif mode == "list" then
+                elseif listed and who == "proven" then
+                    admit(r, "on allowed_players, and it is who it says")
+                elseif mode == "list" and not listed then
                     refuse(r, KICK_LIST, name, sid, "join_access switched to list")
-                elseif mode == "approve" then
-                    ask_host(r, name, sid, "join_access switched to approve")
+                elseif mode ~= "password" then
+                    ask_host(r, name, sid, "join_access switched to " .. mode, listed and "id" or nil)
                 elseif now - (r.access_since or now) >= PW_WAIT_S then
-                    log.warn("admin: %s: no answer to the password request in %d s (an older mod?)", name, PW_WAIT_S)
+                    log.warn("admin: %s: no answer to the password request in %d s", name, PW_WAIT_S)
                     refuse_pw(r, PW_NONE, name, sid, string.format("no answer in %d s", PW_WAIT_S), 0,
                         "access_pw_none", name)
                 elseif now - (r.pw_sent_at or 0) >= PW_ASK_EVERY_S then
@@ -803,7 +971,8 @@ function M.waiting()
         if r.access == "wait" and not r.kicked then
             local since = r.access_since or now
             out[#out + 1] = { key = key, name = tostring(r.access_name or r.name or "?"), sid = r.access_sid,
-                              since = since, secs = math.max(0, now - since), index = r.index or 0 }
+                              since = since, secs = math.max(0, now - since), index = r.index or 0,
+                              why = r.access_why }
         end
     end
     table.sort(out, function(a, b)
@@ -866,8 +1035,7 @@ local function on_password(f, pc)
         refuse_pw(r, PW_UNSET, name, sid, "no join password is set any more (the World tab)", 0, "access_pw_unset", name)
         return
     end
-    local keys = pw_keys(r)
-    local mins = pw_locked(keys, now)
+    local mins = pw_locked(now)
     if mins then
         refuse_pw(r, PW_LOCKED, name, sid, string.format("too many wrong passwords: locked for %d more min", mins),
             mins, "access_pw_locked", name, mins)
@@ -879,12 +1047,7 @@ local function on_password(f, pc)
         return
     end
     if got ~= want then
-        if #keys == 0 then
-            refuse_pw(r, PW_WRONG, name, sid, "a wrong password (no network address: not counted)", 0,
-                "access_pw_wrong_nc", name)
-            return
-        end
-        local n, locked = pw_count(keys, now)
+        local n, locked = pw_count(now)
         if locked then
             refuse_pw(r, PW_LOCKED, name, sid, string.format("a wrong password, %d within %d min: locked for %d min",
                 n, PW_WINDOW_S // 60, PW_LOCK_S // 60), PW_LOCK_S // 60, "access_pw_locked", name, PW_LOCK_S // 60)
@@ -894,7 +1057,6 @@ local function on_password(f, pc)
         end
         return
     end
-    for _, k in ipairs(keys) do pw_fails[k] = nil end
     -- never said who it is (its placeholder name): let in, not put on the list
     local added, ok = false, nil
     if not r.access_guess or sid then added, ok = list_add(name, sid) end
@@ -930,7 +1092,15 @@ function M.on_early_id(r, name, sid)
     if not r or not S or S.role ~= "host" then return false end
     if r.kicked then return true end
     seen[r.key] = { name = name, sid = sid }
-    local banned, how = M.is_banned(name, sid)
+    local banned, how = M.is_banned(name, sid, r.client_key)
+    if not banned and not r.client_key then
+        -- its key first: asked for, and shown with the id it sends again
+        r.key_asked = r.key_asked or os.time()
+        if os.time() - r.key_asked < KEY_WAIT_S then
+            net.send_to(r.pc, "HOSTID", M.host_id())
+            return true
+        end
+    end
     if banned then
         log.info("admin: %s is banned (%s, at its early id): kicked before it gets a character", tostring(name), how)
         log.say("admin_banned_join", "warn", 8, tostring(name))
@@ -948,8 +1118,9 @@ function M.on_hello(r)
     local sid = known_sid(r.key)
     check_ban(r, sid, "hello")
     sent_rules[r.key], sent_ff[r.key] = nil, nil   -- (re)send the rules to this client
-    -- no early id (an older mod, persist_early_id off): decided now; a list
-    -- to check and no SteamID yet: once it comes (or SID_WAIT_S, access_tick)
+    -- no early id yet (persist_early_id off): decided now; a list to check
+    -- and no SteamID: once it comes (or SID_WAIT_S, access_tick). An early id
+    -- that claims a SteamID later is checked then (decide).
     if not r.kicked and r.access == nil then
         if sid or M.access_mode() == "open" then
             decide(r, tostring(r.name or "?"), sid, "hello")
@@ -1175,6 +1346,24 @@ local function answer_password(cs)
             or string.format("none kept for %s: an empty answer", target)))
 end
 
+-- Host, IDKEY|<key>: sent right before each early id.
+local function on_key(f, pc)
+    if not S or S.role ~= "host" then return end
+    for _, r in pairs(S.remote or {}) do
+        if r.pc == pc then
+            r.client_key = clean_key(f[1]) or r.client_key
+            return
+        end
+    end
+end
+
+-- Client, sdc_persist right before its early id: the key, once the host asked.
+function M.send_key()
+    local cs = S and S.client
+    if type(cs) ~= "table" or not cs.host_id then return end
+    net.send_to_host("IDKEY", M.client_key(cs.host_id))
+end
+
 function M.install(state)
     S = state
     install_command_guards()
@@ -1183,6 +1372,16 @@ function M.install(state)
     if type(pl) == "table" then pl.access_gate = M.access_gate end
     -- client -> host: JPW|<password> (the answer to ACCESS|pw)
     net.on("JPW", on_password)
+    -- client -> host: IDKEY|<key>; host -> client: HOSTID|<its number> (show your key)
+    net.on("IDKEY", on_key)
+    net.on("HOSTID", function(f)
+        if not S or S.role ~= "client" then return end
+        local cs, id = S.client, clean_key(f[1])
+        if type(cs) ~= "table" or not id or cs.host_id == id then return end
+        cs.host_id = id
+        local ps = package.loaded["sdc_persist"]
+        if type(ps) == "table" and type(ps.id_soon) == "function" then pcall(ps.id_soon) end
+    end)
     -- host -> client: KICK|<code> (0 kick, 1 ban, 2..6 not let in; 6: |<sub>|<minutes>)
     net.on("KICK", function(f)
         if not S or S.role ~= "client" then return end
@@ -1271,9 +1470,7 @@ end
 
 M._rules = function() return rules end
 M._saved = function() return saved end
-M._pw = function() return pw_fails, pw_locks end
-M._addr_of = addr_of
-M.PW_LIMITS = { tries = PW_TRIES, window_s = PW_WINDOW_S, lock_s = PW_LOCK_S, wait_s = PW_WAIT_S,
-                ask_every_s = PW_ASK_EVERY_S, max_chars = PW_MAX_CHARS }
+M._pw = function() return pw_fails, pw_lock_end end
+M._pw_reset = function() pw_fails, pw_lock_end = {}, 0 end
 
 return M

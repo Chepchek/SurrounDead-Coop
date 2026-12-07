@@ -91,7 +91,6 @@ end
 local function players_now()
     return 1 + #((core and core.S and core.S.remote_pcs) or {})
 end
-M.players_now = players_now
 
 -- The ceiling for `n` players (default: the players in this world now) and
 -- its parts: the value for up to four players, the step per player beyond

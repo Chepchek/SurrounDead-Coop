@@ -72,7 +72,7 @@ local function fake(module, id, ticks)
     end
     package.loaded[module] = m
 end
-for _, id in ipairs({ "kills", "offscreen", "killlog", "fx", "chase", "spawnnear", "scale", "optguard", "farmove", "cap",
+for _, id in ipairs({ "kills", "offscreen", "killlog", "fx", "chase", "spawnnear", "scale", "farmove", "cap",
                       "tough" }) do
     fake("sdc_ai_" .. id, id, false)
 end

@@ -34,7 +34,6 @@ local core
 local FN = "BndEvt__BP_Zombie_Master_AIOSubject_K2Node_ComponentBoundEvent_2_OnOptimizationUpdate__DelegateSignature"
 local L3 = 3
 local L2_FEATURES = 31        -- BP_MasterZombie @16446 / @16493
-M.L2_FEATURES = L2_FEATURES
 
 local function m_set_features(comp, a, f) comp:SetCharacterFeatures(a, f) end
 

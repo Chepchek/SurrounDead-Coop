@@ -1,9 +1,6 @@
 -- Mock test: frame-time spikes of the mod (0.12.2 "spikes" group).
 --   P  sdc_perf: the worst call of every hook / task per window and the mod's
 --      work per frame in the [PERF] line; nested calls counted once
---   G  the paced Lua collector: stopped automatic collector, small steps in
---      the frame loop, a cycle ends, the heap stays bounded, a failing driver
---      hands the collector back
 --   S  sdc_session: the 1 s ticks and phase B run in slices of a few ms, in
 --      order, a tick is not started over one still waiting, a world change drops
 --      the rest
@@ -69,96 +66,6 @@ check(rec_a.wmax == 0 and ts.wmax == 0 and ts.over == 0, "a real window resets t
 local line2 = perf.peek("status", ue_stub.task_stats)
 check(line2:find("worst calls: -", 1, true) ~= nil, "the next window starts empty")
 
--- ---------------------------------------------------------------- G: the paced collector
-print("G: paced Lua collector")
-local function heap() return collectgarbage("count") end
-collectgarbage("collect")
-check(perf.set_gc_mode("paced", 150, 200) == true, "paced mode accepted")
-check(perf.gc_mode == "paced" and not perf.pace.on and perf.pace.want, "mode set, driver wanted but not started")
-check(collectgarbage("isrunning") == true, "setting the mode does NOT stop the collector (main.lua may still die before the frame loop)")
-perf.frame()
-check(perf.pace.on and collectgarbage("isrunning") == false, "the first frame of the frame loop starts the driver and stops the collector")
--- the automatic collector is stopped: garbage stays until the frame loop collects it
-local base = heap()
-local keep
-for i = 1, 20000 do keep = { i, tostring(i), { i } } end
-local grown = heap()
-check(grown > base + 500, "the collector is stopped: the heap grows by itself (" .. string.format("%.0f", grown - base) .. " KB)")
--- live data of ~8 MB so a cycle is long
-local live = {}
-for i = 1, 40000 do live[i] = { id = i, name = "obj" .. i, pos = { x = i, y = i } } end
-local frames, worst_n = 0, 0
-local cycles0 = perf.pace.cycles
--- frames of fake time: each frame allocates a little, perf.frame() drives the collector
-for f = 1, 6000 do
-    for i = 1, 40 do keep = { f, i, "s" .. i } end
-    local c0 = os.clock
-    perf.frame()
-    frames = frames + 1
-    if perf.pace.cycles >= cycles0 + 2 then break end
-end
-check(perf.pace.cycles >= cycles0 + 2, "cycles end through the frame loop (" .. (perf.pace.cycles - cycles0) .. " in " .. frames .. " frames)")
-check(perf.pace.frames > 0 and perf.pace.frames < frames, "the collector worked only in some frames (" .. perf.pace.frames .. " of " .. frames .. ")")
-check(heap() < grown + 20000, "the heap stays bounded (" .. string.format("%.1f", heap() / 1024) .. " MB)")
--- a step is one small piece: the number of steps per frame is capped even if the clock never moves
-local steps = 0
-local real_cg = collectgarbage
-collectgarbage = function(opt, ...)
-    if opt == "step" then steps = steps + 1; return false end
-    return real_cg(opt, ...)
-end
-perf.pace.active = true
-steps = 0
-perf.frame()
-check(steps >= 1 and steps <= 400, "a frame with a frozen clock runs at most 400 steps (" .. steps .. ")")
--- far behind (heap 5x the live data): a bigger share, still capped
-perf.pace.base_kb = real_cg("count") / 6
-steps = 0
-perf.frame()
-check(steps == 400, "behind: still capped by the step limit (" .. steps .. ")")
-collectgarbage = real_cg
--- the 1 s watch: a heap far above the live data is collected there
-perf.pace.active = false
-perf.pace.base_kb = real_cg("count") / 4
-local cyc = perf.pace.cycles
-for _ = 1, 40 do perf.gc_watch(); perf.frame(); if perf.pace.cycles > cyc then break end end
-check(perf.pace.cycles > cyc, "gc_watch finishes a cycle when the frame loop stood still")
--- the watchdog: no frame for 3 calls (3 s): the automatic collector comes back, the next frame stops it again
-perf.pace.active = false
-local fr0 = perf.frames
-perf.gc_watch(); perf.gc_watch()
-check(perf.pace.on and collectgarbage("isrunning") == false, "two silent seconds: still driven")
-perf.gc_watch(); perf.gc_watch()
-check(not perf.pace.on and collectgarbage("isrunning") == true, "three silent seconds: the automatic collector is back on")
-check(logged("no frame for 3 s") ~= nil, "and it says so")
-perf.frame()
-check(perf.pace.on and collectgarbage("isrunning") == false, "frames again: the driver stops it again")
-perf.gc_watch(); perf.frame(); perf.gc_watch(); perf.frame(); perf.gc_watch(); perf.frame(); perf.gc_watch()
-check(perf.pace.on, "a watch with frames running between never trips")
--- the paced figures in the window line
-local pl = perf.report("window", ue_stub.task_stats)
-check(pl:find("paced: ", 1, true) ~= nil and pl:find("gc paced 150/200", 1, true) ~= nil, "[PERF] shows the paced collector: " .. (pl:match("lua heap[^|]*") or "?"))
--- a driver that fails hands the collector back
-collectgarbage = function(opt, ...)
-    if opt == "step" then error("boom") end
-    return real_cg(opt, ...)
-end
-perf.pace.active = true
-perf.frame()
-collectgarbage = real_cg
-check(perf.pace.on == false and perf.gc_mode == "incremental", "a failing driver: automatic collector back on")
-check(collectgarbage("isrunning") == true, "a failing driver: the collector is running again")
-perf.frame()
-check(perf.pace.on == false and collectgarbage("isrunning") == true, "and the next frame does not start the driver again")
-check(logged("paced Lua collector failed") ~= nil, "and it says so")
-perf.set_gc_mode("paced", 150, 200); perf.frame()
-check(collectgarbage("isrunning") == false, "(paced again)")
-check(perf.set_gc_mode("generational") == true and perf.pace.on == false, "another mode switches the driver off")
-check(collectgarbage("isrunning") == true, "leaving paced for generational restarts the collector")
-perf.set_gc_mode("paced", 150, 200); perf.frame()
-perf.set_gc_mode("incremental", 150, 200)
-check(collectgarbage("isrunning") == true and not perf.pace.on, "leaving paced for incremental restarts the collector")
-
 -- ---------------------------------------------------------------- S: session slices
 print("S: the session ticks in slices")
 local function stub()
@@ -168,7 +75,7 @@ local function stub()
         return f
     end })
 end
-local REAL = { sdc_session = true, sdc_log = true, sdc_config = true, sdc_perf = true }
+local REAL = { sdc_util = true, sdc_session = true, sdc_log = true, sdc_config = true, sdc_perf = true }
 table.insert(package.searchers, 2, function(name)
     if REAL[name] or not name:match("^sdc_") then return nil end
     return function() return stub() end

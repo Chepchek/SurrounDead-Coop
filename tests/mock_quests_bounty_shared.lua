@@ -177,9 +177,6 @@ local POWER_TASK = "/Game/Quests/Tasks/Quest_Task_PowerOnGenerator.Quest_Task_Po
 local SAFEZONE = "/Game/Quests/Quests/Random/Quest_TheSafeZone.Quest_TheSafeZone_C"
 local LAPTOP = "/Game/Inventory/Items/DataAssets/Quest/DA_MilitaryIntelLaptop.DA_MilitaryIntelLaptop"
 local MARKER = "/Game/Quests/Blueprints/Objects/BP_QuestMarker.BP_QuestMarker_C"
-local NC_BEGINQ = "/Script/Narrative.NarrativeComponent:BeginQuest"
-local NC_FORGETQ = "/Script/Narrative.NarrativeComponent:ForgetQuest"
-local NC_ONREP = "/Script/Narrative.NarrativeComponent:OnRep_PendingUpdateList"
 
 local function new_world(is_server)
     W = { objects = {}, paths = {}, hooks = {}, out = {}, cndt = {} }
@@ -216,8 +213,7 @@ local function new_world(is_server)
     class_asset(MARKER, "BP_QuestMarker_C")
     for _, p in ipairs({ GNC, BEGIN, CBEGIN, CEXIT, SPAWN, CNDT, TEVENT, JIG .. ":Handle Comp to Comp Move",
             JIG .. ":CheckVendorAmountOfMoney", WANDERER .. ":OnExecuteInteractEnded", GIVER_SERVER,
-            SPAWN_MARKER, SPAWN_MARKER_OBJ, REMOVE_MARKER, REWARD_XP, CRATE_OPEN, JOURNAL .. ":Show Quest", JOURNAL .. ":ForgetQuest",
-            NC_BEGINQ, NC_FORGETQ, NC_ONREP }) do
+            SPAWN_MARKER, SPAWN_MARKER_OBJ, REMOVE_MARKER, REWARD_XP, CRATE_OPEN, JOURNAL .. ":Show Quest", JOURNAL .. ":ForgetQuest" }) do
         fn_obj(p)
     end
     W.interact = asset("NarrativeDataTask", INTERACT_TASK)
@@ -354,7 +350,7 @@ ctx_map[rpawn] = { pc = rpc, pawn = rpawn }
 ctx_map[rpc] = { pc = rpc, pawn = rpawn }
 local S = { role = "host", remote_pcs = { rpc } }
 dlg.init(S); quests.init(S)
-dlg.install(); quests.install()
+dlg.install()
 dlg.register_handlers(); quests.register_handlers()
 quests.host_tick(1000)
 check(W.hooks[SPAWN_MARKER] and W.hooks[SPAWN_MARKER_OBJ] and W.hooks[REMOVE_MARKER] and W.hooks[REWARD_XP], "host: marker / reward hooks in")
@@ -496,7 +492,7 @@ ctx_map[rpawn] = { pc = rpc, pawn = rpawn }
 ctx_map[rpc] = { pc = rpc, pawn = rpawn }
 S = { role = "host", remote_pcs = { rpc } }
 dlg.init(S); quests.init(S)
-dlg.install(); quests.install()
+dlg.install()
 dlg.register_handlers(); quests.register_handlers()
 quests.host_tick(1000)
 local q4, _, st4 = bounty("Quest_Bounty_EliminateCoyotes001_C", "Coyote Checkpoint", { { desc = "Kill the coyotes", cur = 0, req = 5 } })
@@ -516,7 +512,7 @@ quests, dlg, net = fresh_modules()
 local cpc, cpawn = make_pc(true, { X = 0, Y = 0, Z = 0 })
 S = { role = "client", remote_pcs = {} }
 dlg.init(S); quests.init(S)
-dlg.install(); quests.install()
+dlg.install()
 dlg.register_handlers(); quests.register_handlers()
 quests.client_tick(2000, cpc, cpawn)
 local function deliver(msg)

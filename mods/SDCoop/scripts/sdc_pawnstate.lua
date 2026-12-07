@@ -85,6 +85,7 @@
 --     steps; the receiving side eases the head towards the value.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local net = require("sdc_net")
 local ctx = require("sdc_ctx")
@@ -216,10 +217,7 @@ local function copy_state(t)
     return c
 end
 
-local function dist2(a, b)
-    local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
-    return dx * dx + dy * dy + dz * dz
-end
+local dist2 = util.dist_sq
 
 local states = {}    -- [player id] = decoded state
 local published = nil    -- own state as last published (decoded)
