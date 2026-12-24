@@ -464,6 +464,18 @@ ok(hm.rows[1].name == "Me (you)" and hm.rows[1].ping == "" and hm.rows[2].name =
     "host table: the host without a ping, then Bob with his ping")
 ok(UI.hud_heads.name._text == "Player" and UI.hud_heads.ping._text == "Ping" and UI.hud_rows[2].name._text == "Bob"
     and UI.hud_rows[2].ping._text == "42 ms" and UI.hud_rows[3].row._vis == 1, "host table widgets: heads, Bob, no third row")
+do   -- the download button: only for the player whose mod is older
+    local real = session.VERSION
+    session.VERSION = "0.12.6"
+    session.state.role = "client"
+    for _, c in ipairs({ { "0.12.7", true }, { "0.12.6", false }, { "0.12.5", false }, { "dev", false } }) do
+        session.state.client = { host_name = "Alice", host_version = c[1] }
+        UI.refresh_status()
+        ok(UI.mod_outdated() == c[2], "host " .. c[1] .. ": outdated = " .. tostring(c[2]))
+        ok((UI.update_btn._vis ~= 1) == c[2], "host " .. c[1] .. ": download button " .. (c[2] and "shown" or "hidden"))
+    end
+    session.VERSION = real
+end
 session.state.role = "client"
 session.state.client = { host_name = "Alice", ping = 55, host_version = "0.6.99" }
 session.state.client.roster = {
@@ -618,7 +630,7 @@ local qh = io.open(dir .. "/sdc_quests.lua", "r")
 local qsrc = qh and qh:read("a") or ""
 if qh then qh:close() end
 local nbody = qsrc:match("local function notify%(text, english%)(.-)\nend")
-ok(nbody ~= nil and nbody:find("log.screen_text", 1, true) ~= nil and nbody:find("FText(shown)", 1, true) ~= nil,
+ok(nbody ~= nil and nbody:find("own_lang(text)", 1, true) ~= nil and qsrc:find("pcall(log.screen_text, text)", 1, true) ~= nil and nbody:find("FText(shown)", 1, true) ~= nil,
     "sdc_quests notify translates the HUD text")
 
 -- ---------------------------------------------------------------------------

@@ -419,7 +419,7 @@ rmed._p.Health = 100
 -- ------------------------------------------------------------ J3. a sleeping client dies (the host's view)
 -- a death is not "hurt": the client gets its death screen, not the "hurt" words
 print("J3. a sleeping client dies")
-local function client_dies(health, dead_flag, what)
+local function client_dies(health, dead_flag, what, total)
     handlers.SLEEP({ "x" }, rpc)
     rmed._p.Health, rpawn._p["PlayerDead?"] = 100, false
     handlers.SLEEP({ "2" }, rpc)
@@ -433,14 +433,56 @@ local function client_dies(health, dead_flag, what)
     for _, sm in ipairs(sent) do if sm.kind == "BED" and (sm.args[2] == "hurt" or sm.args[2] == "off") then hurt_sent = true end end
     check(not hurt_sent, what .. ": no 'hurt' / 'off' to the dead client")
     local cm = sent_kind("BED", "sleepst")
-    check(cm and args_of(cm) == "sleepst|wait|0|2|Friend|out", what .. ": the count wait 0/2 (" .. args_of(cm) .. ")")
+    check(cm and args_of(cm) == "sleepst|wait|0|" .. total .. "|Friend|out", what .. ": the count wait 0/" .. total .. " (" .. args_of(cm) .. ")")
     check(logged("Friend died while asleep") ~= nil and logged("was hurt while asleep") == nil,
         what .. ": host log says died, not hurt")
 end
-client_dies(0, false, "health 0 before the dead flag")
-client_dies(50, true, "the dead flag (health 50)")
+client_dies(0, false, "health 0 before the dead flag", 2)
+client_dies(50, true, "the dead flag (health 50)", 1)   -- (a dead player is not waited for)
 rmed._p.Health, rpawn._p["PlayerDead?"] = 100, false
 handlers.SLEEP({ "x" }, rpc)
+
+-- ------------------------------------------------------------ J4. players who cannot sleep are not waited for
+print("J4. nobody waits for a dead player or one without a character")
+do
+    local pc3 = new_obj("BP_PlayerController_C", "RemotePC3", { NetConnection = new_obj("IpConnection", "Conn3", {}, {}) }, {})
+    S.remote[pc3:GetFullName()] = { key = pc3:GetFullName(), pc = pc3, index = 2, name = "Third" }
+    S.remote_pcs = { rpc, pc3 }
+    -- a third player still loading: host + client asleep = the night passes
+    reset_round(2200)
+    local w = press_sleep()
+    check(args_of(sent_kind("BED", "sleepst")) == "sleepst|wait|1|2|Host|in", "loading player not counted: 1/2")
+    handlers.SLEEP({ "2" }, rpc)
+    check(transitions[#transitions].to == 650, "both asleep: the night passes")
+    run_delayed()
+    -- alive and awake: waited for; it dies: the next tick lets the night pass
+    local p3 = new_obj("BP_PlayerCharacter_C", "ThirdChar", { ["PlayerDead?"] = false }, {})
+    pc3._p.Pawn = p3
+    T = T + 5
+    reset_round(2200)
+    w = press_sleep()
+    sent = {}
+    handlers.SLEEP({ "2" }, rpc)
+    check(args_of(sent_kind("BED", "sleepst")):find("wait|2|3", 1, true) ~= nil and transitions[#transitions].to ~= 650,
+        "alive and awake: 2/3, waiting")
+    p3._p["PlayerDead?"] = true
+    loops.respawn()
+    check(transitions[#transitions].to == 650, "it dies: the night passes at the next tick")
+    run_delayed()
+    -- the host itself dead: the clients' night passes
+    p3._p["PlayerDead?"] = false
+    host_pawn._p["PlayerDead?"] = true
+    T = T + 5
+    reset_round(2200)
+    handlers.SLEEP({ "2" }, rpc)
+    check(#transitions == 0, "host dead, one client awake: waiting")
+    handlers.SLEEP({ "2" }, pc3)
+    check(#transitions == 1 and transitions[1].to == 650, "host dead, both clients asleep: the night passes")
+    run_delayed()
+    host_pawn._p["PlayerDead?"] = false
+    S.remote[pc3:GetFullName()], S.remote_pcs = nil, { rpc }
+    T = T + 5
+end
 
 -- ------------------------------------------------------------ K. the client's side
 print("K. client side")

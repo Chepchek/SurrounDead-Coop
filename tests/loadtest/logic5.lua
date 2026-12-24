@@ -100,20 +100,20 @@ local cloth = { __name = "DA_Cloth", __cls = "JigsawItem_DataAsset_C", __path = 
 local slot = { __name = "slotA", ItemUniqueID = G(77), ContainerMother = cont, SlotIndex = 12, IsPending = true, JigDataAsset = cloth, ItemCount = 2 }
 pending[#pending + 1] = slot
 pend(C(mycomp), P({}), P(true), P(slot), P(false))
-add(C(mycomp), P(mycomp), P(cloth), P(2), P(false), P(G(0)))
+add(C(mycomp), P(mycomp), P(cloth), P(2), P(true), P(false), P(false), P(G(0)))
 assert(removed_uids[1] == 77, "placeholder not removed")
 assert(sent[1] and sent[1][1] == "IGAIN" and sent[1][2] == cloth.__path and sent[1][3] == 2, "IGAIN not sent")
 assert(has_log("placeholder in BACKPACK slot 12, pending: pending request dropped"), "local add log wrong")
 -- stacking: nothing to remove, still asked
 pend(C(mycomp), P({}), P(true), P({ __name = "stackslot", ItemUniqueID = G(5) }), P(true))
-add(C(mycomp), P(mycomp), P(cloth), P(1), P(false), P(G(0)))
+add(C(mycomp), P(mycomp), P(cloth), P(1), P(true), P(false), P(false), P(G(0)))
 assert(#sent == 2 and has_log("would stack"), "stack case wrong")
 -- no room: the game drops a local pickup
 local destroyed = false
 local pickup = { __name = "BP_StaticMeshPickup_C_1", Role = 3, K2_DestroyActor = function() destroyed = true end }
 pend(C(mycomp), P({}), P(true), P(nil), P(false))
 drop(C(me), P({}), P("None"), P(pickup))
-add(C(mycomp), P(mycomp), P(cloth), P(1), P(false), P(G(0)))
+add(C(mycomp), P(mycomp), P(cloth), P(1), P(true), P(false), P(false), P(G(0)))
 assert(destroyed and has_log("local pickup BP_StaticMeshPickup_C_1 removed"), "local drop not removed")
 assert(#sent == 3, "no-room gain not sent")
 -- a crafting answer path is untouched: armed calls are crafts, not local adds

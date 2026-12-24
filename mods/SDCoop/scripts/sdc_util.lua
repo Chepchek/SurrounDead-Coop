@@ -98,4 +98,16 @@ function M.parse_loc(s)
     return { X = tonumber(x), Y = tonumber(y), Z = tonumber(z) }
 end
 
+-- Mod versions "0.12.5" against "0.12.6": -1 / 0 / 1; nil when one is not three numbers.
+function M.version_cmp(a, b)
+    local a1, a2, a3 = tostring(a or ""):match("^v?(%d+)%.(%d+)%.(%d+)$")
+    local b1, b2, b3 = tostring(b or ""):match("^v?(%d+)%.(%d+)%.(%d+)$")
+    if not a1 or not b1 then return nil end
+    for _, p in ipairs({ { a1, b1 }, { a2, b2 }, { a3, b3 } }) do
+        local x, y = tonumber(p[1]), tonumber(p[2])
+        if x ~= y then return x < y and -1 or 1 end
+    end
+    return 0
+end
+
 return M

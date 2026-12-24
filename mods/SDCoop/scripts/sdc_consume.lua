@@ -934,8 +934,8 @@ function M.client_spot(da, n)
     return kind, spot, slot_i, here
 end
 
--- BP_JigComponent.JigTryAddItemSomewhere(LocalComp, ItemID, Count, out Added?,
--- out UID), post (client): single-player code adding an item on this machine
+-- BP_JigComponent.JigTryAddItemSomewhere(LocalComp, ItemID, Count,
+-- DropIfCantAdd?, out Added?, out FailedToDrop?, out UID), post (client): single-player code adding an item on this machine
 -- only. Its placeholder goes, and the host is asked for the item, where this
 -- screen put it.
 local function on_local_add(c, _, item_p, count_p)
@@ -953,7 +953,10 @@ local function on_local_add(c, _, item_p, count_p)
         -- the station (sdc_stations); this machine's copy only goes
         local other = c and c:get()
         local here = "no placeholder"
-        if ls and ls.slot and ue.valid(other) and cfg.get("item_gains_from_host") ~= false then
+        if ls and ls.slot and ls.stack then
+            -- (a real stack of the station it would grow, not a placeholder: it stays)
+            here = "would stack, nothing changed here"
+        elseif ls and ls.slot and ue.valid(other) and cfg.get("item_gains_from_host") ~= false then
             local _, how = remove_local_slot(other, ls.slot)
             here = "placeholder " .. how
         end
@@ -1855,7 +1858,8 @@ end
 -- (JigTryAddGetPendingRef: LocalJSIContainers), which only the owning machine
 -- has; on the host, for a remote player, it finds none and takes its no-room
 -- branch: GetPlayerPawn(self, 0) (sdc_ctx: that player).JigMP_OnRequestDropItem,
--- a pickup at the player's feet, Added? = false. The client's empty containers
+-- a pickup at the player's feet, Added? = true with a zero UID (before the game
+-- update of 2026-12: Added? = false). The client's empty containers
 -- were gone and the filled ones lay on the ground. In single player the item
 -- goes into the inventory where that player's windows put it; here the
 -- pickup this call just dropped waits at the feet while that client's screen
@@ -1898,13 +1902,18 @@ local function claim_drop(da, since)
     return nil
 end
 
--- BP_JigComponent.JigTryAddItemSomewhere(LocalComp, ItemID, Count, out Added?,
--- out UID), post (host).
-local function on_host_add(c, comp_p, item_p, count_p, added_p)
+-- BP_JigComponent.JigTryAddItemSomewhere(LocalComp, ItemID, Count,
+-- DropIfCantAdd?, out Added?, out FailedToDrop?, out UID), post (host). How it
+-- ended (@1137, @1576, @1655, @4509, @4846): into a slot or a stack = Added?
+-- with that item's UID; dropped at the player = Added? with a zero UID; no
+-- room and DropIfCantAdd? false, or the slot refused it = not Added?, no drop.
+local function on_host_add(c, comp_p, item_p, count_p, added_p, uid_p)
     local wn = world_drops()
     local by_world = wn ~= host_add.world_seen
     host_add.world_seen = wn
-    if util.param(added_p) == true then return end
+    if util.param(added_p) ~= true then return end
+    local uid = ue.try(function() return util.guid_str(util.param(uid_p)) end)
+    if uid and uid ~= "0:0:0:0" then return end
     local comp = util.param(comp_p)
     if not ue.valid(comp) then comp = c and c:get() end
     if not ue.valid(comp) then return end
@@ -2360,13 +2369,13 @@ local hook_at = -100
 -- path once; a second RegisterHook on it would add a second callback, not
 -- replace the first): the client's single-player add of what a use gave, the
 -- host's add for a remote player that dropped the item.
-local function on_try_add(c, comp_p, item_p, count_p, added_p)
+local function on_try_add(c, comp_p, item_p, count_p, _, added_p, _, uid_p)
     if S.role == "client" then
         on_local_add(c, comp_p, item_p, count_p)
     elseif S.role == "host" then
         walking.touch(util.param(comp_p))   -- (an add, wherever it ended up: that inventory is walked again)
         walking.touch(c and c:get())
-        on_host_add(c, comp_p, item_p, count_p, added_p)
+        on_host_add(c, comp_p, item_p, count_p, added_p, uid_p)
     end
 end
 

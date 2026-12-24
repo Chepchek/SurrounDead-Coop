@@ -335,7 +335,7 @@ local function script(W)
   W.tick("grant")
   -- the game's own add (a fish, a well's water): JigTryAddItemSomewhere on that player's component
   table.insert(big.conts[21].items, { uid = 7300, n = 2, dur = 100, idx = 3 })
-  fire("JigTryAddItemSomewhere", big.jig, big.jig, DA, 2, true)
+  fire("JigTryAddItemSomewhere", big.jig, big.jig, DA, 2, true, true, false, G(7300))
   W.tick("game add")
   -- equip: the helmet goes to another container
   local h = remove_item(big.conts, 10)

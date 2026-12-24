@@ -540,5 +540,31 @@ check(logged("quest 'The Safe Zone' +300 XP from the host: the reward event ran 
     "client: the host's QX for it: same name, not added again")
 no_trivial("client")
 
+-- a player whose game is English: notices and the tracker in English
+do
+    local i18n = require("sdc_i18n")
+    i18n.language = function() return "en" end
+    local shown = {}
+    local function text_obj() return new({ "TextBlock" }, "TB", { Font = {} }, {
+        SetText = function(_, s) shown[#shown + 1] = s end, SetFont = function() end }) end
+    local box = new({ "VerticalBox" }, "Box", {}, { ClearChildren = function() end, AddChildToVerticalBox = function() end })
+    local task = new({ "Widget" }, "TaskBox", {}, { SetVisibility = function() end })
+    local hud = new({ "NarrativeHUD" }, "FakeHUD", { QuestUpdatedText = text_obj(), QuestUpdatedSubtext = text_obj(),
+        BranchesBox = box, TaskBox = task, WidgetTree = new({ "WidgetTree" }, "Tree") },
+        { ["Add Notification"] = function(_, s) shown[#shown + 1] = s end })
+    dlg.hud = function() return hud end
+    W.paths["/Script/UMG.TextBlock"] = W.paths["/Script/UMG.TextBlock"] or new({ "Class" }, "TextBlock")
+    StaticConstructObject = function() return text_obj() end
+    T = T + 60
+    deliver("SDC1|QG|Coyote Checkpoint~Kill the coyotes^5^5^d~Take a photo^0^1^o")
+    T = T + 60
+    deliver("SDC1|QG")
+    local all = table.concat(shown, "\n")
+    check(all:find("Shared quest: Coyote Checkpoint", 1, true) and all:find("SHARED QUEST", 1, true)
+        and all:find("Kill the coyotes — done", 1, true) and all:find("Take a photo (optional)", 1, true)
+        and all:find("Shared quest finished: Coyote Checkpoint", 1, true), "English: the notices and the tracker are in English")
+    check(not all:find("[\208\209]"), "English: no Russian left (" .. all:gsub("\n", " / ") .. ")")
+end
+
 quiet_print(string.format("%d checks, %s", checks, fails == 0 and "ALL OK" or (fails .. " FAILED")))
 os.exit(fails == 0 and 0 or 1)

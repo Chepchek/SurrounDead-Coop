@@ -50,6 +50,10 @@ M.STR.ru = {
     st_client_noname = "Вы подключены к хосту.",
     st_ping = "Пинг %d мс.",
     st_version = "Версия мода у хоста %s, у вас %s.",
+    st_version_you = "Пора обновить мод у вас.",
+    btn_get_update = "Скачать новую версию",
+    get_update_opening = "Страница загрузки откроется в браузере (Alt+Tab, если игра на весь экран).",
+    st_version_host = "Мод пора обновить хосту.",
     st_connecting = "Подключение к %s…",
     st_opening = "Мир открывается для друзей…",
     st_opening_hint = "Меню перезагрузится.",
@@ -327,6 +331,10 @@ M.STR.en = {
     st_client_noname = "You are connected to the host.",
     st_ping = "Ping %d ms.",
     st_version = "The host runs mod version %s, you run %s.",
+    st_version_you = "Time to update your mod.",
+    btn_get_update = "Get the new version",
+    get_update_opening = "The download page opens in your browser (Alt+Tab if the game is full screen).",
+    st_version_host = "The host needs to update the mod.",
     st_connecting = "Connecting to %s…",
     st_opening = "Opening your world to friends…",
     st_opening_hint = "The menu will reload.",
@@ -1082,6 +1090,13 @@ toast_text("У торговца не хватает денег, чтобы эт�
 toast_text("Задание отмечено на карте", "Quest marked on the map")
 toast_text("Все задания с ноутбуков уже взяты. Приходите позже — ноутбук возвращён.",
     "All laptop quests are already taken. Come back later; the laptop is back.")
+-- sdc_quests: the HUD tracker
+toast_text("ЗАДАНИЯ ГРУППЫ", "GROUP QUESTS")
+toast_text("НОВОЕ ЗАДАНИЕ", "NEW QUEST")
+toast_text("ЗАДАНИЕ ОБНОВЛЕНО", "QUEST UPDATED")
+toast_text("ОБЩЕЕ ЗАДАНИЕ", "SHARED QUEST")
+toast_text("выполнено", "done")
+toast_text("необязательно", "optional")
 -- sdc_savecheck, sdc_steam, sdc_session
 toast_text("Совместная игра: автосохранение мира каждые 10 минут включено (настройка игры не изменена).",
     "Co-op: the world autosaves every 10 minutes (the game's setting is unchanged).")
@@ -1114,6 +1129,8 @@ M.TOAST_PATTERNS = {
       "The world was saved into a new slot %1 (the current one was the client's temporary slot)." },
     { "^Задания группы: (%d+)$", "Group quests: %1" },
     { "^Новое задание: (.+)$", "New quest: %1" },
+    { "^Общее задание: (.+)$", "Shared quest: %1" },
+    { "^Общее задание завершено: (.+)$", "Shared quest finished: %1" },
     { "^Выполнено: (.+)$", "Done: %1" },
     { "^Задание завершено: (.+)$", "Quest finished: %1" },
     { "^Задание выполнено: (.+) %(%+(%d+) опыта%)$", "Quest completed: %1 (+%2 XP)" },

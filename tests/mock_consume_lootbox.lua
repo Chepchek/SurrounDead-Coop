@@ -446,7 +446,7 @@ local function client_local_add(name, n, w, stack_slot)
     end
     fire("client", JIG .. "JigTryAddGetPendingRef", C(mycomp), P({ [F.ID] = DA[name], [F.COUNT] = n }), P(true),
         P(slot), P(stack_slot ~= nil))
-    fire("client", JIG .. "JigTryAddItemSomewhere", C(mycomp), P(mycomp), P(DA[name]), P(n), P(false), P(ZERO))
+    fire("client", JIG .. "JigTryAddItemSomewhere", C(mycomp), P(mycomp), P(DA[name]), P(n), P(true), P(false), P(false), P(ZERO))
     return slot
 end
 -- the client's use request reaching the host (SERVER_RequestConsumeItem post,
@@ -659,7 +659,7 @@ hpawn.IsLocallyControlled = function() return true end
 local hcomp = { __name = "BP_JigMultiplayer_host" }
 hcomp.GetOwner = function() return hpawn end
 local np = #pickups
-fire("host", JIG .. "JigTryAddItemSomewhere", C(hcomp), P(hcomp), P(DA.DA_SteyrAug), P(1), P(true), P(G(55)))
+fire("host", JIG .. "JigTryAddItemSomewhere", C(hcomp), P(hcomp), P(DA.DA_SteyrAug), P(1), P(true), P(true), P(false), P(G(55)))
 check(#calls == hc and #pickups == np and #outbox.client == 0 and not log_has("SteyrAug", n_log),
     "the host's own add (its widgets took it) is left alone")
 -- its own box's use is no remote player's use: no gain is paid for it
@@ -907,14 +907,21 @@ mycomp.JigTryAddGetPendingRef = strict(4, function(self, info, check_stack, out_
     if h then h(C(self), P(info), P(check_stack), P(slot), P(stack)) end
 end)
 -- the game's server code giving the remote player an item: no widget on the
--- host -> its drop at the player's feet, Added? false
+-- host -> its drop at the player's feet, Added? true with a zero UID (2026-12)
 local function game_add(name, n)
     CUR = "host"; WHO = "host"
     local out = {}
     rpawn:JigMP_OnRequestDropItem({ [F.ID] = DA[name], [F.COUNT] = n, [F.PENDING] = -1 }, "None", out)
-    fire("host", JIG .. "JigTryAddItemSomewhere", C(rcomp), P(rcomp), P(DA[name]), P(n), P(false), P(ZERO))
+    fire("host", JIG .. "JigTryAddItemSomewhere", C(rcomp), P(rcomp), P(DA[name]), P(n), P(true), P(true), P(false), P(ZERO))
     return out.ActorRef
 end
+-- an add that dropped nothing at the player: nobody is asked
+outbox.host = {}
+CUR = "host"; WHO = "host"
+fire("host", JIG .. "JigTryAddItemSomewhere", C(rcomp), P(rcomp), P(DA.DA_DirtyWaterJug), P(1), P(false), P(false), P(true), P(ZERO))
+fire("host", JIG .. "JigTryAddItemSomewhere", C(rcomp), P(rcomp), P(DA.DA_DirtyWaterJug), P(1), P(true), P(true), P(false), P(G(56)))
+check(sent_host("WHERE") == nil and not log_has("its drop was not found", n_log),
+    "no room without a drop, or into a slot (its UID): no question, no warning")
 n_log = #logs
 local a12, g12 = ncalls("AddNewItemSomewhere"), ncalls("Generate_AddNewItemToContainer")
 outbox.host, outbox.client = {}, {}

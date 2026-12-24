@@ -334,6 +334,8 @@ local function level(w)
     o.door7 = door({ "BP_DoubleBunkerDoor_C", "BP_MasterObject_C" }, "BP_DoubleBunkerDoor_C_7")
     o.door3 = door({ "BP_LargeBunkerEntrance_Small_C", "BP_LargeBunkerEntrance_C", "BP_MasterObject_C" },
         "BP_LargeBunkerEntrance_Small_C_3")
+    -- (the scientists' bunker of 2026-12: the same functions, its door slides up)
+    o.gdoor = door({ "BP_BunkerGarageDoors_C", "BP_MasterObject_C" }, "BP_BunkerGarageDoors_C_1")
     o.scan7 = scanner("BP_BunkerScanner_C_7", DA.Level1Keycard, { o.door7 })
     o.scan12 = scanner("BP_BunkerScanner_C_12", DA.Level1Keycard, { o.door3 })
     -- a locked laboratory sliding door (Event_Door: keycard of player 0, TL_DoorsKeycard)
@@ -522,7 +524,7 @@ local snd0 = #HW.sounds
 fire(HW, P.load, param(nil), param(HW.pc))
 ticks(40, 0.25)
 local n = HPW.objs and #HPW.objs or 0
-check(n == 8, "2 scanners, 2 bunker doors, a laboratory door, a circuit box, a switch, a siren listed (" .. n .. "), not the cable")
+check(n == 9, "2 scanners, 2 bunker doors, the scientists' garage door, a laboratory door, a circuit box, a switch, a siren listed (" .. n .. "), not the cable")
 check(HO.scan12._p["Unlocked?"] == true and HO.door3._p["Open?"] == true, "the save's bunker open again on the host")
 local door_snd = 0
 for i = snd0 + 1, #HW.sounds do if HW.sounds[i] == "door" then door_snd = door_snd + 1 end end
@@ -553,6 +555,15 @@ check(st(CW, CO.scan7) == "10", "the client's scanner unlocked")
 check(passable(CO.door7), "the client's copy of the door is open: the client walks through")
 ticks(70, 0.25)   -- the client's looks at 3, 8, 15 s, the host's idle passes
 check(passable(CO.door7) and #CO.door7._calls == 1, "it stays open, toggled once")
+
+print("== B3b. the garage door of the scientists' bunker")
+check(not passable(CO.gdoor), "(closed on the client)")
+WORLD = HW; HO.gdoor:CallInteractOnObject()
+ticks(30, 0.25); finish(HW); finish(CW)
+check(passable(HO.gdoor) and passable(CO.gdoor), "opened on the host: open on the client too")
+WORLD = HW; HO.gdoor:CallInteractOnObject()
+finish(HW); ticks(30, 0.25); finish(CW)
+check(not passable(HO.gdoor) and not passable(CO.gdoor), "closed again on both")
 
 print("== B4. the unlocked scanner used again closes the doors (the game's toggle): closed on both, then open again")
 WORLD = HW; HO.scan7:MC_CallInteract(rpawn)   -- the client's next press, on the host
@@ -661,7 +672,7 @@ CO = level(CW)   -- (the client joins it again)
 HS.real_menu_at, HS.in_menu = nil, false
 ticks(40, 0.25)
 local D7 = LVL .. "BP_DoubleBunkerDoor_C_7"
-check(HPW.objs ~= nil and #HPW.objs == 8 and HPW.idx[D7] and HPW.idx[D7].o == HO.door7, "the new level listed")
+check(HPW.objs ~= nil and #HPW.objs == 9 and HPW.idx[D7] and HPW.idx[D7].o == HO.door7, "the new level listed")
 -- the old door _7's memory now holds another live object (the new door _3)
 local ghost = OLD.door7
 ghost._valid, ghost._p, ghost._full = true, HO.door3._p, HO.door3._full
@@ -678,7 +689,7 @@ ghost._valid = false   -- (the stand-in for that memory goes with this level)
 print("== D1. the host dies (the death screen, the same world): the list stays; a player joining then gets the doors")
 HS.in_menu = true   -- no character of its own; not the main menu (real_menu_at stays nil)
 ticks(40, 0.25)
-check(HPW.objs ~= nil and #HPW.objs == 8, "the list kept while the host is dead")
+check(HPW.objs ~= nil and #HPW.objs == 9, "the list kept while the host is dead")
 CO = level(CW)
 WORLD = HW; H.world._t.snapshot(rpc)
 for _ = 1, 30 do WORLD = HW; H.world.tick(); deliver() end
@@ -729,7 +740,7 @@ HPW.flip["probe-test"] = { a = 1, v = true }
 HO = level(HW)
 ticks(100, 1.0)
 n = HPW.objs and #HPW.objs or 0
-check(n == 8, "listed again once its objects are in the world (" .. n .. ")")
+check(n == 9, "listed again once its objects are in the world (" .. n .. ")")
 check(HO.scan7._p["Unlocked?"] == true and HO.door7._p["Open?"] == true, "and the slot's states applied")
 check(HPW.flip["probe-test"] ~= nil, "a siren's press note kept")
 

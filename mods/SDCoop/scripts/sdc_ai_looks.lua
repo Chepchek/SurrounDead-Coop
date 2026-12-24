@@ -21,7 +21,7 @@
 -- Host: Archetype_* post-hooks note the letters; SelectArchetype's post-hook
 --   takes a snapshot and sends it to every client within 145 m (the 150 m net
 --   range: their copy exists): AIAPP|arch|mesh|material|bones|name|blendspace|
---   body|age, then the zombie through ClientRepObjRef (sdc_ai core). body =
+--   body|age|name form|defs|size, then the zombie through ClientRepObjRef (sdc_ai core). body =
 --   "capsule half height,mesh x,y,z,yaw" (live zombies only), age = seconds
 --   since the host's roll. A client that comes near later is served by a
 --   budgeted pass (every 2 s: the engine's GetAllActorsOfClass, at most 96
@@ -204,6 +204,7 @@ local function snapshot(z, key)
         name = name,
         bs = anim and zi.obj_path(ue.prop(anim, "Movement Blendspace")) or "",
         body = zi.body_string(z, mesh),
+        size = zi.scale_string(z, mesh),
         age = (k and k.born) and string.format("%d", math.floor(clock() - k.born)) or "",
     }
     if s.arch == "" then s.arch = "-" end
@@ -211,14 +212,14 @@ local function snapshot(z, key)
     return s
 end
 
--- AIAPP|arch|mesh|material|bones|name|blendspace|body|age|name form|defs: the
+-- AIAPP|arch|mesh|material|bones|name|blendspace|body|age|name form|defs|size: the
 -- long strings (asset paths, bones, name) as sdc_dict tokens, <defs> the
 -- definitions this client lacks (a horde of 30: the first look has them, the
 -- others only ids).
 local function send_look(pc, z, snap)
     local e = dict.encoder(ue.name(pc), "n")
     local ok = core.send_with_obj(pc, z, "AIAPP", snap.arch, e:ref(snap.mesh), e:ref(snap.mat), e:ref(snap.bones),
-        e:ref(snap.name), e:ref(snap.bs), snap.body, snap.age, snap.nf or "?", e:defs())
+        e:ref(snap.name), e:ref(snap.bs), snap.body, snap.age, snap.nf or "?", e:defs(), snap.size or "")
     if ok then e:commit() end
     return ok
 end
@@ -497,6 +498,16 @@ local function apply_body(z, mesh, b)
     return did
 end
 
+-- The mesh as tall and as wide as the host's (the copy rolled its own size when
+-- its mesh loaded; OnLoaded_* puts the host's back). Not on a corpse: its
+-- bodies are simulated.
+local function apply_size(z, mesh, s)
+    if not s or ue.prop(z, "IsDead?") == true then return false end
+    local have = zi.vec(ue.prop(mesh, "RelativeScale3D"))
+    if have and math.abs(have.X - s.X) + math.abs(have.Y - s.Y) + math.abs(have.Z - s.Z) < 0.005 then return false end
+    return (pcall(function() mesh:SetRelativeScale3D({ X = s.X, Y = s.Y, Z = s.Z }) end))
+end
+
 -- The hound's armour as on the host (by the name's form; an older host:
 -- its English name).
 local function fix_armour(z, mesh, own_name, snap, changed)
@@ -637,7 +648,7 @@ end
 -- (those change with every message and with the clock).
 local function look_key(snap)
     return table.concat({ snap.mesh or "", snap.mat or "", snap.bones or "", snap.name or "", snap.bs or "",
-                          snap.body or "", snap.arch or "", snap.nf or "" }, "|")
+                          snap.body or "", snap.arch or "", snap.nf or "", snap.size or "" }, "|")
 end
 
 local function apply(z, snap, why, carry)
@@ -746,6 +757,7 @@ local function apply(z, snap, why, carry)
     step("bs")
     local body = apply_body(z, mesh, snap.b)
     if body then changed[#changed + 1] = "body hh=" .. tostring(snap.b.hh) end
+    if apply_size(z, mesh, snap.s3) then changed[#changed + 1] = "size " .. snap.size end
     step("body")
     if cut("body") then return end
     fix_armour(z, mesh, own_name, snap, changed)
@@ -889,11 +901,12 @@ local function on_aiapp(f)
         return
     end
     local snap = { arch = f[1] or "-", mesh = mesh, mat = mat, bones = bones, name = name,
-                   bs = bs, body = f[7] or "", age = f[8] or "" }
+                   bs = bs, body = f[7] or "", age = f[8] or "", size = f[11] or "" }
     if f[9] ~= nil and f[9] ~= "?" then snap.nf = f[9] end
     snap.b = zi.parse_body(snap.body)
+    snap.s3 = zi.parse_scale(snap.size)
     snap.text = table.concat({ snap.arch, snap.mesh, snap.mat, snap.bones, snap.name, snap.bs, snap.body,
-                               snap.nf or "?" }, "|")
+                               snap.nf or "?", snap.size }, "|")
     seq_n = seq_n + 1
     snap.seq = seq_n
     core.expect_obj("look", snap)

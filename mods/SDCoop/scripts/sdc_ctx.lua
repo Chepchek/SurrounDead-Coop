@@ -867,6 +867,9 @@ end
 -- when the hooks did nothing. `dt` = the window in seconds.
 local pwin = {}
 local bwin = {}
+-- player-0 calls seen since the last [PERF] window (sdc_boxsleep)
+function M.calls() return PS.calls end
+
 function M.perf_text(dt)
     local d = {}
     for k, v in pairs(PS) do

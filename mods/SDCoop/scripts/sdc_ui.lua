@@ -1806,6 +1806,30 @@ local function on_bug_logs()
 end
 UI.on_bug_form, UI.on_bug_logs = on_bug_form, on_bug_logs
 
+-- This player's mod is older than another player's: the download page.
+local RELEASES_URL = "https://github.com/Chepchek/SurrounDead-Coop/releases/latest"
+function UI.on_get_update()
+    local ok, err = launch(RELEASES_URL, "download page")
+    log.toast(ok and T("get_update_opening") or T("bug_open_failed", RELEASES_URL), ok and "info" or "warn", 8,
+        "update: download page " .. (ok and "opened" or ("failed: " .. tostring(err))), "get_update")
+end
+
+-- True when someone in this world runs a newer version than this player.
+function UI.mod_outdated()
+    local st = session.state or {}
+    local cmp = require("sdc_util").version_cmp
+    if st.role == "client" then
+        local cs = st.client
+        return cs ~= nil and cmp(cs.host_version, session.VERSION) == 1
+    end
+    if st.role == "host" then
+        for _, r in pairs(st.remote or {}) do
+            if ue.valid(r.pc) and cmp(r.version, session.VERSION) == 1 then return true end
+        end
+    end
+    return false
+end
+
 local function build_bug()
     local b = new("VerticalBox")
     vadd(b, ltext(function() return T("bug_text", tostring(UI.VERSION)) end, 13, C.bone, { wrap = true }), 0, 8)
@@ -2324,6 +2348,10 @@ local function build_status()
     vadd(col, UI.status_title, 0, 2)
     UI.status_body = text("", 12, C.dim, { wrap = true })
     vadd(col, UI.status_body, 0, 0)
+    UI.update_btn = button("btn_get_update", "primary", UI.on_get_update)
+    vadd(col, UI.update_btn, 6, 0)
+    show(UI.update_btn, UI.mod_outdated())
+    UI.update_btn_shown = nil
     hadd(hb, col, true, 10, VALIGN_TOP)
     return hb
 end
@@ -3754,6 +3782,8 @@ function UI.status_model()
         if cs.host_version and cs.host_version ~= session.VERSION then
             m.color = C.warn
             parts[#parts + 1] = T("st_version", tostring(cs.host_version), tostring(session.VERSION))
+            local c = require("sdc_util").version_cmp(cs.host_version, session.VERSION)
+            if c == 1 then parts[#parts + 1] = T("st_version_you") elseif c == -1 then parts[#parts + 1] = T("st_version_host") end
         end
         m.body = table.concat(parts, " ")
     elseif ue.has_pending_connection() then
@@ -3830,6 +3860,11 @@ end
 
 function UI.refresh_status()
     if not ue.valid(UI.status_title) then return end
+    local old = UI.mod_outdated()
+    if old ~= UI.update_btn_shown and ue.valid(UI.update_btn) then
+        UI.update_btn_shown = old
+        show(UI.update_btn, old)
+    end
     local m = UI.status_model()
     local okr, err = pcall(refresh_rows, m)
     if not okr then log.err_throttled("ui-rows", "ui: rows: %s", tostring(err)) end

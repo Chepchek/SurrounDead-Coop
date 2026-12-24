@@ -113,10 +113,10 @@ end
 -- the well: jug, then bottle, in one call; each add drops its pickup first
 local p1 = pickup("BP_DirtyWaterJugPickup_C_1", jugD, 1)
 spawn(p1)
-hooks[ADD](C(djig), P(djig), P(jugD), P(1), P(false), P({}))
+hooks[ADD](C(djig), P(djig), P(jugD), P(1), P(true), P(true), P(false), P({ A = 0, B = 0, C = 0, D = 0 }))
 local p2 = pickup("BP_DirtyWaterBottlePickup_C_2", botD, 1)
 spawn(p2)
-hooks[ADD](C(djig), P(djig), P(botD), P(1), P(false), P({}))
+hooks[ADD](C(djig), P(djig), P(botD), P(1), P(true), P(true), P(false), P({ A = 0, B = 0, C = 0, D = 0 }))
 local a = asks()
 assert(#a == 2 and a[1][1] == pc and a[1][4] == jugD.__path and a[1][5] == 1 and a[2][4] == botD.__path,
   "the well's fills: that client's screen asked where each goes (WHERE)")
@@ -139,13 +139,13 @@ local p3 = pickup("BP_WoodenLogPickup_C_3", da("DA_WoodenLog"), 2)
 spawn(p3)
 world.stats.grants = world.stats.grants + 1
 local na = #asks()
-hooks[ADD](C(djig), P(djig), P(p3.BP_JigPickupComponent.ItemDataAsset), P(2), P(false), P({}))
+hooks[ADD](C(djig), P(djig), P(p3.BP_JigPickupComponent.ItemDataAsset), P(2), P(true), P(true), P(false), P({ A = 0, B = 0, C = 0, D = 0 }))
 assert(#asks() == na and p3.__valid ~= false, "world drop handled twice")
 -- the next add (a fish) is handled again
 local fishD = da("DA_RawPike")
 local p4 = pickup("BP_RawPikePickup_C_4", fishD, 2)
 spawn(p4)
-hooks[ADD](C(djig), P(djig), P(fishD), P(2), P(false), P({}))
+hooks[ADD](C(djig), P(djig), P(fishD), P(2), P(true), P(true), P(false), P({ A = 0, B = 0, C = 0, D = 0 }))
 a = asks()
 assert(#a == na + 1 and a[#a][4] == fishD.__path and a[#a][5] == 2 and p4.__valid ~= false, "fish not asked for")
 print("host: world drops left to the world module, a fish asked for")
@@ -157,25 +157,25 @@ assert(#items_place()._t.Q.pend == 0 and p2.__valid ~= false and p4.__valid ~= f
   and has_log("RawPike x2 for guest stays at its feet: no answer from its screen", "warn"), "no answer")
 -- drop not found: nothing asked
 local n_before = #asks()
-hooks[ADD](C(djig), P(djig), P(jugD), P(1), P(false), P({}))
+hooks[ADD](C(djig), P(djig), P(jugD), P(1), P(true), P(true), P(false), P({ A = 0, B = 0, C = 0, D = 0 }))
 assert(#asks() == n_before and has_log("its drop was not found", "warn"), "missing drop")
 -- an old pickup of the same item is not taken
 local p6 = pickup("BP_DirtyWaterJugPickup_C_6", jugD, 1)
 spawn(p6)
 offset = offset + 1
-hooks[ADD](C(djig), P(djig), P(jugD), P(1), P(false), P({}))
+hooks[ADD](C(djig), P(djig), P(jugD), P(1), P(true), P(true), P(false), P({ A = 0, B = 0, C = 0, D = 0 }))
 assert(#asks() == n_before and p6.__valid ~= false, "old pickup taken")
 -- the host's own add / a successful add: nothing
 local me = { __name = "host", __cls = "BP_PlayerCharacter_C", Controller = { __name = "HPC" } }
 local hjig = { __name = "HostJig", GetOwner = function() return me end }
-hooks[ADD](C(hjig), P(hjig), P(jugD), P(1), P(false), P({}))
+hooks[ADD](C(hjig), P(hjig), P(jugD), P(1), P(true), P(true), P(false), P({ A = 0, B = 0, C = 0, D = 0 }))
 hooks[ADD](C(djig), P(djig), P(jugD), P(1), P(true), P({}))
 assert(#asks() == n_before, "own / successful add touched")
 -- switched off
 cfgv.host_adds_to_inventory = false
 local p7 = pickup("BP_DirtyWaterJugPickup_C_7", jugD, 1)
 spawn(p7)
-hooks[ADD](C(djig), P(djig), P(jugD), P(1), P(false), P({}))
+hooks[ADD](C(djig), P(djig), P(jugD), P(1), P(true), P(true), P(false), P({ A = 0, B = 0, C = 0, D = 0 }))
 assert(#asks() == n_before and p7.__valid ~= false, "option ignored")
 cfgv.host_adds_to_inventory = nil
 assert(#granted == 0, "the plugin's any-grid add never used")
@@ -190,7 +190,7 @@ local mycomp = { __name = "MyJig", GetOwner = function() return cme end, LocalJS
 cme.BP_JigMultiplayer = mycomp
 items.client_tick()
 local empty = { __name = "DA_EmptyWaterCanteen", __path = "/Game/I/DA_EmptyWaterCanteen.DA_EmptyWaterCanteen" }
-hooks[ADD](C(mycomp), P(mycomp), P(empty), P(1), P(false), P({}))
+hooks[ADD](C(mycomp), P(mycomp), P(empty), P(1), P(true), P(true), P(false), P({ A = 0, B = 0, C = 0, D = 0 }))
 assert(to_host[#to_host] and to_host[#to_host][1] == "IGAIN" and to_host[#to_host][2] == empty.__path, "IGAIN not sent")
 print("client: drinking still asks the host for the empty container")
 for _, l in ipairs(logs) do if l:find("^err") then error("error logged: " .. l) end end

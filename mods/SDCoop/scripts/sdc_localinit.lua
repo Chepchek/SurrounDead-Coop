@@ -2,7 +2,7 @@
 --
 -- BP_PlayerCharacter runs its local-player setup only if the character
 -- already has a local controller at BeginPlay, or once more 0.5 s later
--- (ubergraph entry 8728, the resume point of that Delay). The setup starts the
+-- (ubergraph entry ENTRY, the resume point of that Delay). The setup starts the
 -- per-player timers (TraceForAI: the enemy health bar under the crosshair,
 -- TraceToWorldChecks, WeaponWallTrace, CameraWaterEffect, WaterAudioCheck),
 -- fills the weapon slot containers and asks the server for the inventory data.
@@ -12,8 +12,13 @@
 --
 -- Marker: the CameraWaterEffect timer, which the game never clears. When the
 -- own character still has no such timer a few seconds after it appeared and
--- its controller is now local, the game's own entry 8728 is run once, the
--- same way the engine resumes the Delay.
+-- its controller is now local, the game's own entry is run once, the same way
+-- the engine resumes the Delay.
+--
+-- The entry moves whenever BP_PlayerCharacter changes (8728 in 11.2026, 8891
+-- in the build of 17.11, 8907 in 27632406 of 24.12): after a game update look
+-- for the "Delay(self, 0.5, LatentActionInfo{skip<ENTRY>, -1627364864" of its
+-- pseudo-code. A wrong one runs from the middle of another statement.
 
 local log = require("sdc_log")
 local ue  = require("sdc_ue")
@@ -21,7 +26,7 @@ local cfg = require("sdc_config")
 
 local M = {}
 
-local ENTRY = 8728
+local ENTRY = 8907
 local MARK = "CameraWaterEffect"
 local WAIT_S = 3
 

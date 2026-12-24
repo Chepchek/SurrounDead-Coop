@@ -3,17 +3,19 @@
 --
 -- Disassembly workbench (W_DisassemblyWorkbenchUI, Buildable_DisassemblyWorkbench).
 -- The "Disassemble" button handler is UI code that does the whole job itself:
---   All Items = <station JigComponent>.GetContainerItems(true)  (MainJigContainers)
---   for each item: if ItemID.CanBeDisassembled? and DisassemblyItems is not empty:
+--   for each slot of JSIContainer_ToDisassemble.ArrayOfItems (the input grid's
+--   widget; up to the game update of 2026-12: "All Items" = GetContainerItems(true),
+--   every item of the station, the finished parts too): if ItemID.CanBeDisassembled? and DisassemblyItems is not empty:
 --     for each DisassemblyItems entry, once per unit of the stack:
 --       RandomFloatInRange(0, 100) <= SpawnChance ->
 --         JigTryAddItemSomewhere(station comp, entry.ItemID, RandomIntegerInRange(Min, Max))
 --     <station comp>.SERVER_RequestConsumeItem(station comp, item UID, item Count, "")
 --   else a "cannot be disassembled" notification.
--- On a client MainJigContainers is empty (the server's data), so the list is
--- empty and nothing happens; even if it were not, the consume RPC would go out
--- on the station's component, which the client does not own, and the engine
--- drops it. Fix: after the client's handler ran, the client asks the host
+-- On a client the widget has the items, so the handler runs its rolls there
+-- too, but nothing of it is real: MainJigContainers is empty (the server's
+-- data), so its adds only leave placeholders (sdc_consume's on_local_add
+-- removes them), and the consume RPC goes out on the station's component,
+-- which the client does not own: the engine drops it. Fix: after the client's handler ran, the client asks the host
 -- (DISASM, the station's class and place); the host finds the station this
 -- player is using and runs the same steps on the station's own data with the
 -- server's functions: the same rolls, the outputs into the station's output
@@ -21,9 +23,10 @@
 -- SERVER_RequestConsumeItem (run on the host; HandleLocalRequestConsumeItem ->
 -- MC_UpdateCount).
 -- Where the outputs go. The station has two grids (Buildable_Disassembly-
--- Workbench's ContainersSettings): "Container" 12x8 = the window's
--- JSIContainer_1 (top, the input) and "Disassembled" 12x6 = JSIContainer
--- (bottom, the output). The handler sets NonAdd = [JSIContainer_1] and
+-- Workbench's ContainersSettings): "Container" 8x4 (12x8 before 2026-12) =
+-- JSIContainer_ToDisassemble (the input) and "Disassembled" 12x8 (12x6) =
+-- JSIContainer_Disassembled (the output); before 2026-12 they were
+-- JSIContainer_1 and JSIContainer. The handler sets NonAdd = [the input] and
 -- JigTryAddItemSomewhere -> JigTryAddGetPendingRef leaves the NonAdd grids
 -- out: in single player (and the host's own click) an output stacks onto the
 -- same item in the bottom grid or takes a free slot there, else it drops at
@@ -143,13 +146,23 @@ local function client_only(station)
     return ue.role(station) == ue.ROLE_AUTHORITY and ue.is_runtime_spawned(station)
 end
 
--- W_DisassemblyWorkbenchUI's button handler, post (client): it found nothing
--- here; the host disassembles.
+-- The window's grids, the input first (JSIContainer_1: a game before 2026-12).
+local DISASM_GRIDS = { "JSIContainer_ToDisassemble", "JSIContainer_Disassembled", "JSIContainer_1" }
+local function window_station_comp(w)
+    for _, n in ipairs(DISASM_GRIDS) do
+        local comp = ue.try(function() return w[n].JigMultiplayerComp end)
+        if ue.valid(comp) then return comp end
+    end
+    return nil
+end
+
+-- W_DisassemblyWorkbenchUI's button handler, post (client): what it did here
+-- is not real; the host disassembles.
 local function on_disassemble_click(c)
     if S.role ~= "client" or cfg.get("stations_on_host") == false then return end
     local w = c and c:get()
     if not ue.valid(w) then return end
-    local comp = ue.try(function() return w.JSIContainer_1.JigMultiplayerComp end)
+    local comp = window_station_comp(w)
     local station = ue.valid(comp) and ue.try(function() return comp:GetOwner() end)
     local loc = ue.valid(station) and ue.location(station)
     if not loc then
@@ -542,11 +555,30 @@ local DISASM_SLICE_S = 0.003
 local disasm_run = nil
 
 -- is the item (uid string) still in the station with at least n of it?
+-- The station's own grids but the output one, { [uid] = true }; nil when unreadable.
+-- MainJigContainers is flat: the insides of backpacks, weapons and magazines are
+-- containers of their own in it; the station's grids are those in MainContainersIDs.
+local function input_grids(comp)
+    local out = M.output_grid(comp)
+    local own = nil
+    for _, g in ipairs(list_of(ue.prop(comp, "MainContainersIDs"))) do
+        local u = ue.try(guid_str, g)
+        if u and not (out and u == out.uid) then
+            own = own or {}
+            own[u] = true
+        end
+    end
+    return own
+end
+
 local function station_has(comp, u, n)
     local found = false
+    local own = input_grids(comp) or {}
     pcall(function()
         comp.MainJigContainers:ForEach(function(_, c)
-            c:get()[F_ITEMS]:ForEach(function(_, it)
+            local x = c:get()
+            if not own[guid_str(x[F_CONT_UID])] then return end
+            x[F_ITEMS]:ForEach(function(_, it)
                 local item = it:get()
                 if guid_str(item[F_USID]) == u and (tonumber(item[F_INFO][F_COUNT]) or 0) >= n then found = true end
             end)
@@ -559,11 +591,19 @@ end
 local function dis_start(station, pawn)
     local comp = ue.prop(station, "BP_JigMultiplayer")
     if not ue.valid(comp) then return nil end
-    -- the handler's GetContainerItems(true): every item of the station, taken once
+    -- the handler's list: the items lying in the input grid itself, taken once. Never the
+    -- output grid (finished parts can be disassembled themselves), never what is inside an item.
     local list = {}
+    local grid = M.output_grid(comp)
+    local own = input_grids(comp)
+    if not own then
+        log.warn("stations: disassembly at %s: the station's grids cannot be read, nothing taken", ue.short(station))
+    end
     pcall(function()
         comp.MainJigContainers:ForEach(function(_, c)
-            c:get()[F_ITEMS]:ForEach(function(_, it)
+            local x = c:get()
+            if not (own and own[guid_str(x[F_CONT_UID])]) then return end
+            x[F_ITEMS]:ForEach(function(_, it)
                 local item = it:get()
                 local info = item[F_INFO]
                 list[#list + 1] = { uid = guid_tbl(item[F_USID]), u = guid_str(item[F_USID]), da = info[F_ITEMID],
@@ -575,7 +615,7 @@ local function dis_start(station, pawn)
     run_fallbacks = 0
     return { station = station, pawn = pawn, comp = comp, list = list, i = 1, yielded = false, interrupted = false,
              -- where the results go: the output grid, as the station's window adds them
-             grid = M.output_grid(comp), placed = { grid = 0, dropped = 0, other = 0 }, done = {}, skipped = {},
+             grid = grid, placed = { grid = 0, dropped = 0, other = 0 }, done = {}, skipped = {},
              no_disasm = {} }   -- no_disasm: the DAs' "name" (the game's 'Item "X" cannot be disassembled', handler @1797)
 end
 

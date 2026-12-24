@@ -510,7 +510,7 @@ add_item(ap, "DA_Bandage", 2)
 ap._p.__loc = { X = 1000, Y = 2000, Z = 300 }
 QUEST[alpha.pc._short] = "quests@save1"
 quests.persist_save(alpha.pc)
-advance(16); host_tick()
+advance(62); host_tick()
 local live = doc("CoopA_SDCoop.json")
 check(live and live.players[KA] and live.players[KA].inv.items == 2, "live record written during play (2 items)")
 check(not exists(SAVEDIR .. "CoopA_SDCoop_commit.json"), "no commit before the game saves")
@@ -538,12 +538,12 @@ ap._p.__loc = { X = 9000, Y = 9000, Z = 500 }
 deliver("PSPROG", { pa().gen, progress.wire_encode(progress.flat_of("L.CurrentLevel=5;L.CurrentXP=10")), "-", "?" }, alpha.pc)
 QUEST[alpha.pc._short] = "quests@later"
 quests.persist_save(alpha.pc)
-advance(16); host_tick()
+advance(62); host_tick()
 local bravo = join("Bravo", GB)
 add_item(bravo.pc._p.Pawn, "DA_Water", 1)
 QUEST[bravo.pc._short] = "bravo quests"
 quests.persist_save(bravo.pc)
-advance(11); host_tick()
+advance(62); host_tick()
 live = doc("CoopA_SDCoop.json")
 check(live.players[KA].inv.items == 3 and live.players[KA].prog.L.CurrentLevel == 5, "live record: 3 items, level 5")
 check(live.players[KB] ~= nil, "Bravo has a live record")
@@ -587,7 +587,7 @@ check(logged("a live record from after the save was dropped", m1) ~= nil, "log o
 print("6. save to another slot (save as), then load each slot")
 add_item(ap3, "DA_Ammo", 30)
 add_item(ap3, "DA_Ammo", 30)
-advance(11); host_tick()
+advance(62); host_tick()
 check(inv_count(ap3) == 4, "Alpha has 4 items now")
 QUEST[alpha3.pc._short] = "quests@saveB"
 quests.persist_save(alpha3.pc)   -- (CoopA's file; the save binds and saves CoopB's)
@@ -627,7 +627,7 @@ print("7. a failed save commits nothing; old generations are deleted")
 load_world("CoopA")
 local alpha6 = join("Alpha", GA)
 add_item(alpha6.pc._p.Pawn, "DA_Rifle", 1)
-advance(11); host_tick()
+advance(62); host_tick()
 local m3 = log_mark()
 game_save("CoopA", false)
 check(doc("CoopA_SDCoop_commit.json").gen == 1, "failed save: the commit stays generation 1")
@@ -655,7 +655,7 @@ check(doc("CoopA_SDCoop_commit.json").gen == 4 and persist._hs.commit_wait == ni
 
 print("8. a crash in the middle of a commit: the previous commit stays whole")
 local bravo7 = join("Bravo", GB)
-advance(11); host_tick()
+advance(62); host_tick()
 persist._CM.STEP_BYTES = 1       -- one player per step
 game_save("CoopA", nil)
 hook(SAVED).pre(param(host_pc))
@@ -694,12 +694,12 @@ print("10. a PSID while the save's records are still being copied back: finished
 local alpha10 = join("Alpha", GA)
 local bravo10 = join("Bravo", GB)
 add_item(alpha10.pc._p.Pawn, "DA_Water", 1)
-advance(11); host_tick()
+advance(62); host_tick()
 game_save("CoopA", true)
 local committed_items = doc("CoopA_SDCoop_commit.json").players[KB].inv.items
 add_item(bravo10.pc._p.Pawn, "DA_Rifle", 1)
 add_item(bravo10.pc._p.Pawn, "DA_Rifle", 1)
-advance(11); host_tick()
+advance(62); host_tick()
 check(blob_items("CoopA_SDCoop_" .. KB) == committed_items + 2, "Bravo's live inventory moved on")
 persist._CM.STEP_BYTES = 1
 for k, r in pairs(S.remote) do leave(r) end
@@ -739,7 +739,7 @@ local alpha11, howm = join("Alpha", GA)
 check(howm == "restore" and inv_count(alpha11.pc._p.Pawn) == old_items, "Alpha keeps the current character (nothing lost)")
 check(logged("live record: no committed records yet", m5) ~= nil, "log on join: live record (migration)")
 add_item(alpha11.pc._p.Pawn, "DA_Knife", 1)
-advance(11); host_tick()
+advance(62); host_tick()
 crash_and_load("OldSlot")
 local alpha12 = join("Alpha", GA)
 check(inv_count(alpha12.pc._p.Pawn) == old_items, "a crash before any save: back to the migrated records")
@@ -760,7 +760,7 @@ local alpha13 = join("Alpha", GA)
 local committed_a = doc("CoopA_SDCoop_commit.json").players[KA].inv.items
 add_item(alpha13.pc._p.Pawn, "DA_Bandage", 1)
 add_item(alpha13.pc._p.Pawn, "DA_Bandage", 1)
-advance(11); host_tick()
+advance(62); host_tick()
 local live_a = inv_count(alpha13.pc._p.Pawn)
 local m6 = log_mark()
 load_world("CoopA")
@@ -803,7 +803,7 @@ add_item(alpha15.pc._p.Pawn, "DA_Rifle", 1)
 alpha15.pc._p.Pawn._p.__loc = { X = 60000, Y = 60000, Z = 100 }
 deliver("PSPROG", { pa().gen, progress.wire_encode(progress.flat_of("L.CurrentLevel=9;L.CurrentXP=1")), "-", "?" }, alpha15.pc)
 local charlie15 = join("Charlie", GC)
-advance(16); host_tick()
+advance(62); host_tick()
 leave(charlie15)
 advance(1); host_tick()
 check(doc("CoopA_SDCoop.json").players[KC] ~= nil and persist._live()[KC] ~= nil, "before the load: Charlie's live record")
@@ -832,6 +832,34 @@ local un = last("UNSTUCKTO", alpha15.pc)
 check(un and tonumber(un.args[1]) == c15.players[KA].pos.x, "Alpha moved back to the save's position")
 local charlie16, howc16 = join("Charlie", GC)
 check(howc16 == "fresh" and logged("a live record from after the save was dropped", m8) ~= nil, "Charlie rejoins: a new character")
+-- (24.12.2026) no ground under a client while the host's world loads: under the saved spot, falling
+do
+    local moves, real = {}, package.loaded["sdc_players"].host_move
+    package.loaded["sdc_players"].host_move = function(r) moves[#moves + 1] = r.name return true end
+    local ch = alpha15.pc._p.Pawn
+    local function z(v) ch._p.__loc = { X = c15.players[KA].pos.x, Y = c15.players[KA].pos.y, Z = v } end
+    z(100); for _ = 1, 4 do advance(1); host_tick() end
+    check(#moves == 0, "standing after the load: not moved")
+    z(-4000); advance(2); host_tick(); z(-12000); advance(2); host_tick()
+    check(#moves >= 1, "falling through the world after the load: moved next to the host")
+    local n = #moves
+    z(100); for _ = 1, 8 do advance(1); host_tick() end
+    check(#moves == n, "stands again: left alone")
+    z(-20000); advance(5); host_tick(); z(-40000); advance(2); host_tick()
+    check(#moves > n, "falls again within the watch: moved again")
+    n = #moves
+    z(100); advance(100); host_tick(); z(-20000); advance(2); host_tick(); z(-40000); advance(2); host_tick()
+    check(#moves == n, "long after the load: a fall is the game's own")
+    z(100); package.loaded["sdc_players"].host_move = real
+    -- the same place on the map but far under it: the restore moves it up
+    sent = {}; current_slot = "CoopA"
+    z(-60000); hook(LOAD).pre(param(nil), param(host_pc)); run_delayed(); host_tick()
+    local s = last("PSSET", alpha15.pc)
+    deliver("PSRDY", { s.args[1] }, alpha15.pc); advance(1); host_tick()
+    local u = last("UNSTUCKTO", alpha15.pc)
+    check(u ~= nil and tonumber(u.args[3]) > 0, "right under the saved spot: moved back up to it")
+    z(100)
+end
 -- a load right after a world change: done once (world_seen), the game's load event adds nothing
 leave(alpha15); leave(charlie16)
 load_world("CoopA")

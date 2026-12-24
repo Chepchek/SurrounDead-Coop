@@ -59,6 +59,7 @@ local P = {
     wood2 = DOORS .. "Buildable_WoodenDoor2.Buildable_WoodenDoor2_C",
     gate = DOORS .. "Buildable_WoodenGate.Buildable_WoodenGate_C",
     garage = DOORS .. "Buildable_GarageDoor.Buildable_GarageDoor_C",
+    garage2 = DOORS .. "Buildable_GarageDoor2.Buildable_GarageDoor2_C",
     base = "/Game/Blueprints/BuildingSystem/Actors/Buildable_MASTER.Buildable_MASTER_C",
     gen = "/Game/Blueprints/BuildingSystem/Actors/Generator/Buildable_GeneratorMaster.Buildable_GeneratorMaster_C",
 }
@@ -193,8 +194,8 @@ local function gate(where, short, loc)
     return d
 end
 
-local function garage(where, short, loc, powered)
-    return new_obj("Buildable_GarageDoor_C", short, { __loc = loc, ["Opened?"] = false, ["DoorOpening?"] = false,
+local function garage(where, short, loc, powered, cls, path)
+    return new_obj(cls or "Buildable_GarageDoor_C", short, { __loc = loc, ["Opened?"] = false, ["DoorOpening?"] = false,
         ["PoweredOn?"] = powered, ["RequiresPower?"] = true }, {
         OnInteractBuildable = function(self, actor)
             if not self._p["PoweredOn?"] then
@@ -202,7 +203,7 @@ local function garage(where, short, loc, powered)
             elseif not self._p["DoorOpening?"] then
                 self._p["DoorOpening?"] = true
             end
-            fire(machine, P.garage .. ":OnInteractBuildable", param(self), param(actor))
+            fire(machine, (path or P.garage) .. ":OnInteractBuildable", param(self), param(actor))
         end,
         ["Power On"] = function(self)
             if not self._p["PoweredOn?"] then self._p["PoweredOn?"] = true; fire(machine, F_POWER, param(self)) end
@@ -506,6 +507,19 @@ on("client")
 ch.WBDOOR({ "c", "Bogus_C 0,0,0 1 - -;Buildable_WoodenDoor_C bad 1 - -" }, client_pc)
 ch.WBDOOR({}, client_pc)
 check(fresh.status_line():find("known=0", 1, true) ~= nil, "malformed entries ignored")
+-- the taller garage door (Buildable_GarageDoor2, 2026-12): the same sync under its own class
+local G2 = "Buildable_GarageDoor2_C"
+local hg2 = garage("host", G2 .. "_2147000009", { X = 0, Y = 6000, Z = 0 }, true, G2, P.garage2)
+local cg2 = garage("client", G2 .. "_2146000009", { X = 0, Y = 6000, Z = 0 }, false, G2, P.garage2)
+check(hooks.host[P.garage2 .. ":OnInteractBuildable"] ~= nil, "tall garage door: hooked")
+take()
+host_use(hg2, host_pawn)
+local g2 = take("WBDOOR")
+check(#g2 == 1 and g2[1].msg:find("h 0,6000,0 1 - 1", 1, true) ~= nil, "tall garage door: its state goes out: " .. tostring(g2[1] and g2[1].msg))
+deliver(g2)
+T = T + 5
+tick("client", fresh)
+check(cg2["PoweredOn?"] == true and cg2["DoorOpening?"] == true, "tall garage door: power and opening as on the host")
 local bad = setmetatable({}, { __index = function() error("boom") end })
 check(pcall(hooks.host[P.wood .. ":OnInteractBuildable"], bad, bad) and pcall(hooks.client[F_GEN], bad),
     "broken hook arguments are caught")

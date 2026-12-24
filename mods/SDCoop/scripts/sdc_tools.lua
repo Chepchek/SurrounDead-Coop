@@ -25,6 +25,8 @@
 -- goggles are on (MYNVG) the host drains that battery with the same rate
 -- through the server's ServerFuncUpdateDurabilityByUID (which tells the
 -- client), and the client switches them off when the host's charge is gone.
+-- The game's low-charge warning (NightVisionCheck @1146 -> WarnValueIsBelow,
+-- 20 / 10 / 5 %) needs the same data: the host tells that player (sdc_notes).
 --
 -- Others checked: GPS / compass (sdc_playermarks, PEQUIP), the handheld
 -- flashlight (sdc_items / sdc_pawnstate), the fishing rod (equipped actor +
@@ -39,7 +41,7 @@ local ctx = require("sdc_ctx")
 local net = require("sdc_net")
 local consume = require("sdc_consume")   -- the shared inventory walk / equipment (host)
 
-local M = { stats = { tools_sent = 0, slot_writes = 0, nvg_checks = 0, nvg_drains = 0, nvg_offs = 0 } }
+local M = { stats = { tools_sent = 0, slot_writes = 0, nvg_checks = 0, nvg_drains = 0, nvg_offs = 0, nvg_warnings = 0 } }
 local S
 function M.init(state) S = state end
 
@@ -55,6 +57,13 @@ local ITEM_ID = "ItemID_28_01CA27D84AF7D1014D9E2E83894C1848"
 
 local RESEND = 10           -- s: the state is sent again this often even unchanged
 local NVG_RATE = 0.15       -- battery durability per second (0.015 every 0.1 s)
+-- BP_PlayerCharacter.NightVisionWarningLevels and the notice of NightVisionCheck
+-- @914-1146 (the game's text is English only)
+local NVG_WARN = { 5, 10, 20 }
+local NVG_WARN_TEXT = "Warning - Night Vision Battery is below %d%%"
+local NVG_WARN_ICON = "/Game/UI/Textures/over_250_survival_flat_icons/battery.battery"
+local NVG_WARN_COLOUR = { R = 0.5, G = 0.05, B = 0.05, A = 1 }
+local NVG_WARN_DELAY = 3
 
 local function is_locally_controlled(p)
     local ok, v = pcall(function() return p:IsLocallyControlled() end)
@@ -132,8 +141,28 @@ end
 
 local sent = {}        -- [pc address] = { s = last message, at = os.clock() }
 local nvg_on = {}      -- [pc address] = true while that client's goggles are on
+local nvg_warned = {}  -- [pc address] = the lowest level that player was warned about
 local last_tick = nil
 local tick = { dt = 1, mult = nil }   -- this tick's drain time step / depletion multiplier
+
+-- The goggles' battery of one player fell below a level: the game's warning on
+-- that player's screen, once per level (again after a fresh battery). Several
+-- levels at once (a nearly empty battery put in): the lowest only.
+local function nvg_warn(pc, k, dur)
+    local level = nil
+    for _, l in ipairs(NVG_WARN) do
+        if dur < l then level = l; break end
+    end
+    local was = nvg_warned[k]
+    nvg_warned[k] = level
+    if not level or dur <= 0 or (was and was <= level) then return end
+    local notes = package.loaded["sdc_notes"]
+    if type(notes) == "table" and type(notes.show_to) == "function" then
+        M.stats.nvg_warnings = M.stats.nvg_warnings + 1
+        pcall(notes.show_to, pc, NVG_WARN_TEXT:format(level), NVG_WARN_ICON, NVG_WARN_COLOUR, NVG_WARN_DELAY,
+            "tools: night vision battery low")
+    end
+end
 
 -- Host tick (1 s), once before the players (host_player): the drain's time
 -- step, the same for every player of the tick.
@@ -169,6 +198,7 @@ function M.host_player(pc, pass)
                 -- (and kept: its fingerprint follows the new value, sdc_consume)
                 consume.note_dur(pawn.BP_JigMultiplayer, bat.e.uid, out.NewDur)
                 bat.e.dur = out.NewDur
+                nvg_warn(pc, k, bat.dur)
             end
             if bat.dur <= 0 then log.info("tools: night vision battery of %s is empty", ue.short(pawn)) end
         end
@@ -291,7 +321,7 @@ function M.client_tick()
 end
 
 function M.reset()
-    sent, nvg_on, last_tick = {}, {}, nil
+    sent, nvg_on, nvg_warned, last_tick = {}, {}, {}, nil
     own = { got = false, bino = "", nvg = -1 }
     nvg_said = nil
     hook_at = -100

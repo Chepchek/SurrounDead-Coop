@@ -38,7 +38,7 @@
 --   sdc_chat     text chat between the players (Enter opens a line bottom left; host relays, names are the host's)
 --   sdc_persist other players' characters saved with the host's world (installed by sdc_progress via sdc_respawn)
 
-local VERSION = "0.12.5"
+local VERSION = "0.12.6"
 
 local log = require("sdc_log")
 local perf = require("sdc_perf")         -- [PERF] cost of every mod hook and task; wraps RegisterHook first
@@ -155,6 +155,9 @@ session.world_reset_hooks.shower = function(why) require("sdc_shower").reset(why
 local poiclear = require("sdc_poiclear")  -- major places (boss + special container): a client's clearing counts for it; every map shows the host's world
 poiclear.install(session.state)           -- POIST/POICL/POIQ handlers; the client's OpenContainer hook comes from the tick
 session.world_reset_hooks.poiclear = function(why) poiclear.reset(why) end
+local boxsleep = require("sdc_boxsleep")  -- containers far from everyone that never stop asking for the player (after a save load in the session)
+boxsleep.install(session.state)
+session.world_reset_hooks.boxsleep = function() boxsleep.reset() end
 session.world_reset_hooks.combat =function(why) require("sdc_combat").reset(why) end
 -- sdc_ownsounds (set up by sdc_session): its sound / attenuation caches go with the world
 session.world_reset_hooks.ownsounds = function() require("sdc_ownsounds").reset() end
@@ -271,6 +274,7 @@ ue.delay("boot", 4000, function()
     local swim = require("sdc_swim")
     ue.every("swim", 100, swim.tick)   -- client: looks for water under its own character
     ue.every("poiclear", 500, poiclear.tick)  -- host: major places' state to clients (2 s); client: hook, POIQ, 2 s map pass
+    ue.every("boxsleep", 1000, boxsleep.tick)
     ue.every("chat", 250, chat.tick)          -- who may talk, the feed's widget; nothing in single player
     local perf_last = os.clock()
     ue.every("perf", 1000, function()

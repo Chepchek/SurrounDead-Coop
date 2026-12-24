@@ -96,7 +96,7 @@ end
 -- the game's own add of a harvest on this client: no IGAIN
 for _, short in ipairs({ "DA_WoodenLog", "DA_Rock", "DA_ScrapMetal" }) do
   local n0 = #sent
-  add(C(mycomp), P(mycomp), P(da(short)), P(3), P(false), P(G(0)))
+  add(C(mycomp), P(mycomp), P(da(short)), P(3), P(true), P(false), P(false), P(G(0)))
   check(#sent == n0, "client: " .. short .. " x3 from a world object: no IGAIN (the host grants it)")
 end
 check(has_log("from a world object: the host grants it") ~= nil, "client: harvest logged as the host's grant")
@@ -104,7 +104,7 @@ check(has_log("from a world object: the host grants it") ~= nil, "client: harves
 -- an item a use gave (a torn shirt's cloth): asked for as before
 local n1 = #sent
 local cloth = da("DA_Cloth")
-add(C(mycomp), P(mycomp), P(cloth), P(2), P(false), P(G(0)))
+add(C(mycomp), P(mycomp), P(cloth), P(2), P(true), P(false), P(false), P(G(0)))
 check(#sent == n1 + 1 and sent[#sent][1] == "IGAIN" and sent[#sent][2] == cloth.__path and sent[#sent][3] == 2,
   "client: DA_Cloth x2 from using an item: IGAIN sent")
 
@@ -112,7 +112,7 @@ check(#sent == n1 + 1 and sent[#sent][1] == "IGAIN" and sent[#sent][2] == cloth.
 cfgv.world_harvest = false
 local n2 = #sent
 local wood = da("DA_WoodenLog")
-add(C(mycomp), P(mycomp), P(wood), P(1), P(false), P(G(0)))
+add(C(mycomp), P(mycomp), P(wood), P(1), P(true), P(false), P(false), P(G(0)))
 check(#sent == n2 + 1 and sent[#sent][1] == "IGAIN" and sent[#sent][2] == wood.__path,
   "client: world_harvest off: DA_WoodenLog asked for (IGAIN)")
 cfgv.world_harvest = nil

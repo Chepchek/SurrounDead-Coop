@@ -81,7 +81,10 @@
 --       (causer player 0), SpawnDamageNumbers; radial impulse; destroy.
 --     BP_ProjectileArrow (crossbow bolt): flesh -> WeaponOwner.SERVER_DamageEvent
 --       (body / head), other -> WeaponOwner.Trace_Impact; a BP_BoltAmmoPickup
---       at the bolt (the bolt to pick up again); the bolt goes 2 s later.
+--       at the bolt (the bolt to pick up again); the bolt goes 2 s later. Since
+--       2026-12 TryAddToInventory (@1395) first puts the bolt into the hit
+--       actor's inventory (BP_JigComponent: a zombie, a container); it is then
+--       destroyed in the same call, with no pickup.
 --     BP_FlareRoundProjectile: an AI it hits burns (SetBurning, causer player
 --       0); the flare (a 40 m point light) lies where it stopped, for good.
 --   A client's projectile therefore did nothing that counts (pawns refuse its
@@ -110,7 +113,8 @@
 --     the copy is put at the host's point and set off by its own hit event
 --     (the game's explosion here; its damage does nothing on a client);
 --     THRFX stop -> the copy stops at the host's point and rotation (a bolt
---     goes 2 s later, as in the game), and the shooter gets its hit marker
+--     goes 2 s later, as in the game; THRFX gone: at once, the target kept
+--     it), and the shooter gets its hit marker
 --     (sdc_dmgnum) for a bolt that hit flesh.
 -- Config: launcher_sync.
 -- sdc_ffire (friendly fire) asks who threw a blast that just went off and
@@ -134,7 +138,7 @@ local M = {
         -- projectiles: client own / kept local; host spawned for clients /
         -- refused / own announced; stops sent; copies stopped / set off
         proj_own = 0, proj_local = 0, proj_host = 0, proj_refused = 0, proj_host_own = 0,
-        proj_stops = 0, proj_stopped = 0, proj_boom = 0, proj_markers = 0,
+        proj_stops = 0, proj_stopped = 0, proj_boom = 0, proj_markers = 0, bolts_kept = 0,
     },
 }
 
@@ -198,6 +202,7 @@ local PROJ = {
 }
 local FN_FINISH = "/Script/Engine.GameplayStatics:FinishSpawningActor"
 local FN_DAMAGE_EVENT = "/Game/Inventory/Items/Pickups/Weapons/Firearms/BP_FirearmPickup.BP_FirearmPickup_C:SERVER_DamageEvent"
+local FN_BOLT_KEPT = PROJ_DIR .. "BP_ProjectileArrow.BP_ProjectileArrow_C:TryAddToInventory"
 local COLL_NONE = 0             -- ECollisionEnabled::NoCollision
 local COLL_DEFAULT = 3          -- QueryAndPhysics, if the original could not be read
 local PROJ_RATE_N, PROJ_RATE_S = 8, 2   -- projectiles per player and window
@@ -685,6 +690,12 @@ end
 -- flare stopped at loc, rot; flesh = body / head when the bolt hit one).
 local function apply_proj_fx(key, g, e, info, phase, loc, rot, flesh)
     if e and e.kept then return end
+    if phase == "gone" then   -- the target kept the bolt: no copy in the air
+        local c = e and find_actor(e.path, info.short) or nil
+        if c then pcall(function() c:K2_DestroyActor() end) end
+        if e then e.done = true end
+        return
+    end
     if e and e.own and phase == "stop" and (flesh == "body" or flesh == "head") and not e.marked then
         e.marked = true
         local d = package.loaded["sdc_dmgnum"]
@@ -834,7 +845,22 @@ local function proj_weapon_of(pawn, short)
     return found
 end
 
+local on_bolt_kept   -- below
+
+-- With the first bolt: its class is in memory now (an older game has no such
+-- function: asked once).
+local function hook_bolt_kept()
+    if st.kept_asked then return end
+    st.kept_asked = true
+    local ok = ue.find_object(FN_BOLT_KEPT) ~= nil and pcall(RegisterHook, FN_BOLT_KEPT, function(c, target_p, added_p)
+        local okc, e = pcall(on_bolt_kept, c, target_p, added_p)
+        if not okc then log.err_throttled("throw.kept", "throw: TryAddToInventory hook: %s", tostring(e)) end
+    end)
+    log.info("throw: TryAddToInventory hook %s (bolts the target keeps)", ok and "ok" or "not there")
+end
+
 local function track_proj(actor, info, pc, seq, weapon)
+    if info.short == "BP_ProjectileArrow_C" then hook_bolt_kept() end
     local e = host_track(actor, info, pc, seq)
     e.path = ue.path(actor)
     e.weapon = weapon and addr(weapon) or nil
@@ -945,6 +971,27 @@ local function on_damage_event(c, head_p, _, imp_p)
     end
     if not best then return end
     send_stop(best, best_actor, get(head_p) == true and "head" or "body")
+end
+
+-- BP_ProjectileArrow.TryAddToInventory(Actor, out Added?), after it ran on the
+-- host: the target kept the bolt, which is destroyed right after this call (the
+-- next tick would find nothing: a bolt that hit no flesh would fly on on the
+-- clients). The copies stop here and go.
+on_bolt_kept = function(c, _, added_p)
+    if not S or S.role ~= "host" or get(added_p) ~= true then return end
+    local actor = get(c)
+    local a = actor ~= nil and addr(actor) or nil
+    local e = a and st.sticks[a]
+    if not e then return end
+    send_stop(e, actor, "")   -- (nothing when its SERVER_DamageEvent sent it)
+    st.sticks[a] = nil
+    local l = ue.location(actor)
+    if not l then return end
+    for _, pc in ipairs(S.remote_pcs or {}) do
+        net.send_to(pc, "THRFX", tostring(e.g), e.info.short, "gone", f3(l))
+    end
+    M.stats.bolts_kept = M.stats.bolts_kept + 1
+    counted(M.stats.bolts_kept, 5, "throw: %d %s of %s stays in the inventory of what it hit", e.g, e.info.short, e.who)
 end
 
 -- GameplayStatics.FinishSpawningActor (post, both roles): a projectile that
@@ -1421,6 +1468,7 @@ local function client_preload(now)
     if info and info.path and not ue.find_object(info.path) then ue.load_asset(info.path, "throw preload") end
 end
 M._client_preload = client_preload
+M._st = st
 
 function M.tick()
     if not coop() then
@@ -1515,13 +1563,13 @@ function M.install(state)
         end
     end)
     -- host -> clients: THRFX|id|class|boom/hit/fire|x,y,z
-    -- (projectiles: THRFX|id|class|boom|x,y,z or THRFX|id|class|stop|x,y,z|p,y,r|""/body/head)
+    -- (projectiles: THRFX|id|class|boom|x,y,z or ...|gone|x,y,z or THRFX|id|class|stop|x,y,z|p,y,r|""/body/head)
     net.on("THRFX", function(f)
         if not S or S.role ~= "client" then return end
         local g, info, phase, loc = num(f[1]), class_info(f[2]), f[3], parse_vec(f[4])
         if not g or not info or not loc then return end
         if info.proj then
-            if not proj_on() or (phase ~= "boom" and phase ~= "stop") then return end
+            if not proj_on() or (phase ~= "boom" and phase ~= "stop" and phase ~= "gone") then return end
         elseif not sync_on() or (phase ~= "boom" and phase ~= "hit" and phase ~= "fire") then
             return
         end

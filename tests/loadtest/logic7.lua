@@ -100,8 +100,25 @@ os.clock = function() return real_clock() + offset end
 offset = 1
 items.host_tick({ pc })
 assert(#drains == 1 and drains[1].a == 500 and drains[1].minus > 0.1 and drains[1].minus < 0.2, "battery not drained")
+-- the game's low-charge warning (20 / 10 / 5 %) on that player's screen, once per level
+do
+  local shown = {}
+  local real_notes = package.loaded["sdc_notes"]
+  package.loaded["sdc_notes"] = { show_to = function(p, text) assert(p == pc); shown[#shown + 1] = text; return true end }
+  local n0, off0 = #drains, offset
+  local function at(charge) battery = charge; offset = offset + 0.5; items.host_tick({ pc }) end
+  at(30); assert(#shown == 0, "warned at 30 %")
+  at(19); at(18)
+  assert(#shown == 1 and shown[1] == "Warning - Night Vision Battery is below 20%", "20 %: " .. tostring(shown[1]) .. " x" .. #shown)
+  at(4); assert(#shown == 2 and shown[2]:find("below 5%", 1, true), "5 %: " .. tostring(shown[2]))
+  at(90); at(9); assert(#shown == 3 and shown[3]:find("below 10%", 1, true), "a fresh battery warns again: " .. tostring(shown[3]))
+  package.loaded["sdc_notes"] = real_notes
+  battery = 40
+  for i = #drains, n0 + 1, -1 do drains[i] = nil end
+  print("host: night vision low-charge warnings, once per level")
+end
 handlers.MYNVG({ "0" }, pc)
-offset = 2
+offset = offset + 1
 items.host_tick({ pc })
 assert(#drains == 1, "drained while off")
 print("host: binoculars slot + NVG charge sent, battery drained while on")

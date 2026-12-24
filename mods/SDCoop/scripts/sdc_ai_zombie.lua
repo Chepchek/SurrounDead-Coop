@@ -262,6 +262,24 @@ function M.body_string(z, mesh)
     return table.concat({ r1(hh), r1(rel.X), r1(rel.Y), r1(rel.Z), r1(rel.Yaw) }, ",")
 end
 
+-- The mesh's size "width,height" (BP_MasterZombie.RandomScale since the game
+-- update of 2026-12: each 0.9-1.15, rolled by every machine for itself when the
+-- mesh has loaded; X = Y = width), "" (dead / unreadable).
+function M.scale_string(z, mesh)
+    if ue.prop(z, "IsDead?") == true then return "" end
+    local s = mesh and M.vec(ue.prop(mesh, "RelativeScale3D"))
+    if not s then return "" end
+    return string.format("%.3f,%.3f", s.X, s.Z)
+end
+
+function M.parse_scale(s)
+    if type(s) ~= "string" then return nil end
+    local a, b = s:match("^([^,]+),([^,]+)$")
+    local w, h = tonumber(a), tonumber(b)
+    if not (w and h) or w < 0.2 or w > 5 or h < 0.2 or h > 5 then return nil end
+    return { X = w, Y = w, Z = h }
+end
+
 function M.parse_body(s)
     if type(s) ~= "string" or s == "" then return nil end
     local a, b, c, d, e = s:match("^([^,]+),([^,]+),([^,]+),([^,]+),([^,]+)$")

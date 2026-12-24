@@ -240,6 +240,7 @@ local function make_zombie(w, role, o)
     local hidden = {}
     local mesh = new(w, { "SkeletalMeshComponent" }, "CharacterMesh0_" .. id, {
             SkeletalMeshAsset = w.paths[o.mesh or "/Game/AI/Zombies/SK_A.SK_A"],
+            RelativeScale3D = o.scale or { X = 1, Y = 1, Z = 1 },
             RelativeLocation = { X = 0, Y = 0, Z = -75 }, RelativeRotation = { Pitch = 0, Yaw = -90, Roll = 0 },
             VisibilityBasedAnimTickOption = 2 }, {
         GetMaterial = function(self) return self._mat end,
@@ -249,6 +250,7 @@ local function make_zombie(w, role, o)
         HideBoneByName = function(_, fn) hidden[fn._s] = true end,
         UnHideBoneByName = function(_, fn) hidden[fn._s] = nil end,
         GetAnimInstance = function() return anim end,
+        SetRelativeScale3D = function(self, v) self._p.RelativeScale3D = { X = v.X, Y = v.Y, Z = v.Z }; self._scaled = (self._scaled or 0) + 1 end,
         K2_SetRelativeLocationAndRotation = function(self, l, r, sweep, hit, tp)
             assert(type(hit) == "table", "hit out param")
             self._p.RelativeLocation = { X = l.X, Y = l.Y, Z = l.Z }
@@ -1029,6 +1031,40 @@ check(has13c["spit fx"] and has13c["SK_Zombie_Spitter_01"] and has13c["SK_Zombie
     and not has13c["spit"] and not has13c["fx"],
     "status line: 'spit fx' is one entry next to the meshes (" .. never13c .. ")")
 CW.paths[FXP.spit] = spit_obj
+
+say("== 8b. the size (RandomScale, rolled by every machine for itself since 2026-12)")
+do
+    local loc = { X = 1200, Y = -600, Z = 75 }
+    local hs = make_zombie(HW, 3, { name = "Undead Shambler", loc = loc, scale = { X = 0.92, Y = 0.92, Z = 1.14 } })
+    local cs = make_zombie(CW, 1, { name = "Undead Shambler", loc = { X = 1200, Y = -600, Z = 75 }, scale = { X = 1.1, Y = 1.1, Z = 0.95 } })
+    NETMAP[hs] = cs
+    local function same() local a, b = cs._mesh._p.RelativeScale3D, hs._mesh._p.RelativeScale3D
+        return math.abs(a.X - b.X) + math.abs(a.Y - b.Y) + math.abs(a.Z - b.Z) < 0.005 end
+    advance(1); host_tick()   -- (the pass may send the look before the roll does)
+    fire(HW, ZM .. "SelectArchetype", "bp", param(hs))
+    deliver()
+    fire(CW, ZM .. "SelectArchetype", "bp", param(cs))   -- the copy's own (zeroed) roll
+    for _ = 1, 4 do advance(1); client_tick() end
+    check(same(), "the copy is as tall and wide as the host's")
+    check(cs._mesh._scaled == 1, "set once (" .. tostring(cs._mesh._scaled) .. ")")
+    -- the copy's own mesh loads late: its own roll again, the host's back
+    cs._mesh._p.RelativeScale3D = { X = 1.05, Y = 1.05, Z = 1.0 }
+    advance(1); fire(CW, LOADED_MESH, "bp", param(cs), param(nil))
+    for _ = 1, 3 do advance(1); client_tick() end
+    check(same(), "its late mesh load rolled another size: the host's is put back")
+    -- the host's mesh loads after its roll: the new size goes out
+    hs._mesh._p.RelativeScale3D = { X = 1.13, Y = 1.13, Z = 0.9 }
+    fire(HW, LOADED_MESH, "bp", param(hs), param(nil))
+    for _ = 1, 6 do advance(1); host_tick(); deliver(); client_tick() end
+    check(same(), "the host's size changed with its late load: sent again")
+    -- a corpse is left alone
+    cs._p["IsDead?"] = true
+    local n0 = cs._mesh._scaled
+    hs._mesh._p.RelativeScale3D = { X = 1, Y = 1, Z = 1 }
+    fire(HW, LOADED_MESH, "bp", param(hs), param(nil))
+    for _ = 1, 6 do advance(1); host_tick(); deliver(); client_tick() end
+    check(cs._mesh._scaled == n0, "a dead copy is not resized")
+end
 
 say("== 9. objects never kept; reset")
 enter(CW); C.ai.reset("world:loadmap"); leave(CW)

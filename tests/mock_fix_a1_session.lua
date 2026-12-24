@@ -215,6 +215,30 @@ handlers.HI({ session.VERSION, "Ann" }, { key = "annpc" })
 check(was_said("player_joined"), "not banned: announced as before")
 package.loaded["sdc_admin"] = nil
 
+print("versions differ: who has to update")
+local real_version = session.VERSION
+session.VERSION = "0.12.10"
+package.loaded["sdc_admin"] = { on_hello = function() return false end }
+for i, c in ipairs({ { "0.12.9", "ver_peer_old" }, { "0.13.0", "ver_you_old_host" }, { "dev", "peer_version" }, { "0.12.10", nil } }) do
+    reset_io()
+    handlers.HI({ c[1], "V" .. i }, { key = "vpc" .. i })
+    for _, k in ipairs({ "ver_peer_old", "ver_you_old_host", "peer_version" }) do
+        check(was_said(k) == (k == c[2]), "host 0.12.10, client " .. c[1] .. ": " .. k .. (k == c[2] and " said" or " not said"))
+    end
+end
+package.loaded["sdc_admin"] = nil
+local real_client = session.state.client
+for _, c in ipairs({ { "0.12.9", "ver_host_old" }, { "0.13.0", "ver_you_old_client" }, { "dev", "host_version" }, { "0.12.10", nil } }) do
+    reset_io()
+    session.state.client = {}
+    handlers.HELLO({ c[1], "Host", "ack" })
+    for _, k in ipairs({ "ver_host_old", "ver_you_old_client", "host_version" }) do
+        check(was_said(k) == (k == c[2]), "client 0.12.10, host " .. c[1] .. ": " .. k .. (k == c[2] and " said" or " not said"))
+    end
+end
+session.state.client = real_client
+session.VERSION = real_version
+
 print("A10: the level hooks")
 session.install_level_hooks()
 local h = HOOKS["/Script/Engine.GameplayStatics:OpenLevel"]

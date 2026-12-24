@@ -127,7 +127,7 @@ end
 -- AddNewItemSomewhere (stack anywhere, new stack in the first grid with room)
 local calls = {}
 local function new_station(at)
-  local IN, OUT = grid(11, 12, 8), grid(12, 12, 6)
+  local IN, OUT = grid(11, 8, 4), grid(12, 12, 8)
   local comp = obj("BP_JigComponent_C", "BP_JigMultiplayer")
   local st = obj("Buildable_DisassemblyWorkbench_C", "Buildable_DisassemblyWorkbench_C_1",
     { BP_JigMultiplayer = comp, __loc = at })
@@ -328,6 +328,45 @@ local consumed = 0
 for _, c in ipairs(calls) do if c[1] == "consume" then consumed = consumed + 1 end end
 check(consumed == 3, "three inputs consumed through the station's SERVER_RequestConsumeItem")
 
+-- ============================================================ 1b. finished parts stay
+print("-- 1b: an item in the output grid that can be disassembled itself is left alone")
+T = T + 5
+calls, sent, dropped = {}, {}, {}
+local kept = put(OUT, item(JEANS, 1, OUT, 20))
+put(IN, item(KNIFE, 1, IN, 5))
+handlers.DISASM({ "Buildable_DisassemblyWorkbench_C", "0", "0", "0" }, pc)
+check(items_of(OUT):find("BlackHeavyJeansx1", 1, true) ~= nil and items_of(OUT):find("ScrapMetalx2", 1, true) ~= nil,
+  "the jeans in the output grid stay, the knife of the input grid gave its scrap (" .. items_of(OUT) .. ")")
+for i, it in ipairs(OUT[F_ITEMS].items) do if it == kept then table.remove(OUT[F_ITEMS].items, i) break end end
+
+-- ============================================================ 1c. what is inside an item stays
+print("-- 1c: the insides of an item in the input grid are not taken apart (24.12: top items only)")
+T = T + 5
+calls, sent, dropped = {}, {}, {}
+local PACK = grid(77, 4, 4)   -- the backpack's own container: one more entry of the flat array
+comp.MainJigContainers.items[3] = PACK
+local n_boots = #IN[F_ITEMS].items
+put(IN, item(BOOTS, 1, IN, 6))   -- (stands for a backpack that cannot be disassembled)
+put(PACK, item(JEANS, 1, PACK, 0))
+put(PACK, item(KNIFE, 1, PACK, 1))
+put(IN, item(KNIFE, 1, IN, 7))
+handlers.DISASM({ "Buildable_DisassemblyWorkbench_C", "0", "0", "0" }, pc)
+check(items_of(PACK) == "BlackHeavyJeansx1,Knifex1", "the items inside stay (" .. items_of(PACK) .. ")")
+local c1c = 0
+for _, c in ipairs(calls) do if c[1] == "consume" then c1c = c1c + 1 end end
+check(c1c == 1, "only the knife lying in the grid itself was consumed (" .. c1c .. ")")
+table.remove(IN[F_ITEMS].items, n_boots + 1)
+T = T + 5
+calls, logs = {}, {}
+local ids = comp.MainContainersIDs
+comp.MainContainersIDs = nil
+put(IN, item(KNIFE, 1, IN, 7))
+handlers.DISASM({ "Buildable_DisassemblyWorkbench_C", "0", "0", "0" }, pc)
+check(#calls == 0 and has_log("warn", "grids cannot be read") ~= nil, "the station's grids unreadable: nothing taken, logged")
+comp.MainContainersIDs = ids
+table.remove(IN[F_ITEMS].items)
+comp.MainJigContainers.items[3] = nil
+
 -- ============================================================ 2. output grid full
 print("-- 2: the output grid is full")
 T = T + 5
@@ -363,7 +402,8 @@ T = T + 5
 calls, sent = {}, {}
 S.role = "host"
 -- the window's button hook (registered by the client tick) does nothing on the host
-local w = obj("W_DisassemblyWorkbenchUI_C", "W", { JSIContainer_1 = { JigMultiplayerComp = comp } })
+local w = obj("W_DisassemblyWorkbenchUI_C", "W", { JSIContainer_ToDisassemble = { JigMultiplayerComp = comp },
+  JSIContainer_Disassembled = { JigMultiplayerComp = comp } })
 stations.client_tick()
 local UI_FN = "/Game/Inventory/Widgets/Crafting/W_DisassemblyWorkbenchUI.W_DisassemblyWorkbenchUI_C:"
   .. "BndEvt__W_DisassemblyWorkbenchUI_Button_K2Node_ComponentBoundEvent_1_OnButtonClickedEvent__DelegateSignature"
@@ -373,6 +413,9 @@ check(#to_host == 0 and #calls == 0 and #sent == 0, "host's own click: no reques
 S.role = "client"
 hooks[UI_FN]({ get = function() return w end })
 check(#to_host == 1 and to_host[1].kind == "DISASM", "a client's click still asks the host (DISASM)")
+to_host = {}
+hooks[UI_FN]({ get = function() return obj("W_DisassemblyWorkbenchUI_C", "W_old", { JSIContainer_1 = { JigMultiplayerComp = comp } }) end })
+check(#to_host == 1 and to_host[1].kind == "DISASM", "the window of a game before 2026-12 too (JSIContainer_1)")
 to_host = {}
 S.role = "host"
 

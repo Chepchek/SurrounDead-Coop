@@ -138,6 +138,7 @@ The mod never ships game assets and never edits `.pak` files; it only calls the 
 | `sdc_bdoors.lua` | Buildable doors / gates / garage doors the same on every machine: swing side of the opener, open/closed state from the host (`WBDOOR` / `WBDOORQ`), the garage door's power from the host (the client's generator timers stopped). |
 | `sdc_poimarks.lua` | The host's place markers stay on the host's own map (a client's respawn made the game rebuild them on the client's hidden map on the host); places seen only by another player are dimmed until visited. |
 | `sdc_poiclear.lua` | Major places' objectives (boss defeated, special container looted) for every player: a client's crate counts with its XP, state from the host (`POICL` / `POIST` / `POIQ`). |
+| `sdc_boxsleep.lua` | Loot containers far from every player whose outline timer never stopped (after a save load in the session): the game's own "beyond the last layer" event, in slices, only while the player-0 calls storm. |
 | `sdc_vehicles.lua` | Vehicles, host-authoritative: seats (driver/passenger), poses, exits, fuel/repair, lights/horn/colour, vehicle trader purchases. |
 | `sdc_vehcore.lua` | The bottom layer of the vehicle sync: the game's vehicle classes and numbers, which vehicles this machine has, reading and setting engine, fuel, seats and the sit pose. |
 | `sdc_vehinv.lua` | The inventory key while this machine's player sits in a vehicle (part of the vehicle sync). |

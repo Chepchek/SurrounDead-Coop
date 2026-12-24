@@ -2007,7 +2007,7 @@ PW.PATHS = {
 }
 -- FindAllOf per class (BP_LaboratoryMaster_C: every laboratory class at once)
 PW.FIND = { "BP_LaboratoryMaster_C", "BP_PowerGenerator_C", "BP_Lever_C", "BP_BunkerScanner_C",
-    "BP_DoubleBunkerDoor_C", "BP_LargeBunkerEntrance_C", "BP_Siren_C", "BP_Radio_C" }
+    "BP_DoubleBunkerDoor_C", "BP_LargeBunkerEntrance_C", "BP_BunkerGarageDoors_C", "BP_Siren_C", "BP_Radio_C" }
 PW.FILE_TAG = "_SDCoop_World.txt"
 PW.dir = nil   -- tests: the folder of the state files (else the game's SaveGames)
 PW.list = require("sdc_puzzlelist")
@@ -2256,7 +2256,7 @@ PW.kind_def("entr", 11, {
 })
 -- bunker doors: open (DoorTimeline; CallInteractOnObject toggles)
 PW.kind_def("bunker", 12, {
-    classes = { "BP_DoubleBunkerDoor_C", "BP_LargeBunkerEntrance_C" },
+    classes = { "BP_DoubleBunkerDoor_C", "BP_LargeBunkerEntrance_C", "BP_BunkerGarageDoors_C" },
     state = function(o) return PW.tl_fwd(o, "DoorTimeline") and "o" or "c" end,
     set = function(o, want)
         if PW.K.bunker.state(o) ~= want then PW.call(o, "CallInteractOnObject") end
@@ -3864,15 +3864,15 @@ function HV.on_pending_ref(_, info_p, _, out_p, stack_p)
     HV.spot = s
 end
 
--- BP_JigComponent.JigTryAddItemSomewhere(LocalComp, ItemID, Count, out
--- Added?, out UID), post.
+-- BP_JigComponent.JigTryAddItemSomewhere(LocalComp, ItemID, Count,
+-- DropIfCantAdd?, out Added?, out FailedToDrop?, out UID), post.
 -- Client: the amount single player code just rolled here (a scrap pile's
 -- salvage, @866-1094: 12-20, x2 with this player's Harvest Master), sent with
 -- WSALV; a world resource added to the own inventory: where this screen put
 -- it, to the host (WSPOT).
 -- Host: on_player_drop put this add for a remote player into its inventory
 -- (inside this call): Added? = true, the game's own answer for an add.
-function HV.on_try_add(c, _, item_p, count_p, added_p)
+function HV.on_try_add(c, _, item_p, count_p, _, added_p)
     if not S then return end
     local da = obj(item_p)
     if not da then return end

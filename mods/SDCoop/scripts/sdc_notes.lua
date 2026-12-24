@@ -122,7 +122,7 @@ local SCOPE_NEAR_CM = 3000   -- host: a scope-named player farther from the obje
 local OWN_CLASSES = {
     { "PlayerCharacter", "its own machine raises it (input, multicast, timers)" },
     { "MedicalComponent", "its own machine raises it (OnRep, client RPC)" },
-    { "BatteryComponent", "its own machine raises it (battery timers)" },
+    { "BatteryComponent", "its own machine raises it (battery timers)" },   -- not the forced low-charge warning (skip_reason)
     { "FishingComponent", "its own machine raises it (multicast)" },
     { "BuildingComponent", "its own machine raises it (build mode)" },
     { "LevellingComponent", "progression lives on the client (its own level-up)" },
@@ -351,7 +351,12 @@ local function asked_for(wco)
 end
 
 -- Why a remote player's notice is not sent, or nil.
-local function skip_reason(cls, text, how)
+local function skip_reason(cls, text, how, force)
+    -- "Warning - Battery is below 15%" (BatteryComponent.UseBattery @600, forced):
+    -- only the host drains a client's battery (a client's own UseBattery finds
+    -- no item in its empty data), so its machine never raises this one. The
+    -- component's other notices ("No Battery", "Dead battery") are not forced.
+    if force and how ~= "kill" and cls:find("BatteryComponent", 1, true) then return nil end
     if how == "kill" then return "a kill popup: sdc_ai_kills credits the killer on its own machine" end
     if text:find("XP Given", 1, true) or text:find("XP given", 1, true) then
         return "an XP note: the XP itself reaches that player through its own module"
@@ -538,7 +543,7 @@ local function on_note(_, msg_p, icon_p, col_p, delay_p, force_p, wco_p)
     if pc then
         -- the cast failed on the host: nobody saw it
         if sc and sc.kind == "quiet" then return end
-        local reason = skip_reason(n.cls, n.text, how)
+        local reason = skip_reason(n.cls, n.text, how, n.force)
         if reason then
             M.stats.skipped = M.stats.skipped + 1
             log.debug("notes: '%s' (%s) for %s not sent: %s", line(n.text), n.cls, ue.short(pc), reason)

@@ -1158,15 +1158,19 @@ end
 -- Client: showing the group quests (group design only)
 -- ---------------------------------------------------------------------------
 
+-- the player's language (sdc_i18n, through sdc_log's toast path)
+local function own_lang(text)
+    if log.screen_text then
+        local okt, s = pcall(log.screen_text, text)
+        if okt and type(s) == "string" then return s end
+    end
+    return text
+end
+
 local function notify(text, english)
     local hud = dialogue.hud()
     if hud then
-        -- the player's language (sdc_i18n, through sdc_log's toast path)
-        local shown = text
-        if log.screen_text then
-            local okt, s = pcall(log.screen_text, text)
-            if okt and type(s) == "string" then shown = s end
-        end
+        local shown = own_lang(text)
         local ok = pcall(function() hud["Add Notification"](hud, FText(shown), false) end)
         if ok then
             log.info("quests: %s: notification: %s", role(), english)
@@ -1179,11 +1183,11 @@ end
 local function tracker_line(t)
     local s = "• " .. t.desc
     if t.done then
-        s = s .. " — выполнено"
+        s = s .. " — " .. own_lang("выполнено")
     elseif t.req > 1 then
         s = s .. string.format("  (%d/%d)", t.cur, t.req)
     end
-    if t.optional then s = s .. " (необязательно)" end
+    if t.optional then s = s .. " (" .. own_lang("необязательно") .. ")" end
     return s
 end
 
@@ -1200,7 +1204,7 @@ local function tracker(q, subtitle)
     if not ue.valid(cl.tb_class) then cl.tb_class = ue.find_object(TEXTBLOCK) end
     if not cl.tb_class then return end
     pcall(function() title:SetText(FText(q.name)) end)
-    pcall(function() sub:SetText(FText(subtitle)) end)
+    pcall(function() sub:SetText(FText(own_lang(subtitle))) end)
     pcall(function() box:ClearChildren() end)
     for _, t in ipairs(q.tasks) do
         local ok, err = pcall(function()

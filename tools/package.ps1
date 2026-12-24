@@ -29,11 +29,16 @@ $ue4ss = Join-Path $win64 "ue4ss"
 $mods = Join-Path $ue4ss "Mods"
 New-Item -ItemType Directory -Force (Join-Path $mods "SDCoop\scripts") | Out-Null
 
-# UE4SS itself (proxy dll, core, license, shared Lua libs, built-in keybinds mod)
+# UE4SS itself (proxy dll, core, license, shared Lua libs)
 Copy-Item (Join-Path $gameWin64 "dwmapi.dll") $win64
 foreach ($f in "UE4SS.dll", "LICENSE") { Copy-Item (Join-Path $gameWin64 "ue4ss\$f") $ue4ss }
 Copy-Item (Join-Path $gameWin64 "ue4ss\Mods\shared") $mods -Recurse
-Copy-Item (Join-Path $gameWin64 "ue4ss\Mods\Keybinds") $mods -Recurse
+# not UE4SS's own Keybinds mod: its Ctrl+J / Ctrl+H dump every object of the game
+# and freeze it for a long time (Ctrl, J and H are game keys). An empty one goes in,
+# so that it replaces the file of an earlier version whose mods.txt still turns it on.
+New-Item -ItemType Directory -Force (Join-Path $mods "Keybinds\Scripts") | Out-Null
+Set-Content -Path (Join-Path $mods "Keybinds\Scripts\main.lua") `
+    -Value "-- SDCoop: UE4SS's developer hotkeys (Ctrl+J, Ctrl+H, ...) are left out: they freeze the game." -Encoding ASCII
 
 # settings: no console windows for players
 $settings = Get-Content (Join-Path $gameWin64 "ue4ss\UE4SS-settings.ini")
@@ -44,10 +49,7 @@ $settings = $settings -replace '^ConsoleEnabled\s*=.*', 'ConsoleEnabled = 0' `
 Set-Content -Path (Join-Path $ue4ss "UE4SS-settings.ini") -Value $settings -Encoding UTF8
 
 Set-Content -Path (Join-Path $mods "mods.txt") -Value @(
-    "SDCoop : 1",
-    "",
-    "; Built-in keybinds, do not move up!",
-    "Keybinds : 1") -Encoding ASCII
+    "SDCoop : 1") -Encoding ASCII
 
 # the mod: every script, an empty config (all defaults), enabled marker
 Copy-Item (Join-Path $scripts "*.lua") (Join-Path $mods "SDCoop\scripts")

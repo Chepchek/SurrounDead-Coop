@@ -192,7 +192,11 @@ local MEDICAL = { "Bleed?", "HeavyBleed?", "BrokenBone?", "Infection?", "Infecti
 local PID_WAIT_S = 25       -- host: a first character waits this long for the player's id (a Steam join loads slower; later: moved to its saved spot)
 local LIGHT_S = 5           -- host: position / vitals / respawn point gathered this often
 local INV_CHECK_S = 10      -- host: inventory change check (the file is written on a change)
-local READY_WAIT_S = 30     -- host: restore without the client's PSRDY after this long
+local INV_WRITE_MIN_S = 60  -- host: a change is written at most this often per player (a write stalls the host's
+                            -- game 40-60 ms); death, leaving, the game's save write at once
+local READY_WAIT_S = 90     -- host: restore without the client's PSRDY after this long. (A client whose window
+                            -- was not emptied first refuses what lands on its old items, and the game then
+                            -- deletes those here: up to 0.12.6 30 s, too short for a slow PC)
 local FALL_CHECK_S = 6      -- host: a character put at its saved spot is checked this much later
 local PROG_WRITE_S = 15     -- host: a level / skill / kill change is written at most this often
 local CLIENT_PID_EVERY = 4
@@ -1683,13 +1687,44 @@ function CM.redo_tick(decide_fn)
         hs.redo[skey] = nil
         local r = (S.remote or {})[skey]
         if r and ue.valid(r.pc) and not P[skey] then
-            local p = { key = q.key, sid = q.sid, guid = q.guid, name = r.name or q.name, joined = clock(), late = true }
+            local p = { key = q.key, sid = q.sid, guid = q.guid, name = r.name or q.name, joined = clock(), late = true,
+                        land = { at = clock(), till = clock() + CM.LAND.s } }
             P[skey] = p
             log.info("persist: %s stayed connected through the load: given the save's state again", p.name)
             decide_fn(r, p)
         end
     end
     if not next(hs.redo) then hs.redo = nil end
+end
+
+-- While the host's world is loaded again, a client that stays connected has no
+-- ground under its character for some seconds and falls through the world
+-- (24.12.2026, in the game: 5 km down with its inventory back, and without a
+-- record in that save until the engine removed the character). For LAND.s after
+-- the load: a character that drops faster than LAND.drop is moved next to
+-- the host, again until it stands.
+CM.LAND = { s = 90, step = 2, drop = 1500, wait = 4 }
+function CM.land_watch(r, p, pawn, now)
+    local w = p.land
+    if not w then return end
+    if now >= w.till then p.land = nil return end
+    if now < w.at then return end
+    w.at = now + CM.LAND.step
+    -- (a restore first: it has its own spot)
+    if not p.restored or not pawn or r.dead == true or ue.prop(pawn, "PlayerDead?") == true then w.z = nil return end
+    local loc = ue.location(pawn)
+    local z0, t0 = w.z, w.t
+    w.z, w.t = loc and loc.Z or nil, now
+    if not z0 or not loc or (z0 - loc.Z) / math.max(now - t0, 1) < CM.LAND.drop / CM.LAND.step then return end
+    local pl = players_mod()
+    if not (pl and type(pl.host_move) == "function") then return end
+    local ok, moved = pcall(pl.host_move, r, "host")
+    if not ok then log.err("persist: %s's move next to the host: %s", p.name, tostring(moved)) end
+    if ok and moved then
+        w.z, w.at = nil, now + CM.LAND.wait
+        log.warn("persist: %s was falling through the world after the save load (z %.0f -> %.0f): moved next to the host",
+            p.name, z0, loc.Z)
+    end
 end
 
 -- One player's committed files back over the live ones.
@@ -1966,7 +2001,16 @@ local function inv_check(r, p, pawn, now, force, why)
         log.err_throttled("persist-inv-" .. p.key, "persist: reading %s's inventory failed: %s", p.name, tostring(werr))
         return false
     end
-    if not force and sig == p.inv_sig and p.inv and p.inv.slot == slot and p.inv.source == source then return false end
+    if not force and p.inv and p.inv.slot == slot and p.inv.source == source then
+        if sig == p.inv_sig then return false end
+        -- (a later check writes it; one player's file per tick)
+        if now - (p.inv_wrote or 0) < INV_WRITE_MIN_S then return false end
+        if hs.inv_tick == now then
+            p.inv_at = now - INV_CHECK_S + 1
+            return false
+        end
+    end
+    local t0 = os.clock()
     local info, sig2 = write_blob(slot, p.key, src, p.hot or (p.base and p.base.hotbar), p.snap and p.snap.pos)
     if not info then
         M.stats.write_errors = M.stats.write_errors + 1
@@ -1975,8 +2019,9 @@ local function inv_check(r, p, pawn, now, force, why)
     end
     info.source = source
     p.inv, p.inv_sig = info, sig
-    log.info("persist: %s's inventory written to %s (%s): %d container(s), %d item(s)%s", p.name, info.file,
-        tostring(why), nc, ni, source == "keep" and " [kept through death]" or "")
+    p.inv_wrote, hs.inv_tick = now, now
+    log.info("persist: %s's inventory written to %s (%s): %d container(s), %d item(s), %.0f ms%s", p.name, info.file,
+        tostring(why), nc, ni, (os.clock() - t0) * 1000, source == "keep" and " [kept through death]" or "")
     return true
 end
 
@@ -2241,11 +2286,6 @@ end
 local function restore_character(r, p, pawn, why)
     local rs = p.restore
     rs.done = true
-    if not pawn then
-        log.warn("persist: %s has no character for the restore (%s): skipped", p.name, why)
-        p.restored = true
-        return
-    end
     if rs.vitals then
         local ok, err = pcall(apply_vitals, pawn, rs.vitals, p.name)
         if not ok then log.err("persist: %s's health & co.: %s", p.name, tostring(err)) end
@@ -2327,7 +2367,9 @@ local function restore_character(r, p, pawn, why)
         local spot = { X = rs.pos.x, Y = rs.pos.y, Z = rs.pos.z + 30 }
         local cur = ue.location(pawn)
         local dx, dy = cur and (cur.X - spot.X) or 1e9, cur and (cur.Y - spot.Y) or 1e9
-        if dx * dx + dy * dy > 300 * 300 then
+        -- (height too: under the spot, falling, while the host loaded a save)
+        local dz = cur and (cur.Z - spot.Z) or 0
+        if dx * dx + dy * dy > 300 * 300 or math.abs(dz) > 500 then
             if ue.valid(r.pc) then
                 net.send_to(r.pc, "UNSTUCKTO", string.format("%.0f", spot.X), string.format("%.0f", spot.Y),
                     string.format("%.0f", spot.Z), string.format("%.0f", rs.pos.yaw or 0), "saved")
@@ -3105,7 +3147,18 @@ local function host_player(r, p, now)
         end
     end
     if rs and rs.host_done and not rs.done then
-        if p.ready then
+        if not pawn or r.dead == true or ue.prop(pawn, "PlayerDead?") == true then
+            -- dead (or gone) before the restore: the record stays as saved,
+            -- the next living character gets its inventory
+            if not rs.lost then
+                rs.lost = true
+                log.info("persist: %s has no living character for the restore: the saved record is kept for the next one", p.name)
+            end
+        elseif rs.lost and not rs.newlife then
+            -- the new character: its own health and place (the respawn's)
+            -- (p.ready: again, once this one's HUD is up and its inventory window is empty)
+            rs.newlife, rs.spawned_at, rs.vitals, p.late, p.ready = true, now, nil, false, false
+        elseif p.ready then
             restore_character(r, p, pawn, "client ready")
         elseif now - rs.spawned_at >= READY_WAIT_S then
             restore_character(r, p, pawn, "no PSRDY from the client in " .. READY_WAIT_S .. " s")
@@ -3140,6 +3193,7 @@ local function host_player(r, p, now)
             end
         end
     end
+    CM.land_watch(r, p, pawn, now)
     if not p.restored then return end
     -- gathering
     if now - (p.snap_at or 0) >= LIGHT_S then
@@ -3502,8 +3556,14 @@ local function client_tick(now)
         end
     end
     if pawnless then return end   -- everything below needs the character
-    if not C.gen or C.applied ~= C.gen then return end
     local pawn = ue.pawn_of(pc)
+    local pname = pawn and ue.name(pawn) or nil
+    if pname and pname ~= C.pawn_name then
+        -- (another character before the restore: the first one died; its window is cleared and reported again)
+        C.pawn_name, C.pawn_at = pname, now
+        if not C.done then C.ready_n, C.ready_at, C.cleared = nil, nil, nil end
+    end
+    if not C.gen or C.applied ~= C.gen then return end
     if not C.acked then
         C.acked = true
         log.info("persist: the host's record is applied (%s); reporting progression from now on", tostring(C.applied_kind))
@@ -3518,7 +3578,11 @@ local function client_tick(now)
     -- the host restores health / inventory once this character's HUD is up
     if C.want_ready and not C.done and (C.ready_n or 0) < 12 and now - (C.ready_at or 0) >= CLIENT_READY_EVERY then
         if pawn and ue.valid(ue.prop(pawn, "InGameUI")) and ue.prop(pawn, "PlayerDead?") ~= true then
-            if C.clear_ui and not C.cleared and now - (C.verdict_at or now) < READY_WAIT_S - 10 then
+            -- (counted as the host does, from the later of the two: the verdict comes long before the
+            -- character when the player makes one or the host is dead, and long after it when the host
+            -- loads a save with this player in the game)
+            local since = math.max(C.verdict_at or now, C.pawn_at or now)
+            if C.clear_ui and not C.cleared and now - since < READY_WAIT_S - 10 then
                 -- the saved inventory replaces what the character came with
                 -- (the starting kit, an item the game gave anyway): the
                 -- game's own load clears the inventory UI first (Event_LoadPlayer)
@@ -3531,8 +3595,8 @@ local function client_tick(now)
                 -- clear this late could empty the restored screen. Not done;
                 -- an item left from before is asked about (sdc_consume, GHOSTQ).
                 C.cleared = true
-                log.warn("persist: the HUD came %d s after the host's verdict: inventory UI NOT cleared (the host may have restored it already)",
-                    now - (C.verdict_at or now))
+                log.warn("persist: the HUD came %d s after the character and the verdict: inventory UI NOT cleared (the host may have restored it already)",
+                    now - since)
             end
             net.send_to_host("PSRDY", C.gen)
             C.ready_n, C.ready_at = (C.ready_n or 0) + 1, now

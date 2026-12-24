@@ -362,6 +362,8 @@ local function host_tick()
     run_delayed()
 end
 
+function persist_tick_only() loops.persist(); run_delayed() end
+
 local function connect(name)
     local pc = new_pc(name, true)
     table.insert(registry["PlayerController"], pc)
@@ -426,7 +428,12 @@ bpawn._p.__loc = { X = 12345, Y = -6789, Z = 456 }
 bpawn._p.MedicalComponent._p.Health = 55
 bpawn._p.MedicalComponent._p["Bleed?"] = true
 bpawn._p["Hunger&ThirstComponent"]._p.CurrentHunger = 40
-advance(11)
+do
+    local w0 = persist.stats.blobs_written
+    for _ = 1, 3 do advance(11); host_tick() end
+    check(persist.stats.blobs_written == w0, "changes within a minute of the last write: not written yet (no hitch every 10 s)")
+end
+advance(31)
 host_tick()
 doc = json_dec(slurp(SAVEDIR .. "SlotA_SDCoop.json"))
 rec = doc.players.s76561190000000001
@@ -1353,17 +1360,55 @@ deliver("PSSET", { "gC31", "", "-", "0", "inv,clear" })
 run(8)
 check(cleared(31), "flag clear, HUD up: the inventory UI cleared")
 check(last("PSRDY") ~= nil and last("PSRDY").args[1] == "gC31", "and PSRDY sent")
--- the HUD comes 25 s after the verdict (the host restores on its own after
--- 30 s): a clear could empty the restored screen - not done
+-- the host loads a save with this player in the game: a new verdict, the same character for minutes
+-- (24.12.2026, in the game: not cleared, the client's window refused all 8 items, the host deleted them)
+run(100)
+for i = #calls, 1, -1 do if calls[i] == "ClearJSIItems 31" then table.remove(calls, i) end end
+deliver("PSDONE", { "gC31", "1", "8" })
+run(5)
+sent = {}
+deliver("PSSET", { "gC31b", "", "-", "0", "inv,clear" })
+run(8)
+check(cleared(31) and last("PSRDY") ~= nil and last("PSRDY").args[1] == "gC31b",
+    "the host loaded a save, the character is old: the inventory UI cleared again before PSRDY")
+-- a slow PC: the HUD 40 s after the verdict: still before the host's own restore, cleared
+local p36 = client_view(36, false)
+loops.persist()
+deliver("PSSET", { "gC36", "", "-", "0", "inv,clear" })
+run(40)
+p36._p.InGameUI = hud
+run(3)
+check(cleared(36) and last("PSRDY") ~= nil, "HUD 40 s after the verdict (a slow PC): cleared, PSRDY sent")
+-- the HUD comes 85 s after the verdict (the host restores on its own after
+-- 90 s): a clear could empty the restored screen - not done
 local p32 = client_view(32, false)
 loops.persist()
 deliver("PSSET", { "gC32", "", "-", "0", "inv,clear" })
-run(25)
+run(85)
 check(last("PSRDY") == nil, "(no HUD yet: no PSRDY)")
 p32._p.InGameUI = hud
 run(3)
-check(not cleared(32), "HUD 25 s after the verdict: the inventory UI NOT cleared")
+check(not cleared(32), "HUD 85 s after the verdict: the inventory UI NOT cleared")
 check(last("PSRDY") ~= nil and last("PSRDY").args[1] == "gC32", "PSRDY still sent")
+-- the verdict long before the character (the player makes one, the host is dead): cleared all the same;
+-- that character dies before the restore: the next one's window is cleared and reported too
+local p34 = client_view(34, true)
+registry["PlayerController"][1]._p.Pawn = nil
+loops.persist()
+deliver("PSSET", { "gC34", "", "-", "0", "inv,clear" })
+run(60)
+registry["PlayerController"][1]._p.Pawn = p34
+run(8)
+check(cleared(34) and last("PSRDY") ~= nil, "a character 60 s after the verdict: its inventory UI cleared, PSRDY sent")
+p34._p["PlayerDead?"] = true
+run(20)
+sent = {}
+local p35 = new_pawn("ClientChar35", { X = 0, Y = 0, Z = 0 })
+p35._p.BP_JigMultiplayer._m.ClearJSIItems = call_rec("ClearJSIItems 35")
+p35._p.InGameUI = hud
+registry["PlayerController"][1]._p.Pawn = p35
+run(3)
+check(cleared(35) and last("PSRDY") ~= nil, "the next character after that death: cleared and PSRDY sent again")
 -- no flag: not cleared
 client_view(33, true)
 loops.persist()
@@ -1373,6 +1418,59 @@ check(not cleared(33), "no flag clear: not cleared")
 S.role = "host"; S.client = nil; S.remote = {}
 registry["PlayerController"] = { host_pc }
 ue.forget_world()
+end)()
+
+print("18. killed before the restore: the record stays, the next character gets the inventory")
+;(function()
+local function count(pawn)
+    local k = 0
+    for _, c in ipairs(pawn._p.BP_JigMultiplayer._p.MainJigContainers._i) do k = k + #c[F_ITEMS]._i end
+    return k
+end
+local function pd(r) return persist._P()[r.key] end
+local SID = "76561198000000177"
+local function rec() return json_dec(slurp(SAVEDIR .. persist._hs.world_slot .. "_SDCoop.json")).players["s" .. SID] end
+local zed = connect("Zed")
+sent = {}
+deliver("PSID", { SID, "-", "Zed" }, zed.pc)
+advance(3); host_tick()
+table.insert(zed.pc._p.Pawn._p.BP_JigMultiplayer._p.MainJigContainers._i[2][F_ITEMS]._i, item("DA_Rifle", 1, 3))
+table.insert(zed.pc._p.Pawn._p.BP_JigMultiplayer._p.MainJigContainers._i[2][F_ITEMS]._i, item("DA_Ammo", 30, 4))
+advance(61); host_tick()
+advance(61); host_tick()
+local had = count(zed.pc._p.Pawn)
+check(had >= 2 and rec() and rec().inv and rec().inv.items == had, "(Zed's record holds " .. had .. " items)")
+leave(zed)
+advance(1); host_tick()
+-- back: killed before its HUD was up (no PSRDY), 40 s on the death screen
+local z2 = connect("Zed2")
+sent = {}
+deliver("PSID", { SID, "-", "Zed" }, z2.pc)
+local set = last("PSSET")
+check(set ~= nil, "(PSSET)")
+advance(3); host_tick()
+z2.pc._p.Pawn._p["PlayerDead?"] = true
+for _ = 1, 100 do advance(1); persist_tick_only() end
+check(pd(z2).restored ~= true and pd(z2).restore.inv ~= nil, "dead for 100 s: nothing restored into the body, nothing given up")
+check(rec().inv and rec().inv.items == had, "the saved record still has the inventory")
+check(last("PSDONE") == nil, "no PSDONE yet")
+-- respawned
+local np = new_pawn("ZedAgain", { X = 1, Y = 2, Z = 3 })
+z2.pc:Possess(np)
+z2.dead = false
+deliver("PSRDY", { set.args[1] }, z2.pc)   -- (still of the first character)
+for _ = 1, 3 do advance(1); persist_tick_only() end
+check(count(np) == 0, "the new character: not before its own PSRDY (its window must be empty first)")
+deliver("PSRDY", { set.args[1] }, z2.pc)
+advance(1); persist_tick_only()
+check(count(np) == had, "then the saved inventory is back (" .. count(np) .. ")")
+check(np._p.MedicalComponent._p.Health == 100, "its health is the new character's")
+check(last("PSDONE") ~= nil and pd(z2).restored == true, "PSDONE, restored")
+-- a later death is an ordinary one
+advance(61); persist_tick_only()
+np._p["PlayerDead?"] = true
+advance(6); persist_tick_only()
+check(rec().inv == nil and rec().alive == false, "a later death: the items are in the loot box, as before")
 end)()
 
 print(string.format("%d checks, %s", checks, fails == 0 and "ALL OK" or (fails .. " FAILED")))

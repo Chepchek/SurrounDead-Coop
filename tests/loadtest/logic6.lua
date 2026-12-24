@@ -79,16 +79,21 @@ local scomp_c = { __name = "StationJig_c", GetOwner = function() return station_
   RemoveRequestByUID = function(_, uid, clear, out) removed[#removed + 1] = uid.A; out.Removed = true end }
 items.client_tick()
 assert(hooks[DIS_UI], "disassemble hook missing")
-hooks[DIS_UI](C({ __name = "W_Dis", JSIContainer_1 = { JigMultiplayerComp = scomp_c } }))
+hooks[DIS_UI](C({ __name = "W_Dis", JSIContainer_ToDisassemble = { JigMultiplayerComp = scomp_c } }))
 assert(sent[1] and sent[1][1] == "DISASM" and sent[1][2] == "Buildable_DisassemblyWorkbench_C" and sent[1][3] == "1000",
   "DISASM not sent")
 -- the station's own single-player add on this machine: its placeholder goes, no IGAIN
 local slot = { __name = "pslot", ItemUniqueID = G(42), ContainerMother = { __name = "Disassembled_W" }, SlotIndex = 0 }
 hooks[JIG .. "JigTryAddGetPendingRef"](C(scomp_c), P({}), P(true), P(slot), P(false))
-hooks[JIG .. "JigTryAddItemSomewhere"](C(scomp_c), P(scomp_c), P({ __name = "DA_Scrap" }), P(2), P(false), P(G(0)))
+hooks[JIG .. "JigTryAddItemSomewhere"](C(scomp_c), P(scomp_c), P({ __name = "DA_Scrap" }), P(2), P(true), P(false), P(false), P(G(0)))
 assert(removed[1] == 42 and #sent == 1, "station placeholder not removed or IGAIN sent")
 assert(has_log("to Buildable_DisassemblyWorkbench_C's inventory (placeholder pending request dropped)"), "station add log")
-print("client: DISASM sent, station placeholder removed")
+-- the second output of the click would grow a stack the station really has: that slot stays
+local real = { __name = "rslot", ItemUniqueID = G(43), ContainerMother = { __name = "Disassembled_W" }, SlotIndex = 1 }
+hooks[JIG .. "JigTryAddGetPendingRef"](C(scomp_c), P({}), P(true), P(real), P(true))
+hooks[JIG .. "JigTryAddItemSomewhere"](C(scomp_c), P(scomp_c), P({ __name = "DA_Scrap" }), P(2), P(true), P(false), P(false), P(G(0)))
+assert(#removed == 1 and #sent == 1 and has_log("would stack, nothing changed here"), "the station's real stack removed from the screen")
+print("client: DISASM sent, station placeholder removed, its real stack kept")
 
 -- ---------------------------------------------------------------- host
 S.role = "host"
@@ -106,7 +111,9 @@ local function item(uid, da, n) return { [F_USID] = G(uid), [F_INFO] = { [F_ITEM
 local adds, consumed, full = {}, {}, false
 local station = { __name = "Buildable_DisassemblyWorkbench_C_3", __cls = "Buildable_DisassemblyWorkbench_C",
   __loc = { X = 1010, Y = 2000, Z = 50 }, CurrentActor = guest }
-local scomp = { __name = "StationJig", MainJigContainers = arr({ { [F_ITEMS] = arr({ item(1, pistol, 1), item(2, can, 1) }) } }) }
+local scomp = { __name = "StationJig", MainContainersIDs = arr({ G(900) }),
+  MainJigContainers = arr({ { ReplicationUID_23_EB27D09649B6E02591DCA98708B06332 = G(900),
+    [F_ITEMS] = arr({ item(1, pistol, 1), item(2, can, 1) }) } }) }
 scomp.AddNewItemSomewhere = function(_, da, n, inside, inside_n, drop_ok, spec, a, d)
   adds[#adds + 1] = { da = da, n = n }
   a.Added = not full; d["Dropped?"] = false

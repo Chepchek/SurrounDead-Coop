@@ -938,6 +938,13 @@ local function send_status(state, n, total, name, event)
     on_sleep_status(state, n, total, name, event, false)
 end
 
+-- A player without a living character (dead, loading, in the character
+-- creator, waiting to be let in) cannot go to bed: the night does not wait
+-- for it. The sleep tick counts again, so a death lets the others' night pass.
+local function can_sleep(pawn)
+    return ue.valid(pawn) and not players.helpers.is_dead(pawn)
+end
+
 -- Host: who sleeps now; the skip when everyone does. `own_press`: the host's
 -- own Sleep button just started the game's transition.
 host_evaluate = function(why, name, event, own_press)
@@ -953,10 +960,19 @@ host_evaluate = function(why, name, event, own_press)
         end
     end
     if coop.sleepers.host and not nap.active then coop.sleepers.host = nil end
-    local total, n, awake = 1 + #list, 0, {}
-    if coop.sleepers.host then n = 1 else awake[1] = cfg.player_name() end
+    local total, n, awake = 0, 0, {}
+    if coop.sleepers.host then
+        total, n = 1, 1
+    elseif can_sleep(ue.local_pawn()) then
+        total, awake[1] = 1, cfg.player_name()
+    end
     for _, pc in ipairs(list) do
-        if coop.sleepers[ue.name(pc)] then n = n + 1 else awake[#awake + 1] = record_name(players.record_for(pc), pc) end
+        if coop.sleepers[ue.name(pc)] then
+            total, n = total + 1, n + 1
+        elseif can_sleep(ue.pawn_of(pc)) then
+            total = total + 1
+            awake[#awake + 1] = record_name(players.record_for(pc), pc)
+        end
     end
     if n == 0 then
         if event then send_status("wait", 0, total, name, event) end

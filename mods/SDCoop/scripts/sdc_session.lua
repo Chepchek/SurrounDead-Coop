@@ -1750,7 +1750,10 @@ function M.register_handlers()
             end
             net.broadcast(others, "MSG", "player_joined", r.name)
             if r.version ~= M.VERSION then
-                log.say("peer_version", "warn", 10, r.name, tostring(r.version), M.VERSION)
+                local theirs, c = tostring(r.version), require("sdc_util").version_cmp(r.version, M.VERSION)
+                if c == -1 then log.say("ver_peer_old", "warn", 14, r.name, theirs, M.VERSION)
+                elseif c == 1 then log.say("ver_you_old_host", "warn", 14, M.VERSION, r.name, theirs)
+                else log.say("peer_version", "warn", 10, r.name, theirs, M.VERSION) end
             end
             -- pak mods (an older client sends none: not compared)
             local okd, theirs, mine = pcall(paks.diff, f[3])
@@ -1780,7 +1783,10 @@ function M.register_handlers()
         if first then
             log.say("connected_to", "ok", 6, cs.host_name)
             if cs.host_version ~= M.VERSION then
-                log.say("host_version", "warn", 10, tostring(cs.host_version), M.VERSION)
+                local theirs, c = tostring(cs.host_version), require("sdc_util").version_cmp(cs.host_version, M.VERSION)
+                if c == 1 then log.say("ver_you_old_client", "warn", 14, M.VERSION, theirs)
+                elseif c == -1 then log.say("ver_host_old", "warn", 14, theirs, M.VERSION)
+                else log.say("host_version", "warn", 10, theirs, M.VERSION) end
             end
         end
         -- pak mods: once per connection, from the first HELLO that has them

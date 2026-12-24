@@ -83,6 +83,8 @@ local KINDS = {
     Buildable_WoodenGate_C = { code = "g", kind = "gate", path = DOORS .. "Buildable_WoodenGate.Buildable_WoodenGate_C",
         tl = "Timeline_0", tl2 = "Timeline_1" },
     Buildable_GarageDoor_C = { code = "r", kind = "garage", path = DOORS .. "Buildable_GarageDoor.Buildable_GarageDoor_C", power = true },
+    -- (the taller one of 2026-12: the same code and variables)
+    Buildable_GarageDoor2_C = { code = "h", kind = "garage", path = DOORS .. "Buildable_GarageDoor2.Buildable_GarageDoor2_C", power = true },
 }
 local BY_CODE = {}   -- the one-letter class code of a WBDOOR entry -> class name (a fixed table: both sides ship the same)
 for cls, k in pairs(KINDS) do

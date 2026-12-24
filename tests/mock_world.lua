@@ -893,7 +893,7 @@ local hscrap2, cscrap2 = both(function(w) WORLD = w
 end)
 local cda_scrap = CW.paths["/Game/Inventory/Items/DataAssets/CraftingMaterials/Resources/DA_ScrapMetal.DA_ScrapMetal"]
 fire(CW, "/Game/JigSInventory/Jigsaw/Components/BP_JigComponent.BP_JigComponent_C:JigTryAddItemSomewhere", param(CW.jig), param(CW.jig),
-    param(cda_scrap), param(32), param(false), param(nil))
+    param(cda_scrap), param(32), param(true), param(false), param(false), param(nil))
 fire(CW, "/Game/Blueprints/GameFunctionLibrary.GameFunctionLibrary_C:CreateNotificationUI", param(nil), param(FText("Scrap")),
     param(nil), param(nil), param(2), param(false), param(cscrap2))
 deliver()

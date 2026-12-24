@@ -526,6 +526,50 @@ C.net.handlers.THRFX({ "998", "BP_Evil_C", "boom", "10.0,20.0,30.0" }, CW.pc)
 C.net.handlers.THRFX({ "997", "../../Bad", "boom", "10.0,20.0,30.0" }, CW.pc)
 check(#live(CW, "BP_Evil_C") == 0, "foreign classes refused")
 
+-- ---------------------------------------------------------------- 6b. a bolt its target keeps (TryAddToInventory)
+print("== 6b. a crossbow bolt that stays in the target's inventory")
+do
+    local KEPT = "/Game/Inventory/Items/Other/ItemProjectiles/BP_ProjectileArrow.BP_ProjectileArrow_C:TryAddToInventory"
+    local FINISH = "/Script/Engine.GameplayStatics:FinishSpawningActor"
+    asset(HW, "Function", KEPT)
+    local function bolt(w, x)
+        next_num = next_num + 1
+        local mv = new(w, { "ProjectileMovementComponent" }, "ProjectileMovement_" .. next_num, { Velocity = { X = 6000, Y = 0, Z = 0 } })
+        mv._p.UpdatedComponent = mv
+        return new(w, { "BP_ProjectileArrow_C", "BP_ProjectileMaster_C", "Actor" }, "BP_ProjectileArrow_C_" .. next_num,
+            { _loc = { X = x, Y = 0, Z = 150 }, ProjectileMovement = mv,
+              WeaponOwner = new(w, { "BP_Crossbow_C" }, "BP_Crossbow_C_" .. next_num, { _owner = w.pawn }) }, {})
+    end
+    local function stops(kind)
+        local n = 0
+        for _, m in ipairs(HW.outbox) do if m:find("BP_ProjectileArrow_C|" .. kind .. "|", 1, true) then n = n + 1 end end
+        return n
+    end
+    HW.outbox = {}
+    local b = bolt(HW, 100)
+    fire(HW, FINISH, HW.hooks[FINISH] and HW.hooks[FINISH][1].post and "post" or "pre", param(nil), param(b))
+    check(HW.hooks[KEPT] ~= nil and #HW.hooks[KEPT] == 1, "hooked with the first bolt")
+    local key
+    for _, m in ipairs(HW.outbox) do key = key or m:match("SDC1|THROWN|(%d+)|BP_ProjectileArrow_C") end
+    check(key ~= nil, "the bolt is announced")
+    b._p._loc = { X = 900, Y = 0, Z = 120 }
+    fire(HW, KEPT, "pre", param(b), param(nil), param(false))
+    check(stops("stop") == 0 and stops("gone") == 0, "not kept: nothing (it lies there, the tick sends the stop)")
+    fire(HW, KEPT, "pre", param(b), param(nil), param(true))
+    check(stops("stop") == 1 and stops("gone") == 1, "kept by a container (no flesh hit): the copies stop there and go")
+    b._valid = false
+    host_tick()
+    check(stops("stop") == 1, "nothing more on the tick")
+    -- the client's flying copy
+    local cb = bolt(CW, 500)
+    HW.outbox = {}
+    WORLD = CW
+    C.throw._st.copies["h" .. key] = { key = "h" .. key, g = tonumber(key), info = { short = "BP_ProjectileArrow_C", kind = "stick", proj = true },
+                                      t0 = os.clock(), own = false, path = "/Game/Levels/PL.PL:PersistentLevel." .. cb._name }
+    C.net.handlers.THRFX({ key, "BP_ProjectileArrow_C", "gone", "900.0,0.0,120.0" }, CW.pc)
+    check(cb._valid == false, "the copy is gone, not left in the air")
+end
+
 -- ---------------------------------------------------------------- 7. expiry / reset / status
 print("== 7. expiry, reset, status")
 advance(45)

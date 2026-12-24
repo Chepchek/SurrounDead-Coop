@@ -291,6 +291,23 @@ settle()
 check(on_screen(CW, "No Filter") == 1, "the game's notice on the client's screen")
 check(icon_on_screen(CW, "No Filter") == CW.paths[GASMASK], "with the game's icon (in memory there)")
 
+print("== N1b. the low-charge warning of a client's flashlight (UseBattery on the host): that client; its other battery notes stay its own")
+do
+    WORLD = HW
+    local rbat = new(HW, { "BatteryComponent_C" }, "BatteryComponent_1", { _owner = rpawn })
+    local hbat = new(HW, { "BatteryComponent_C" }, "BatteryComponent_0", { _owner = HW.pawn })
+    HW.outbox = {}
+    game_note(HW, "No Battery", nil, WHITE, 3, false, rbat)
+    check(sent("NOTE") == 0, "No Battery: its own machine raises it")
+    game_note(HW, "Warning - Battery is below 15%", nil, WHITE, 3, true, rbat)
+    check(sent("NOTE") == 1, "the warning is sent to that client")
+    check(on_screen(HW, "Warning - Battery is below 15%") == 0, "not on the host's screen")
+    settle()
+    check(on_screen(CW, "Warning - Battery is below 15%") == 1, "on the client's screen, once")
+    game_note(HW, "Warning - Battery is below 10%", nil, WHITE, 3, true, hbat)
+    check(sent("NOTE") == 0 and on_screen(HW, "Warning - Battery is below 10%") == 1, "the host's own stays on the host's screen")
+end
+
 print("== N2. the timer raises it again and again: one message per delay")
 HW.outbox = {}
 for _ = 1, 10 do advance(0.1); game_note(HW, "No Filter", gm, WHITE, 4, false, rrad) end

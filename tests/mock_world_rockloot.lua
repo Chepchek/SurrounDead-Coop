@@ -476,7 +476,7 @@ local function client_local_add(name, n, slot, stack, comp)
     local da = CW.da[name]
     fire(CW, JIG .. "JigTryAddGetPendingRef", param(comp), param({ [F.ID] = da, [F.COUNT] = n }), param(true),
         param(slot), param(stack == true))
-    fire(CW, JIG .. "JigTryAddItemSomewhere", param(comp), param(comp), param(da), param(n), param(false), param(ZERO))
+    fire(CW, JIG .. "JigTryAddItemSomewhere", param(comp), param(comp), param(da), param(n), param(true), param(false), param(false), param(ZERO))
 end
 
 -- The host's rock grant for the player who felled it (HitHarvestableObject
@@ -503,7 +503,7 @@ local function host_grant(name, n, hitter_pc)
     else
         added = param(true)   -- the host's own: its widgets took it (single player)
     end
-    fire(HW, JIG .. "JigTryAddItemSomewhere", param(comp), param(comp), param(HW.da[name]), param(n), added, param(ZERO))
+    fire(HW, JIG .. "JigTryAddItemSomewhere", param(comp), param(comp), param(HW.da[name]), param(n), param(true), added, param(false), param(ZERO))
     run_timers(HW)
     local word = name == "DA_Rock" and "Rocks" or "Wood"
     return { added = added.get(), note = added.get() and (word .. " added to inventory") or (word .. " dropped on ground"),
@@ -747,10 +747,10 @@ H.world.resolver(rk)
 local dropx = new(HW, { "BP_RockPickup_C" }, "BP_RockPickup_C_x", {})
 fire(HW, DROP, param(rpawn), param({ [F.ID] = HW.da.DA_Rock, [F.COUNT] = 9 }), param("None"), param(dropx))
 local other = param(false)
-fire(HW, JIG .. "JigTryAddItemSomewhere", param(HW.jig), param(HW.jig), param(HW.da.DA_Rock), param(9), other, param(ZERO))
+fire(HW, JIG .. "JigTryAddItemSomewhere", param(HW.jig), param(HW.jig), param(HW.da.DA_Rock), param(9), param(true), other, param(false), param(ZERO))
 check(other.get() == false, "another player's add in the same instant: its answer untouched")
 local mine = param(false)
-fire(HW, JIG .. "JigTryAddItemSomewhere", param(rjig), param(rjig), param(HW.da.DA_Rock), param(9), mine, param(ZERO))
+fire(HW, JIG .. "JigTryAddItemSomewhere", param(rjig), param(rjig), param(HW.da.DA_Rock), param(9), param(true), mine, param(false), param(ZERO))
 check(mine.get() == false, "(the mark was taken by that first call: no late answer)")
 run_timers(HW)
 

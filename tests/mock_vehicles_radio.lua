@@ -463,11 +463,14 @@ local function add_radio(v, files)
     end
     rc._m.ShuffleRadioSongs = function(s)
         s._p.PreviousSong = s._p.CurrentSong
+        if #s._p["Found Files"]._items == 0 then return end   -- (@32-88)
         for _, f in ipairs(s._p["Found Files"]._items) do
             if f ~= s._p.PreviousSong then s._p.CurrentSong = f; break end
         end
         s:Event_PlayCurrentRadioSong()
     end
+    -- the game's own call 5 s after a track started (@15 -> @70)
+    rc._m.ShuffleRadioSongs_auto = function(s) s:ShuffleRadioSongs() end
     rc._m.StopRadio = function(s)
         s._calls.stop = s._calls.stop + 1
         s._p["TurnedOn?"] = false
@@ -815,6 +818,78 @@ T = T + 0.5
 V.tick()
 check(#radios("host") == 0, "C8: this player's change not sent")
 cfg.set("vehicle_radio", true)
+
+print("H. the game's shuffle 5 s after a track starts (24.12) finds no files; the files come back")
+cl_ch._parent = nil
+T = T + 60
+V.tick()
+local function nfiles(r) return #r._p["Found Files"]._items end
+check(nfiles(crc) == 2, "H: the files are there before")
+deliver("VRADIO", rmsg(ctruck, true, false, 0.6, 1.0, 0, "Delta.mp3"), cl_pc)
+check(url_song(cmp) == "Delta.mp3" and nfiles(crc) == 2, "H: the host's track applied: the list is still there (Next works)")
+for _ = 1, 8 do T = T + 0.5; V.tick() end
+check(nfiles(crc) == 0, "H: 4 s later this copy's list is empty")
+for _ = 1, 10 do T = T + 0.5; V.tick() end
+check(nfiles(crc) == 0, "H: still opening: still empty")
+ready(cmp)
+for _ = 1, 10 do T = T + 0.5; V.tick() end
+crc._p.PreviousSong = "bravo.MP3"
+V.radio._t.rad()[ctruck._addr].hold.prev = "bravo.MP3"
+plays = crc._calls.play
+crc:ShuffleRadioSongs_auto()
+check(crc._calls.play == plays and url_song(cmp) == "Delta.mp3", "H: the shuffle 5 s later starts nothing")
+for _ = 1, 6 do T = T + 0.5; V.tick() end
+check(nfiles(crc) == 2 and crc._p["Found Files"]._items[1] == "bravo.MP3", "H: then the files are back")
+check(crc._p.PreviousSong == "bravo.MP3", "H: and the Previous button's track")
+-- this player's own track
+cl_ch._parent = ctruck
+T = T + 0.5
+V.tick()
+sent = {}
+W.next(crc)
+ready(cmp)
+T = T + 0.5
+V.tick()
+check(#radios("host") == 1 and nfiles(crc) == 2, "H: this player's Next: sent once")
+T = T + 1
+V.tick()
+W.next(crc)
+ready(cmp)
+T = T + 0.5
+V.tick()
+check(#radios("host") == 2, "H: Next again right away works")
+T = T + 1.5
+V.tick()
+check(nfiles(crc) == 0, "H: held in time for the first track's Delay (the second one gets none)")
+T = T + 1
+V.tick()
+crc:ShuffleRadioSongs_auto()
+for _ = 1, 12 do T = T + 0.5; V.tick() end
+check(#radios("host") == 2 and nfiles(crc) == 2, "H: no second change goes to the host; the files are back")
+-- a change right before getting out
+sent = {}
+W.next(crc)
+ready(cmp)
+cl_ch._parent = nil
+T = T + 0.5
+V.tick()
+check(#radios("host") == 1, "H: changed just before getting out: still sent")
+T = T + 0.5
+V.tick()
+check(#radios("host") == 1, "H: once")
+for _ = 1, 6 do T = T + 0.5; V.tick() end
+check(nfiles(crc) == 0, "H: and held, with nobody in the seat")
+cfg.set("vehicle_radio", false)
+V.tick()
+check(nfiles(crc) == 2, "H: vehicle_radio switched off: the files are back at once")
+cfg.set("vehicle_radio", true)
+W.next(crc)
+cmp._st.opening = true
+cl_ch._parent = ctruck
+T = T + 0.5
+V.tick()
+for _ = 1, 100 do T = T + 0.5; V.tick() end
+check(nfiles(crc) == 2, "H: a track that never gets ready: the files are back after a while")
 
 print("status: " .. V.status_line())
 print(string.format("%d passed, %d failed", passes, fails))
