@@ -160,6 +160,7 @@ namespace SDCoopSteamLink
         public static extern ulong SteamAPI_SteamNetworkingIdentity_GetSteamID64(byte[] identity);
 
         // ---- constants (steamnetworkingtypes.h, isteamfriends.h)
+        public const int SendReliableNoNagle = 9;       // k_nSteamNetworkingSend_ReliableNoNagle
         public const int SendUnreliableNoNagle = 1;     // k_nSteamNetworkingSend_UnreliableNoNagle
         public const int ResultOK = 1;                  // k_EResultOK
         public const int FriendFlagImmediate = 0x04;    // k_EFriendFlagImmediate

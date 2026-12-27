@@ -1,6 +1,6 @@
 -- Mock test: the host's player list in the co-op panel (sdc_ui): Kick / Ban
 -- unchanged, «Ещё ›» at the row's end and its strip under the row with
--- «Притянуть к себе» (sdc_players.pull_to_host).
+-- «Перенести к себе» (sdc_players.pull_to_host).
 --   1. the model: the strip's actions per player (pull only "in game"),
 --      a long name next to the buttons cut only past 24 characters
 --   2. the widgets: «Ещё» after Ban (a wider gap), shown only with something
@@ -196,7 +196,7 @@ players({ BOB, VASYA, GLEB, DEAD, EVE })
 -- ------------------------------------------------------------ 1. the model
 local pm = UI.players_model()
 check(#pm.rows[2].extra == 1 and pm.rows[2].extra[1] == "pull", "Bob (in game): Pull")
-check(#pm.rows[3].extra == 0 and #pm.rows[5].extra == 0, "loading / dead: nothing in the strip")
+check(#pm.rows[3].extra == 0 and #pm.rows[5].extra == 0 and pm.rows[3].acts == true, "loading / dead: only Kick / Ban in the strip")
 check(#pm.rows[4].extra == 0 and pm.rows[4].acts == false, "connecting: no buttons at all")
 check(#pm.rows[6].extra == 2 and pm.rows[6].extra[2] == "note", "Eve: Pull and the added action")
 check(pm.rows[3].name == "Vasya-with-a-very-long-…" and utf8.len(pm.rows[3].name) == 24,
@@ -204,12 +204,11 @@ check(pm.rows[3].name == "Vasya-with-a-very-long-…" and utf8.len(pm.rows[3].na
 check(not pm.rows[2].extra_open, "nothing open")
 
 -- ------------------------------------------------------------ 2. the widgets
+-- A row: the dot, the name, the state in a word, the ping, «Ещё ›». Kick and
+-- Ban are in the strip that «Ещё» opens, before the rarer actions.
 local row2 = UI.player_rows[2]
-local acts_kids = row2.acts._children
-check(#acts_kids == 3 and acts_kids[3] == row2.more, "Kick, Ban, then «Ещё» at the row's end")
-local s3, s2 = rawget(row2.acts, "_slots")[3], rawget(row2.acts, "_slots")[2]
-check(rawget(s3, "_pad") and s3._pad.Left == 10 and rawget(s2, "_pad") and s2._pad.Left == 4,
-    "a wider gap before «Ещё» (10) than between Kick and Ban (4)")
+local line_kids = row2.line1._children
+check(#line_kids == 5 and line_kids[5] == row2.more, "«Ещё» at the row's end")
 local function texts_of(w, out)
     out = out or {}
     local t = rawget(w, "_text")
@@ -217,14 +216,17 @@ local function texts_of(w, out)
     for _, c in ipairs(w._children or {}) do texts_of(c, out) end
     return out
 end
-local labels = table.concat(texts_of(row2.acts), "|")
-check(labels:find("Кик|Бан|Ещё|›", 1, true) ~= nil, "labels: Кик | Бан | Ещё ›: " .. labels)
-check(vis(row2.more) and UI.player_rows[3].more._vis == 2 and UI.off[UI.player_rows[3].more] == true,
-    "«Ещё» only with something in the strip; loading: hidden, keeping its space")
-check(UI.player_rows[5].more._vis == 2, "dead: «Ещё» hidden")
+local labels = table.concat(texts_of(row2.more), "|")
+check(labels == "Ещё|›", "the row's button: Ещё ›: " .. labels)
+check(vis(row2.more) and vis(UI.player_rows[3].more) and vis(UI.player_rows[5].more),
+    "«Ещё» for every player the host can kick (loading, dead too)")
+check(UI.player_rows[4].more._vis == 2 and UI.off[UI.player_rows[4].more] == true and UI.player_rows[1].more._vis == 2,
+    "connecting / the own row: «Ещё» hidden, keeping its space (the pings stay in a column)")
 for i = 1, 8 do check(not vis(UI.player_rows[i].strip), "strip " .. i .. " closed") end
-check(table.concat(texts_of(row2.strip), "|") == "Притянуть к себе|Ещё", "the strip: «Притянуть к себе» (+ the added action's button)")
+check(table.concat(texts_of(row2.strip), "|") == "Перенести к себе|Ещё|Выгнать|Бан",
+    "the strip: «Перенести к себе» (+ the added action's button), then Выгнать, Бан: " .. table.concat(texts_of(row2.strip), "|"))
 check(row2.extra_btns.note._vis == 1 and vis(row2.extra_btns.pull), "Bob's strip: the added action hidden (not his)")
+check(UI.player_rows[3].extra_btns.pull._vis == 1, "Vasya (loading): no Pull in his strip")
 check(row2.more_rec.w._tip == "Другие действия с этим игроком" and row2.extra_btns.pull and true, "«Ещё» tooltip")
 
 -- ------------------------------------------------------------ 4. polling
@@ -233,15 +235,15 @@ local function polled(label, i)
     for _, b in ipairs(UI.active) do
         if b.label == label then
             for _, g in ipairs(b.gates) do
-                if g == UI.player_rows[i].acts or g == UI.player_rows[i].strip then return b end
+                if g == UI.player_rows[i].row then return b end
             end
         end
     end
     return nil
 end
-check(polled("more", 2) and polled("kick", 2) and polled("ban", 2), "Bob: Kick, Ban, «Ещё» polled")
-check(not polled("more", 3), "Vasya's hidden «Ещё» not polled")
-check(not polled("pull", 2), "the closed strip's buttons not polled")
+check(polled("more", 2) and polled("more", 3), "Bob's and Vasya's «Ещё» polled")
+check(not polled("more", 4) and not polled("more", 1), "a hidden «Ещё» not polled")
+check(not polled("pull", 2) and not polled("kick", 2) and not polled("ban", 2), "the closed strip's buttons not polled")
 
 -- ------------------------------------------------------------ 3. open / close
 polled("more", 2).fn()   -- the rows got their buttons just now: no click (section 9)
@@ -250,15 +252,15 @@ CLK = CLK + 1
 polled("more", 2).fn()   -- a click on Bob's «Ещё»
 check(UI.extra_open == "k_bob" and vis(row2.strip) and row2.more_arrow._angle == 90, "a click opens Bob's strip (arrow down)")
 check(row2.more_rec.colors.base == row2.more._color, "«Ещё» looks pressed while open")
-local strip_slot, strip_n, acts_n = nil, nil, nil
+local strip_slot, strip_n = nil, nil
 for n, sl in ipairs(rawget(row2.row, "_slots") or {}) do
     if sl._child == row2.strip then strip_slot, strip_n = sl, n end
-    if sl._child == row2.acts then acts_n = n end
 end
-check(strip_slot and rawget(strip_slot, "_halign") == 3 and acts_n and strip_n == acts_n + 1,
-    "the strip hangs under the row's buttons, right-aligned (under «Ещё»)")
+check(strip_slot and rawget(strip_slot, "_halign") == 3 and strip_n == 2,
+    "the strip hangs under the row's line, right-aligned (under «Ещё»)")
 local pb = polled("pull", 2)
 check(pb ~= nil and not polled("note", 2), "the open strip: Pull polled (the hidden action not)")
+check(polled("kick", 2) and polled("ban", 2), "the open strip: Kick and Ban polled")
 check(UI.player_rows[6].strip._vis == 1, "Eve's strip stays closed")
 UI.on_extra(2)
 check(UI.extra_open == nil and not vis(row2.strip) and row2.more_arrow._angle == 0, "a second click closes it")
@@ -270,7 +272,8 @@ UI.set_open(false)
 check(UI.extra_open == nil and not vis(UI.player_rows[6].strip), "the panel closes: the strip too")
 UI.set_open(true)
 UI.on_extra(3)
-check(UI.extra_open == nil, "Vasya (loading): «Ещё» does nothing")
+check(UI.extra_open == "k_vasya" and vis(UI.player_rows[3].strip), "Vasya (loading): «Ещё» opens Kick / Ban")
+UI.on_extra(3)
 UI.on_extra(4)
 check(UI.extra_open == nil, "a connecting player's row: nothing")
 
@@ -303,7 +306,7 @@ UI.on_extra(2)
 check(UI.extra_open == "k_bob", "Bob's strip open again")
 package.loaded["sdc_admin"].is_kicked = function(k) return k == "k_bob" end
 players({ BOB, VASYA, GLEB, DEAD, EVE })
-check(row2.acts._vis == 2 and UI.extra_open == nil and not vis(row2.strip), "a kicked player: no buttons (space kept), its strip gone")
+check(row2.more._vis == 2 and UI.extra_open == nil and not vis(row2.strip), "a kicked player: no «Ещё» (space kept), its strip gone")
 package.loaded["sdc_admin"].is_kicked = nil
 
 -- the rows move under an open strip
@@ -319,13 +322,15 @@ UI.on_extra_action(3, "pull")
 check(#pulls == 3 and pulls[3] == "k_bob", "row 3's strip: Bob")
 UI.on_extra(3)
 players({ VASYA, { name = "Bob", state = "dead", ping = 42, key = "k_bob" }, EVE })
-check(UI.extra_open == nil and not vis(UI.player_rows[3].strip) and UI.player_rows[3].more._vis == 2,
-    "Bob died: nothing to do, the strip and «Ещё» go")
+check(UI.extra_open == "k_bob" and vis(UI.player_rows[3].strip) and UI.player_rows[3].extra_btns.pull._vis == 1
+    and vis(UI.player_rows[3].more), "Bob died: his strip stays with Kick / Ban, Pull goes")
+UI.on_extra_action(3, "pull")
+check(#pulls == 3, "a stale click on the Pull that went: nothing")
 players({ BOB, EVE })
 UI.on_extra(2)
 players({ EVE })
 check(UI.extra_open == nil, "Bob left: the strip goes")
-check(not vis(UI.player_rows[3].strip), "no strip left on an unused row")
+check(not vis(UI.player_rows[3].strip) and not vis(UI.player_rows[2].strip), "no strip left on any row")
 
 -- the test hook's direct pull (no strip needed)
 players({ BOB, EVE })
@@ -368,8 +373,9 @@ check(#pulls == np0 + 4, "3.5 s after it: pulled again")
 
 -- ------------------------------------------------------------ 8. a press the rows moved under
 -- A click as the frame loop makes it: the polled record's handler, with
--- pressed_at = when the press began. A strip closing moves the rows under it
--- up by its height: the next row's Kick / Ban / «Ещё» slide under the cursor.
+-- pressed_at = when the press began. The rows stand in two columns (1 3 5 /
+-- 2 4 6): a strip closing moves the rows under it in its column up by its
+-- height, and the next one's «Ещё» slides under the cursor.
 local function click(label, i, at)
     local b = polled(label, i)
     if not b then return false end
@@ -385,7 +391,7 @@ end
 local ZED = { name = "Zed", state = "game", ping = 50, key = "k_zed" }
 CLK = CLK + 10
 UI.ban_confirm = nil   -- section 5's Ban question
-players({ BOB, EVE, ZED })
+players({ BOB, EVE, ZED })   -- rows 2, 3, 4: Bob and Zed in one column, Eve in the other
 local nk, np = #kicks, #pulls
 UI.on_extra(2)
 CLK = CLK + 1
@@ -393,62 +399,68 @@ check(click("pull", 2) and #pulls == np + 1 and pulls[#pulls] == "k_bob" and UI.
     "Pull on row 2 (Bob): pulled, the strip closed")
 CLK = CLK + 0.3
 local nlog = #LOGS + 1
-check(click("kick", 3) and #kicks == nk, "row 3's Kick 0.3 s later (it moved up under the cursor): Eve not kicked")
-check(logged(nlog, "'kick' on row 3 not done: the row moved"), "the log says why")
-check(click("ban", 3) and UI.ban_confirm == nil and #kicks == nk, "row 3's Ban: not even «Точно?»")
-check(click("more", 3) and UI.extra_open == nil, "row 3's «Ещё»: no strip")
-check(click("kick", 4) and #kicks == nk, "row 4's Kick (moved up too): nothing")
+check(click("more", 4) and UI.extra_open == nil, "row 4's «Ещё» 0.3 s later (it moved up under the cursor): no strip")
+check(logged(nlog, "'more' on row 4 not done: the row moved"), "the log says why")
+check(click("more", 3) and UI.extra_open == "k_eve", "row 3 (the other column did not move): its «Ещё» works at once")
+UI.on_extra(3)
 CLK = CLK + 0.4
-check(click("kick", 3) and #kicks == nk + 1 and kicks[#kicks].key == "k_eve" and kicks[#kicks].ban == false,
-    "0.7 s after the move: row 3's Kick kicks Eve")
-check(click("ban", 2) and UI.ban_confirm ~= nil and UI.ban_confirm.key == "k_bob",
-    "row 2 (Bob's own row did not move): Ban asks «Точно?» at once")
+check(click("more", 4) and UI.extra_open == "k_zed", "0.7 s after the move: row 4's «Ещё» opens Zed's strip")
+check(click("kick", 4) and click("ban", 4) and #kicks == nk and UI.ban_confirm == nil,
+    "Kick / Ban the moment the strip appeared under the cursor: nothing, not even «Точно?»")
+CLK = CLK + 0.7
+check(click("ban", 4) and UI.ban_confirm ~= nil and UI.ban_confirm.key == "k_zed", "the strip settled: Ban asks «Точно?»")
 UI.ban_confirm = nil
+check(click("kick", 4) and #kicks == nk + 1 and kicks[#kicks].key == "k_zed" and kicks[#kicks].ban == false,
+    "and Kick kicks Zed")
+UI.on_extra(4)
 
--- the 1 Hz refresh closes the strip by itself (Bob died) while the host aims at Pull
+-- the 1 Hz refresh closes the strip by itself (Bob left) while the host aims at it
 CLK = CLK + 10
 players({ BOB, EVE, ZED })
 nk = #kicks
 UI.on_extra(2)
 CLK = CLK + 1
-players({ { name = "Bob", state = "dead", ping = 42, key = "k_bob" }, EVE, ZED })
-check(UI.extra_open == nil, "Bob died: his strip closed by itself")
+players({ EVE, ZED })
+check(UI.extra_open == nil, "Bob left: his strip closed by itself")
 CLK = CLK + 0.2
-check(click("kick", 3) and click("ban", 3) and #kicks == nk and UI.ban_confirm == nil,
-    "Kick / Ban of row 3 0.2 s later: nothing")
+check(click("more", 2) and UI.extra_open == nil, "row 2's «Ещё» 0.2 s later (Eve stands there now): nothing")
+check(not polled("kick", 2) and #kicks == nk, "no Kick left under the cursor")
 
 -- a player leaves: the next one takes the row while a press on it is down
 CLK = CLK + 10
 players({ BOB, EVE, ZED })
-nk = #kicks
 local pressed = CLK
 CLK = CLK + 0.1
 players({ BOB, ZED })
-check(click("kick", 3, pressed) and #kicks == nk,
-    "a press on row 3's Kick begun while Eve was there, released after Zed took the row: Zed not kicked")
+check(click("more", 3, pressed) and UI.extra_open == nil,
+    "a press on row 3's «Ещё» begun while Eve was there, released after Zed took the row: no strip")
 CLK = CLK + 0.7
-check(click("kick", 3) and #kicks == nk + 1 and kicks[#kicks].key == "k_zed", "a new press after the row settled: Zed kicked")
+check(click("more", 3) and UI.extra_open == "k_zed", "a new press after the row settled: Zed's strip")
+UI.on_extra(3)
 
 -- «Ещё» of the row under an open strip: that strip closes, the row moves up
 -- and its own strip opens where the cursor is
 CLK = CLK + 10
 players({ BOB, EVE, ZED })
-np = #pulls
+np, nk = #pulls, #kicks
 UI.on_extra(2)
 CLK = CLK + 1
-check(click("more", 3) and UI.extra_open == "k_eve", "row 3's «Ещё» with row 2's strip open: Eve's strip, Bob's closed")
+check(click("more", 4) and UI.extra_open == "k_zed", "row 4's «Ещё» with row 2's strip open: Zed's strip, Bob's closed")
 CLK = CLK + 0.2
-check(click("pull", 3) and #pulls == np and UI.extra_open == "k_eve", "a quick second click on Eve's new strip: no pull, the strip stays")
-check(click("more", 3) and UI.extra_open == "k_eve", "a double-click on «Ещё»: the strip stays open")
-check(click("kick", 2) and #kicks == nk + 2 and kicks[#kicks].key == "k_bob", "row 2 above it did not move: its Kick works at once")
+check(click("pull", 4) and #pulls == np and UI.extra_open == "k_zed", "a quick second click on Zed's new strip: no pull, the strip stays")
+check(click("kick", 4) and #kicks == nk, "nor a kick")
+check(click("more", 4) and UI.extra_open == "k_zed", "a double-click on «Ещё»: the strip stays open")
+check(click("more", 2) and UI.extra_open == "k_zed", "row 2 (its own strip closed 0.2 s ago): a click there is no click either")
 CLK = CLK + 0.5
-check(click("pull", 3) and #pulls == np + 1 and pulls[#pulls] == "k_eve", "Pull once the strip settled: Eve pulled")
+check(click("pull", 4) and #pulls == np + 1 and pulls[#pulls] == "k_zed", "Pull once the strip settled: Zed pulled")
 
 -- the same Ban twice (nothing moved): bans as before; the ui_test hooks are
 -- commands, not clicks
 CLK = CLK + 10
 players({ BOB, EVE, ZED })
 nk = #kicks
+UI.on_extra(4)
+CLK = CLK + 1
 click("ban", 4)
 CLK = CLK + 0.2
 click("ban", 4)
@@ -456,24 +468,19 @@ check(#kicks == nk + 1 and kicks[#kicks].key == "k_zed" and kicks[#kicks].ban ==
 UI.on_extra(2)
 UI.on_kick(3)
 check(#kicks == nk + 2 and kicks[#kicks].key == "k_eve", "UI.on_kick (ui_test kick=<row>) right after a move: done")
-UI.on_extra(2)
+UI.extra_open = nil
+UI.players_sig = nil
+UI.refresh_status()
 
 -- ------------------------------------------------------------ 9. the row's layout (the host's view)
--- A row: line 1 = the dot, the name (the Fill slot: all the room the state
--- and the ping leave), the state (Auto), the ping (a 58 box, right-aligned);
--- line 2 = Kick / Ban / «Ещё ›» right-aligned; the own row one line. A name
--- is cut only past 24 characters ("…", the tooltip says it whole). The
--- names are made up.
+-- A row: the dot, the name (the Fill slot: all the room the rest leaves),
+-- the state (Auto), the ping (a 64 box, right-aligned), «Ещё ›»; the strip
+-- under it. Two columns, filled row by row. A name is cut only past 24
+-- characters ("…", the tooltip says it whole). The names are made up.
 local function contains(w, x)
     if w == x then return true end
     for _, c in ipairs(rawget(w, "_children") or {}) do if contains(c, x) then return true end end
     return false
-end
-local function gap(i) local p = rawget(UI.player_rows[i].slot, "_pad"); return p and p.Bottom end
-local function lines(i)
-    local r = UI.player_rows[i]
-    if not vis(r.row) then return 0 end
-    return rawget(r.acts, "_vis") == 1 and 1 or 2   -- collapsed: one line; hidden (2): its place kept
 end
 CLK = CLK + 10
 UI.ban_confirm, UI.extra_open = nil, nil
@@ -490,7 +497,7 @@ UI.refresh_status()
 pm = UI.players_model()
 local r2 = UI.player_rows[2]
 check(r2.name._text == "Alexander_The_Long_Named" and rawget(r2.name, "_tip") == "Alexander_The_Long_Named",
-    "a 24-letter name next to the buttons: whole (the tooltip too: in wide letters it may not fit): " .. tostring(r2.name._text))
+    "a 24-letter name: whole (the tooltip too: in wide letters it may not fit): " .. tostring(r2.name._text))
 local long_shown = UI.player_rows[3].name._text
 check(utf8.len(long_shown) == 24 and long_shown == LONG31.name:sub(1, 23) .. "…"
     and UI.player_rows[3].name._tip == LONG31.name, "a 31-letter name: 23 letters + «…», the tooltip whole: " .. long_shown)
@@ -507,94 +514,110 @@ for i = 1, 8 do ends = ends and rawget(UI.player_rows[i].name, "TextOverflowPoli
 check(ends, "every name: too wide for its room after all - the engine ends it with «…» (TextOverflowPolicy = Ellipsis)")
 -- the widgets of a row
 local kids = r2.row._children
-check(kids[1] == r2.line1 and kids[2] == r2.acts and kids[3] == r2.strip, "a row: line 1, the buttons' line, the strip")
+check(#kids == 2 and contains(kids[1], r2.line1) and kids[2] == r2.strip, "a row: its line, then the strip")
 local l1 = r2.line1._children
-check(#l1 == 4 and l1[2] == r2.name and l1[3] == r2.state and l1[4]._children[1] == r2.ping, "line 1: dot, name, state, ping")
+check(#l1 == 5 and l1[2] == r2.name and l1[3] == r2.state and l1[4]._children[1] == r2.ping and l1[5] == r2.more,
+    "the line: dot, name, state, ping, «Ещё»")
 local ls = rawget(r2.line1, "_slots")
 local nsz = rawget(ls[2], "_size")
 check(nsz and nsz.SizeRule == 1 and nsz.Value == 1, "the name: the Fill slot (the room the others leave)")
-check(rawget(ls[1], "_size") == nil and rawget(ls[3], "_size") == nil and rawget(ls[4], "_size") == nil,
-    "dot / state / ping: Auto slots")
-check(rawget(l1[4], "_w") == 58 and rawget(r2.ping, "_justify") == 2, "the ping: a 58 box, right-aligned")
-check(not contains(r2.line1, r2.acts) and not contains(r2.line1, r2.more) and contains(r2.acts, r2.more),
-    "no button on the name's line")
-check(rawget(rawget(r2.row, "_slots")[2], "_halign") == 3, "the buttons' line: right-aligned (under the ping)")
+check(rawget(ls[1], "_size") == nil and rawget(ls[3], "_size") == nil and rawget(ls[4], "_size") == nil
+    and rawget(ls[5], "_size") == nil, "dot / state / ping / «Ещё»: Auto slots")
+check(rawget(l1[4], "_w") == 64 and rawget(r2.ping, "_justify") == 2, "the ping: a 64 box, right-aligned")
+check(not contains(r2.line1, r2.ban_text) and contains(r2.strip, r2.ban_text), "Kick / Ban are in the strip, not on the name's line")
 check(r2.state._text == "в игре" and r2.ping._text == "16 мс" and UI.player_rows[3].state._text == "в меню"
-    and UI.player_rows[4].state._text == "не отвечает", "line 1: state and ping texts")
--- two lines for players, one for the own row; a row without buttons keeps their place
-check(lines(1) == 1 and gap(1) == 1, "the own row: one line")
-check(lines(2) == 2 and vis(r2.acts) and gap(2) == 6, "a player in game: two lines (buttons under the name), a wider gap after")
-check(lines(3) == 2 and vis(UI.player_rows[3].acts) and lines(4) == 2 and vis(UI.player_rows[4].acts),
-    "in the menu / not responding: two lines with Kick / Ban")
-check(UI.player_rows[4].more._vis == 2 and vis(UI.player_rows[3].more), "not responding: «Ещё» hidden (nothing to pull), in the menu: shown")
-check(UI.player_rows[5].acts._vis == 2 and lines(5) == 2 and gap(5) == 6, "connecting: the buttons' line hidden, its place kept")
-check(lines(7) == 2 and lines(8) == 0, "dead: two lines; the unused row hidden")
-check(pm.rows[1].two_lines == false and pm.rows[2].two_lines == true and pm.rows[5].two_lines == true, "the model says the lines")
+    and UI.player_rows[4].state._text == "не отвечает", "the line: state and ping texts")
+-- two columns, filled row by row: 1 3 5 7 / 2 4 6 8
+local grid = UI.players_box._children[2]
+local in_cols = grid ~= nil and #(grid._children or {}) == 2
+for i = 1, 8 do
+    in_cols = in_cols and contains(grid._children[(i - 1) % 2 + 1], UI.player_rows[i].row)
+        and not contains(grid._children[i % 2 + 1], UI.player_rows[i].row)
+end
+check(in_cols, "two columns, filled row by row")
+-- «Ещё»: for every player the host can act on; the others keep its room
+check(UI.player_rows[1].more._vis == 2 and UI.player_rows[5].more._vis == 2, "the own row, connecting: «Ещё» hidden, its place kept")
+check(vis(r2.more) and vis(UI.player_rows[3].more) and vis(UI.player_rows[4].more) and vis(UI.player_rows[7].more),
+    "in game / in the menu / not responding / dead: «Ещё» (Kick and Ban are behind it)")
+check(UI.player_rows[4].extra_btns.pull._vis == 1 and vis(UI.player_rows[3].extra_btns.pull),
+    "not responding: no Pull in the strip; in the menu: Pull")
+check(not vis(UI.player_rows[8].row), "the unused row hidden")
+check(pm.rows[1].more_room == true and pm.rows[2].more_room == true and pm.rows[2].acts == true and pm.rows[5].acts == false,
+    "the model says it")
 -- the dots: menu yellow like connecting / loading, not responding orange, none grey
 local grey = UI.player_rows[8].dot._color
 local c = function(i) return UI.player_rows[i].dot._color end
 check(c(3) == c(5) and c(3) == c(6) and c(3) ~= grey and c(3) ~= c(2), "in the menu: the yellow dot (as connecting / loading)")
 check(c(4) ~= grey and c(4) ~= c(2) and c(4) ~= c(3) and c(4) ~= c(7), "not responding: its own colour (not grey, green, yellow, red)")
+check(pm.rows[2].state_color ~= pm.rows[4].state_color and pm.rows[4].state_color == pm.rows[4].color,
+    "the state word: plain in game, in the dot's colour when something is off")
 -- the guards on the new layout: Ban asks «Точно?», then bans
 CLK = CLK + 10
 nk = #kicks
-check(click("ban", 2) and UI.player_rows[2].ban_text._text == "Точно?", "Ban: «Точно?» on the second line")
+UI.on_extra(2)
+CLK = CLK + 1
+check(click("ban", 2) and UI.player_rows[2].ban_text._text == "Точно?", "Ban: «Точно?» in the strip")
 CLK = CLK + 0.3
 check(click("ban", 2) and #kicks == nk + 1 and kicks[#kicks].key == "k_alex" and kicks[#kicks].ban == true, "a second click: banned")
--- a row above gets its line of buttons: the rows under it move down (stamped)
+UI.extra_open = nil
+-- a player's hello: his «Ещё» appears where nothing was a moment ago
 CLK = CLK + 10
 local A_NEW = { name = "Arkady_Newcomer", state = "connecting", key = "k_ark" }
 local B_NEW = { name = "Boris_Newcomer", state = "connecting", key = "k_bor" }
 players({ A_NEW, B_NEW })
-check(lines(2) == 1 and lines(3) == 1, "only players still connecting: one line each (no buttons anywhere)")
+check(UI.player_rows[2].more._vis == 1 and UI.player_rows[3].more._vis == 1,
+    "only players still connecting: no «Ещё» anywhere, no room kept for it")
 CLK = CLK + 5
 local t_flip = CLK
 players({ { name = "Arkady_Newcomer", state = "game", ping = 20, key = "k_ark" }, B_NEW })
-check(lines(2) == 2 and lines(3) == 2 and UI.player_rows[3].changed_at == t_flip,
-    "Arkady in: his buttons' line pushes Boris's row down (stamped as moved)")
+check(vis(UI.player_rows[2].more) and UI.player_rows[3].more._vis == 2 and UI.player_rows[2].changed_at == t_flip,
+    "Arkady in: his «Ещё» appears (stamped), Boris's row keeps its room")
 CLK = CLK + 0.3
+local t_boris = CLK
 players({ { name = "Arkady_Newcomer", state = "game", ping = 20, key = "k_ark" }, { name = "Boris_Newcomer", state = "game", ping = 20, key = "k_bor" } })
-nk = #kicks
-check(click("kick", 3) and #kicks == nk, "a click on Boris's new Kick 0.3 s after his row moved: nothing")
+check(UI.player_rows[3].changed_at == t_boris, "Boris in: his own «Ещё» appeared: stamped")
 CLK = CLK + 0.4
-check(click("kick", 3) and #kicks == nk, "0.4 s after his own Kick appeared: still nothing")
+check(click("more", 3) and UI.extra_open == nil, "0.4 s after his «Ещё» appeared: nothing")
 CLK = CLK + 0.3
-check(click("kick", 3) and #kicks == nk + 1 and kicks[#kicks].key == "k_bor", "0.7 s after his buttons appeared: kicked")
-check(UI.player_rows[2].changed_at == t_flip, "Arkady's own buttons appeared under his name: stamped too")
--- the only client's hello: his line of buttons appears under his name where
--- the tabs were a moment ago (they move down): a press there right after it
--- was aimed at a tab - no Kick, no «Точно?» (a second click would ban)
+check(click("more", 3) and UI.extra_open == "k_bor", "0.7 s after it appeared: his strip opens")
+UI.on_extra(3)
+-- the only client's hello: a press right after his «Ещё» appeared was aimed
+-- at what was there before
 CLK = CLK + 10
 UI.ban_confirm = nil
 local SOLO = { name = "Solomon_Single_Friend", state = "connecting", key = "k_solo" }
 players({ SOLO })
-check(lines(2) == 1 and lines(3) == 0, "the only client still connecting: one line, nothing under it")
+check(UI.player_rows[2].more._vis == 1 and not vis(UI.player_rows[3].row), "the only client still connecting: no «Ещё»")
 CLK = CLK + 5
 local t_hello = CLK
 local SOLO_IN = { name = "Solomon_Single_Friend", state = "loading", ping = 30, key = "k_solo" }
 players({ SOLO_IN })
-check(lines(2) == 2 and UI.player_rows[2].changed_at == t_hello, "his hello: his line of buttons appears (stamped)")
+check(vis(UI.player_rows[2].more) and UI.player_rows[2].changed_at == t_hello, "his hello: his «Ещё» appears (stamped)")
 CLK = CLK + 0.15
 nk = #kicks
 local nlog9 = #LOGS + 1
-check(click("kick", 2) and #kicks == nk, "Kick 0.15 s after it appeared (the press was aimed at a tab): not kicked")
-check(logged(nlog9, "'kick' on row 2 not done: the row moved"), "the log says why")
-check(click("ban", 2) and UI.ban_confirm == nil and #kicks == nk, "Ban then: not even «Точно?»")
+check(click("more", 2) and UI.extra_open == nil, "«Ещё» 0.15 s after it appeared: no strip")
+check(logged(nlog9, "'more' on row 2 not done: the row moved"), "the log says why")
 CLK = CLK + 0.55
+check(click("more", 2) and UI.extra_open == "k_solo", "0.7 s after: his strip opens")
+check(click("kick", 2) and click("ban", 2) and #kicks == nk and UI.ban_confirm == nil,
+    "Kick / Ban the moment the strip appeared: nothing, not even «Точно?»")
+CLK = CLK + 0.7
 check(click("kick", 2) and #kicks == nk + 1 and kicks[#kicks].key == "k_solo", "0.7 s after: kicked")
--- a player first seen past his hello: a new row at the list's end, buttons and all
+UI.on_extra(2)
+-- a player first seen past his hello: a new row at the list's end, «Ещё» and all
 CLK = CLK + 10
 players({ SOLO_IN })
 CLK = CLK + 10
 local LATE = { name = "Leopold_Late_Arrival", state = "loading", ping = 70, key = "k_leo" }
 players({ SOLO_IN, LATE })
 CLK = CLK + 0.2
-nk = #kicks
-check(click("kick", 3) and click("ban", 3) and #kicks == nk and UI.ban_confirm == nil,
-    "a new row with its buttons: Kick / Ban 0.2 s after it appeared do nothing")
-check(click("kick", 2) and #kicks == nk + 1 and kicks[#kicks].key == "k_solo", "the row above it (nothing new there): Kick works at once")
+check(click("more", 3) and UI.extra_open == nil, "a new row with its «Ещё»: a click 0.2 s after it appeared does nothing")
+check(click("more", 2) and UI.extra_open == "k_solo", "the row before it (nothing new there): «Ещё» works at once")
+UI.on_extra(2)
 CLK = CLK + 0.5
-check(click("kick", 3) and #kicks == nk + 2 and kicks[#kicks].key == "k_leo", "0.7 s after: kicked")
+check(click("more", 3) and UI.extra_open == "k_leo", "0.7 s after: its strip opens")
+UI.on_extra(3)
 -- nothing new on the rows (the same players, the 1 Hz refresh): no stamp
 local before2, before3 = UI.player_rows[2].changed_at, UI.player_rows[3].changed_at
 CLK = CLK + 1
@@ -610,13 +633,13 @@ check(UI.player_rows[2].name._text == "Wilhelmina_Woods" and UI.player_rows[2].n
 players({ { name = "Ярослав_Мудрый", state = "game", ping = 10, key = "k_yar" } })   -- 14 letters, 27 bytes
 check(UI.player_rows[2].name._text == "Ярослав_Мудрый" and UI.player_rows[2].name._tip == "",
     "a short Cyrillic name (more bytes than letters): no tooltip (letters counted, not bytes)")
--- the row's own strip just opened under its buttons (nothing above moved):
+-- the row's own strip just opened under its line (nothing above moved):
 -- a quick second click is no click
 CLK = CLK + 10
 players({ LONG24, EVE })
 CLK = CLK + 1
 np = #pulls
-check(click("more", 2) and UI.extra_open == "k_alex", "«Ещё»: Alexander's strip opens under his buttons")
+check(click("more", 2) and UI.extra_open == "k_alex", "«Ещё»: Alexander's strip opens under his line")
 CLK = CLK + 0.2
 check(click("more", 2) and UI.extra_open == "k_alex", "a double-click on «Ещё»: the strip stays open")
 check(click("pull", 2) and #pulls == np, "Pull 0.2 s after the strip appeared under the cursor: nothing")
@@ -626,9 +649,9 @@ check(click("pull", 2) and #pulls == np + 1 and pulls[#pulls] == "k_alex", "0.7 
 -- ------------------------------------------------------------ 7. English, client
 cfg.set("language", "en")
 i18n.notify()
-local en = table.concat(texts_of(UI.player_rows[2].acts), "|")
-check(en:find("Kick|Ban|More|›", 1, true) ~= nil, "English: Kick | Ban | More ›: " .. en)
-check(table.concat(texts_of(UI.player_rows[2].strip), "|"):find("Pull to me", 1, true) == 1, "English: Pull to me")
+local en = table.concat(texts_of(UI.player_rows[2].more), "|")
+check(en == "More|›", "English: More ›: " .. en)
+check(table.concat(texts_of(UI.player_rows[2].strip), "|"):match("^Move to me|.*Kick|Ban$") ~= nil, "English: Move to me | ... | Kick | Ban")
 check(UI.player_rows[2].extra_btns.pull and i18n.STR.en.pull_tip == "Move the player next to you: stuck, fell through the ground or lost",
     "English tooltip")
 cfg.set("language", "ru")
@@ -640,24 +663,24 @@ ROSTER = session.state.client.roster
 UI.players_sig = nil
 UI.refresh_status()
 pm = UI.players_model()
-check(not pm.rows[3].acts and #pm.rows[3].extra == 0 and not vis(UI.player_rows[3].acts), "a client: no Kick / Ban / «Ещё»")
--- 9 (a client): one line per player, long names as in the host's view
+check(not pm.rows[3].acts and #pm.rows[3].extra == 0 and not vis(UI.player_rows[3].more) and not vis(UI.player_rows[3].strip),
+    "a client: no Kick / Ban / «Ещё»")
+-- 9 (a client): no room kept for «Ещё», long names as in the host's view
 session.state.client.roster = { { name = "Alexander_The_Long_Named", state = "host", host = true },
     { name = "Christopher_Clientside_Longname", state = "game", me = true, ping = 30 },
     { name = "Maximilian_Von_Extremely_Longer", state = "lag", key = "k_max" } }
 ROSTER = session.state.client.roster
 UI.players_sig = nil
 UI.refresh_status()
-check(lines(1) == 1 and lines(2) == 1 and lines(3) == 1 and gap(1) == 1 and gap(2) == 1 and gap(3) == 1,
-    "a client: one line per player (the gaps back to 1)")
-check(UI.player_rows[1].name._text == "Alexander_The_Long_Named" and UI.player_rows[1].state._text == "хост"
+check(UI.player_rows[1].more._vis == 1 and UI.player_rows[2].more._vis == 1 and UI.player_rows[3].more._vis == 1,
+    "a client: no «Ещё» and no room kept for it")
+check(UI.player_rows[1].name._text == "Alexander_The_Long_Named" and UI.player_rows[1].ping._text == "хост"
     and UI.player_rows[1].name._tip == "Alexander_The_Long_Named", "a client: the host's 24-letter name whole (and its tooltip)")
 check(UI.player_rows[2].name._text == ("Christopher_Clientside_Longname"):sub(1, 21) .. "… (вы)"
     and UI.player_rows[3].name._text == LONG31.name:sub(1, 23) .. "…", "a client: long names cut only past 24 (own: 22)")
 local cs = rawget(rawget(UI.player_rows[3].line1, "_slots")[2], "_size")
 check(cs and cs.SizeRule == 1 and UI.player_rows[3].ping._text == "", "a client: the name in the Fill slot")
 check(#errors == 0, "no errors: " .. table.concat(errors, "; "))
-
 print = real_print
 io.write(string.format("pull_ui: %d checks, %d failed\n", nchecks, fails))
 io.write(fails == 0 and "ALL OK\n" or (fails .. " FAILED\n"))

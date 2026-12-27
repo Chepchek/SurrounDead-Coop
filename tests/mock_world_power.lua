@@ -1107,7 +1107,7 @@ local function said(who, pat)
     return nil
 end
 local function forget() logged.host, logged.client = {}, {} end
-local CV = { ["Difficulty.Airdrop"] = true, ["Difficulty.ChanceOfAirdrop"] = 0.6,
+local CV = { ["Difficulty.Airdrop"] = true, ["Difficulty.ChanceOfAirdrop"] = 60,
     ["Difficulty.MinimumTimeAirdrop"] = 5, ["Difficulty.MaximumTimeAirdrop"] = 60 }
 local TIMERS = { SpawnAirdrop = 1200, SpawnJet = 600, SpawnExplosion = -1, SpawnRandomEvent = 300 }
 local ROLL = 0.9
@@ -1136,7 +1136,7 @@ mgr = new(HW, { "BP_EventManager_C" }, "BP_EventManager_C_1", { AirdropTimeToSpa
     -- @3162-5253: Difficulty.Airdrop, the weighted roll, the days, the plane, the next timer
     SpawnAirdrop = function(self)
         WORLD = HW
-        if CV["Difficulty.Airdrop"] and ROLL < CV["Difficulty.ChanceOfAirdrop"] then
+        if CV["Difficulty.Airdrop"] and ROLL < CV["Difficulty.ChanceOfAirdrop"] / 100 then
             if HW.pc._p.DaysSurvived > 5 then
                 fire(HW, SPAWN, param(nil), param(self), param(plane_cls), param({}))
                 plane_n = plane_n + 1
@@ -1167,6 +1167,12 @@ advance(2); forget(); ROLL = 0.9
 WORLD = HW; mgr:SpawnAirdrop()
 check(said("host", "^airdrop: roll FAILED %(chance 60%%%), days survived 6: no plane, and the game sets no new timer") ~= nil,
     "failed roll: " .. tostring(said("host", "^airdrop: roll")))
+forget(); run_timers(HW); run_timers(HW)
+check(said("host", "^airdrop: next roll in 20%.0 min") ~= nil, "after a failed roll the mod starts the game's next timer")
+CV["Difficulty.Airdrop"] = false
+WORLD = HW; mgr:SpawnAirdrop(); forget(); run_timers(HW); run_timers(HW)
+check(#logged.host == 0, "airdrops off: no timer started")
+CV["Difficulty.Airdrop"] = true
 forget(); ROLL = 0.1; HW.pc._p.DaysSurvived = 4
 WORLD = HW; mgr:SpawnAirdrop()
 check(said("host", "but days survived 4 <= 5: no plane; next timer set") ~= nil, "days <= 5: " .. tostring(said("host", "^airdrop: roll")))
@@ -1181,7 +1187,7 @@ WORLD = HW; fire(HW, CRATE_P .. ":ReceiveHit", param(HW.last_crate)); fire(HW, C
 local nland = 0
 for _, s in ipairs(logged.host) do if s:find("^airdrop: crate .* landed") then nland = nland + 1 end end
 check(nland == 1, "the landing logged once (" .. nland .. ")")
-check(H.world.stats.ad_rolls == 3 and H.world.stats.ad_planes == 1 and H.world.stats.ad_crates == 1, "counted: 3 rolls, 1 plane, 1 crate")
+check(H.world.stats.ad_rolls == 4 and H.world.stats.ad_planes == 1 and H.world.stats.ad_crates == 1, "counted: 4 rolls, 1 plane, 1 crate")
 
 print("== E3. the client sees the host's plane and crate arrive")
 WORLD = CW
@@ -1210,7 +1216,7 @@ check(table.concat(out, "\n"):find("no timer (the cycle has stopped", 1, true) ~
 forget(); ROLL = 0.9; HW.pc._p.DaysSurvived = 3; out = {}
 WORLD = HW; cmds.sdcoop_airdrop({ "force" }, reply)
 check(plane_n == 2 and said("host", "^airdrop: roll ok") ~= nil, "sdcoop_airdrop force: the game's roll spawned a plane")
-check(CV["Difficulty.ChanceOfAirdrop"] == 0.6 and HW.pc._p.DaysSurvived == 3, "chance and days survived put back")
+check(CV["Difficulty.ChanceOfAirdrop"] == 60 and HW.pc._p.DaysSurvived == 3, "chance and days survived put back")
 check(out[1] and out[1]:find("SpawnAirdrop ran: roll ok", 1, true) ~= nil, "reply: " .. tostring(out[1]))
 out = {}
 WORLD = HW; cmds.sdcoop_airdrop({}, reply)

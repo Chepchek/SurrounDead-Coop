@@ -469,8 +469,8 @@ local function add_radio(v, files)
         end
         s:Event_PlayCurrentRadioSong()
     end
-    -- the game's own call 5 s after a track started (@15 -> @70)
-    rc._m.ShuffleRadioSongs_auto = function(s) s:ShuffleRadioSongs() end
+    -- the end of a track (@1019 EndReached_Previous -> @15); the player loops
+    rc._m.EndReached = function(s) mp._st.t = 0; s._p.PreviousSong = s._p.CurrentSong; s:ShuffleRadioSongs() end
     rc._m.StopRadio = function(s)
         s._calls.stop = s._calls.stop + 1
         s._p["TurnedOn?"] = false
@@ -667,6 +667,37 @@ m = radio_at(cl_pc, "4000")
 check(m and m[5] == "1" and m[10] == "Charlie.mp3" and radio_at(cl2_pc, "4000") ~= nil, "R9: taken as the van's state and sent to every client")
 check(said("found playing on the host's copy") ~= nil, "R9: logged")
 
+print("R9b. a track ends on the host's copy: the game's next one goes to everybody")
+do
+    local function steps(n) for _ = 1, n do T = T + 0.5; if mp._st.playing then mp._st.t = mp._st.t + 0.5 end V.tick() end end
+    local function nfiles() return #rc._p["Found Files"]._items end
+    deliver("VRADIO", rmsg(truck, true, false, 0.8, 1.0, 0, "Bravo.mp3"), cl_pc)
+    ready(mp)
+    steps(4)
+    mp._st.t = 177
+    steps(4)
+    check(nfiles() == 3, "R9b: the host's own track: its files stay, the game picks")
+    sent = {}
+    rc:EndReached()
+    ready(mp)
+    steps(2)
+    local n1, n2 = last_radio(cl_pc), last_radio(cl2_pc)
+    check(n1 and n2 and n1[10] == "Alpha.mp3" and n2[10] == "Alpha.mp3" and #radios() == 2, "R9b: the next track to each client, once")
+    check(V.radio._t.want()[truck._addr].st.song == "Alpha.mp3", "R9b: it is the vehicle's track now")
+    -- a stand-in for a track the host does not have
+    deliver("VRADIO", rmsg(truck, true, false, 0.8, 1.0, 0, "Zulu.mp3"), cl_pc)
+    ready(mp)
+    steps(4)
+    mp._st.t = 177
+    steps(2)
+    check(nfiles() == 0, "R9b: a stand-in ends: the host's copy picks nothing")
+    sent = {}
+    rc:EndReached()
+    steps(6)
+    check(nfiles() == 3 and #radios() == 0, "R9b: nothing sent, the files are back")
+    check(V.radio._t.want()[truck._addr].st.song == "Zulu.mp3", "R9b: the vehicle's track stays")
+end
+
 print("R10. vehicle_radio off on the host: a client's change is not taken")
 cfg.set("vehicle_radio", false)
 sent = {}
@@ -819,77 +850,68 @@ V.tick()
 check(#radios("host") == 0, "C8: this player's change not sent")
 cfg.set("vehicle_radio", true)
 
-print("H. the game's shuffle 5 s after a track starts (24.12) finds no files; the files come back")
+print("H. a track ends (27.12): the host's copy picks the next one, every other copy waits for it")
 cl_ch._parent = nil
 T = T + 60
 V.tick()
 local function nfiles(r) return #r._p["Found Files"]._items end
+local function steps(n, p) for _ = 1, n do T = T + 0.5; if p and p._st.playing then p._st.t = p._st.t + 0.5 end V.tick() end end
 check(nfiles(crc) == 2, "H: the files are there before")
 deliver("VRADIO", rmsg(ctruck, true, false, 0.6, 1.0, 0, "Delta.mp3"), cl_pc)
-check(url_song(cmp) == "Delta.mp3" and nfiles(crc) == 2, "H: the host's track applied: the list is still there (Next works)")
-for _ = 1, 8 do T = T + 0.5; V.tick() end
-check(nfiles(crc) == 0, "H: 4 s later this copy's list is empty")
-for _ = 1, 10 do T = T + 0.5; V.tick() end
-check(nfiles(crc) == 0, "H: still opening: still empty")
 ready(cmp)
-for _ = 1, 10 do T = T + 0.5; V.tick() end
+steps(20, cmp)
+check(url_song(cmp) == "Delta.mp3" and nfiles(crc) == 2, "H: client: the list stays while the track plays (Next works)")
+cmp._st.t = 176
+steps(3, cmp)
+check(nfiles(crc) == 0, "H: client: the last 3 s: the list is empty")
 crc._p.PreviousSong = "bravo.MP3"
 V.radio._t.rad()[ctruck._addr].hold.prev = "bravo.MP3"
 plays = crc._calls.play
-crc:ShuffleRadioSongs_auto()
-check(crc._calls.play == plays and url_song(cmp) == "Delta.mp3", "H: the shuffle 5 s later starts nothing")
-for _ = 1, 6 do T = T + 0.5; V.tick() end
-check(nfiles(crc) == 2 and crc._p["Found Files"]._items[1] == "bravo.MP3", "H: then the files are back")
-check(crc._p.PreviousSong == "bravo.MP3", "H: and the Previous button's track")
--- this player's own track
-cl_ch._parent = ctruck
-T = T + 0.5
-V.tick()
 sent = {}
-W.next(crc)
+crc:EndReached()
+check(crc._calls.play == plays and url_song(cmp) == "Delta.mp3", "H: client: the end of the track picks nothing")
+steps(6, cmp)
+check(nfiles(crc) == 2 and crc._p["Found Files"]._items[1] == "bravo.MP3", "H: client: then the files are back")
+check(crc._p.PreviousSong == "bravo.MP3" and #radios("host") == 0, "H: client: and the Previous track; nothing sent")
+deliver("VRADIO", rmsg(ctruck, true, false, 0.6, 1.0, 0, "bravo.MP3"), cl_pc)
+check(url_song(cmp) == "bravo.MP3", "H: client: the host's next track plays")
 ready(cmp)
-T = T + 0.5
-V.tick()
-check(#radios("host") == 1 and nfiles(crc) == 2, "H: this player's Next: sent once")
-T = T + 1
-V.tick()
-W.next(crc)
-ready(cmp)
-T = T + 0.5
-V.tick()
-check(#radios("host") == 2, "H: Next again right away works")
-T = T + 1.5
-V.tick()
-check(nfiles(crc) == 0, "H: held in time for the first track's Delay (the second one gets none)")
-T = T + 1
-V.tick()
-crc:ShuffleRadioSongs_auto()
-for _ = 1, 12 do T = T + 0.5; V.tick() end
-check(#radios("host") == 2 and nfiles(crc) == 2, "H: no second change goes to the host; the files are back")
--- a change right before getting out
-sent = {}
-W.next(crc)
-ready(cmp)
-cl_ch._parent = nil
-T = T + 0.5
-V.tick()
-check(#radios("host") == 1, "H: changed just before getting out: still sent")
-T = T + 0.5
-V.tick()
-check(#radios("host") == 1, "H: once")
-for _ = 1, 6 do T = T + 0.5; V.tick() end
-check(nfiles(crc) == 0, "H: and held, with nobody in the seat")
+-- paused in the last seconds: the files stay away until it goes on
+cmp._st.t = 178
+steps(1, cmp)
+cmp:Pause()
+steps(20, cmp)
+check(nfiles(crc) == 0, "H: client: paused near the end: still held")
 cfg.set("vehicle_radio", false)
 V.tick()
 check(nfiles(crc) == 2, "H: vehicle_radio switched off: the files are back at once")
 cfg.set("vehicle_radio", true)
-W.next(crc)
-cmp._st.opening = true
+cmp:Play()
+cmp._st.t = 20
+-- this player's own changes
 cl_ch._parent = ctruck
-T = T + 0.5
-V.tick()
-for _ = 1, 100 do T = T + 0.5; V.tick() end
-check(nfiles(crc) == 2, "H: a track that never gets ready: the files are back after a while")
+steps(1, cmp)
+sent = {}
+W.next(crc)
+ready(cmp)
+steps(1, cmp)
+W.next(crc)
+ready(cmp)
+steps(1, cmp)
+check(#radios("host") == 2, "H: client: Next twice in a row: both sent")
+sent = {}
+W.next(crc)
+ready(cmp)
+cl_ch._parent = nil
+steps(2, cmp)
+check(#radios("host") == 1, "H: client: changed just before getting out: sent once")
+-- off while held
+cmp._st.t = 178
+steps(1, cmp)
+check(nfiles(crc) == 0, "H: client: held again")
+crc:StopRadio()
+steps(6, cmp)
+check(nfiles(crc) == 2, "H: client: turned off while held: the files are back")
 
 print("status: " .. V.status_line())
 print(string.format("%d passed, %d failed", passes, fails))

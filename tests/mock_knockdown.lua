@@ -434,7 +434,11 @@ local row2 = i18n.schema_row("down_bleedout_s")
 check(row2 and row2[2] == "int" and row2[3] == 60, "down_bleedout_s: int, 60")
 check(i18n.LABEL.down_enabled[1] == "Нокдаун и подъём напарником" and i18n.LABEL.down_enabled[2]:find("Knockdown", 1, true) ~= nil,
     "label RU / EN")
-check(i18n.group_of("down_enabled") == "combat" and i18n.NUMS_OF.down_enabled[1] == "down_bleedout_s", "group combat, its number row")
+do
+    local uitext, nums = require("sdc_uitext"), nil
+    for _, it in ipairs(uitext.RULES) do if it.key == "down_enabled" then nums = it.nums end end
+    check(uitext.where("down_enabled") == "world" and nums and nums[1] == "down_bleedout_s", "a world rule, its number row")
+end
 check(type(i18n.DESC_EN.down_enabled) == "string" and type(i18n.DESC_EN.down_bleedout_s) == "string", "English descriptions")
 local bad = {}
 for k, t in pairs(D.TEXT) do
@@ -1578,7 +1582,7 @@ local net = src("sdc_net.lua")
 check(net:find('"DOWN", "DOWNCAP", "REVIVE", "GIVEUP", "DOWNQ"', 1, true) and net:find("DOWN = true", 1, true), "sdc_net: NOW and FREQUENT")
 check(src("sdc_admin.lua"):find('f[1] == "down"', 1, true) and src("sdc_admin.lua"):find("down_save_refused", 1, true),
     "sdc_admin: RULES|down routed, save now refused")
-check(src("sdc_ui.lua"):find('check_row("down_enabled"', 1, true) and src("sdc_ui.lua"):find("down_on_host", 1, true),
+check(src("sdc_uitext.lua"):find('S("down_enabled", "host", nil, { "down_bleedout_s" })', 1, true) and src("sdc_ui.lua"):find("down_on_host", 1, true),
     "sdc_ui: World tab switch and the host's notice")
 local pl = src("sdc_players.lua")
 check(pl:find('log.say("unstuck_down"', 1, true) and pl:find('refuse("down")', 1, true) and pl:find('refuse("host_down")', 1, true)

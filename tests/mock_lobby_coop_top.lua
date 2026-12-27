@@ -3,9 +3,9 @@
 --   * top: a NEW child of the MainMenu canvas, TOP_GAP px above the Buttons
 --     column, as wide as it and one row high, anchored like it; the game's
 --     widgets and slots are only read (no write, no remove, no re-add, no
---     slot layout copied); amber label; the click opens the co-op panel;
+--     slot layout copied); accent label; the click opens the co-op panel;
 --     lobby_top.marker exists while it is placed and painted, then is gone
---   * fallback to the old clone at the bottom (behind a spacer of ours, amber)
+--   * fallback to the old clone at the bottom (behind a spacer of ours, accent)
 --     when the column is stretched, its parent is not a canvas, the new slot
 --     does not take its layout (our button is taken out again), or a
 --     lobby_top.marker was left by an earlier start (kept: sticky)
@@ -416,7 +416,7 @@ local function names(list)
     for _, w in ipairs(list) do out[#out + 1] = w._short end
     return table.concat(out, ",")
 end
-local ACCENT_R = 0.708
+local ACCENT_R = 0.847
 
 local function dir_for(name)
     local d = TMP .. "/" .. name
@@ -470,7 +470,7 @@ do
         check(t1 and t1._p.Text == "Co-op", "main menu: a language change relabels the top button")
         i18n_s.coop_label = old_l
         lobby.relabel()
-        check(t1 and near(t1._p.ColorAndOpacity.SpecifiedColor.R, ACCENT_R), "amber label")
+        check(t1 and near(t1._p.ColorAndOpacity.SpecifiedColor.R, ACCENT_R), "accent label")
         check(b._p.WidgetStyle and b._p.WidgetStyle.Normal.TintColor.SpecifiedColor.A == 0.25, "the game's button style")
     end
     check(exists(d .. "/lobby_top.marker"), "lobby_top.marker exists right after the placement")
@@ -522,7 +522,7 @@ local function bottom_checks(g, reason)
     check(gap and not gap._game and gap._cls == "Spacer" and gap._p.Size.Y == 12, "behind a 12 px spacer of ours")
     check(slate[n - 2] and slate[n - 2]._short == "Quit", "after the game's last button")
     local t = clone and W.first_text(clone)
-    check(t and t._p.Text == "Кооператив" and near(t._p.ColorAndOpacity.SpecifiedColor.R, ACCENT_R), "amber label")
+    check(t and t._p.Text == "Кооператив" and near(t._p.ColorAndOpacity.SpecifiedColor.R, ACCENT_R), "accent label")
     check(C.game_removed == 0 and C.layout_copies == 0, "no game widget removed, no canvas layout copied")
     return clone
 end

@@ -433,13 +433,9 @@ end
 check(#bad == 0, "English descriptions " .. table.concat(bad, ","))
 check(i18n.LABEL.chat and i18n.LABEL.chat[1] == "Чат (Enter)" and i18n.LABEL.chat[2] == "Chat (Enter)"
     and i18n.LABEL.chat_sound and i18n.LABEL.chat_sound[2] == "Chat message sound", "labels RU / EN")
-check(i18n.group_of("chat") == "players" and i18n.group_of("chat_sound") == "players", "group players")
-local main_at, hud_at = nil, nil
-for i, k in ipairs(i18n.MAIN) do
-    if k == "chat" then main_at = i end
-    if k == "players_hud" then hud_at = i end
-end
-check(main_at and hud_at and main_at == hud_at + 1, "«Основное»: chat right after the players table")
+local uitext = require("sdc_uitext")
+check(uitext.where("chat") == "screen" and uitext.where("chat_sound") == "screen" and uitext.where("chat_key") == "keys",
+    "settings: chat and its sound under «На экране», its key under the keys")
 bad = {}
 for _, k in ipairs({ "chat_hint", "chat_slow", "chat_undelivered" }) do
     local ru, en = i18n.STR.ru[k], i18n.STR.en[k]

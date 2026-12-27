@@ -38,7 +38,7 @@
 --   sdc_chat     text chat between the players (Enter opens a line bottom left; host relays, names are the host's)
 --   sdc_persist other players' characters saved with the host's world (installed by sdc_progress via sdc_respawn)
 
-local VERSION = "0.12.6"
+local VERSION = "0.13.0"
 
 local log = require("sdc_log")
 local perf = require("sdc_perf")         -- [PERF] cost of every mod hook and task; wraps RegisterHook first
@@ -98,8 +98,8 @@ do
     end
     if #found > 0 then
         log.warn("another UE4SS install next to SDCoop (%s): it can stop SDCoop from loading", table.concat(found, ", "))
-        log.toast("Рядом найден другой UE4SS-мод (" .. table.concat(found, ", ") .. "). Он может сломать SDCoop: см. README_SDCoop.txt.",
-            "warn", 10, "startup: foreign UE4SS files found")
+        -- kept on screen until acknowledged (sdc_notice: it comes before any widget exists)
+        log.say("startup_foreign_ue4ss", "warn", 10, table.concat(found, ", "))
     end
 end
 local lobby = require("sdc_lobby")   -- co-op pages inside the game's own menus
@@ -184,6 +184,12 @@ session.world_reset_hooks.admin = function(why) admin.reset(why) end
 local ffire = require("sdc_ffire")       -- friendly fire on / off: the host drops damage between players (friendly_fire)
 ffire.install(session.state)             -- entries on sdc_ai's shared ApplyDamage / SetBurning hooks; installed from the tick
 session.world_reset_hooks.ffire = function(why) ffire.reset(why) end
+local pvpbody = require("sdc_pvpbody")   -- friendly fire on: bullets and blows hurt players (their bodies get the player's surfaces)
+pvpbody.install(session.state)
+session.world_reset_hooks.pvpbody = function() pvpbody.reset() end
+local lamps = require("sdc_lamps")       -- lights players build: lit and dark on every machine as on the host
+lamps.install(session.state)             -- LAMPS handler
+session.world_reset_hooks.lamps = function() lamps.reset() end
 local down = require("sdc_down")         -- knockdown and revive (down_enabled): its ApplyDamage entries after sdc_ffire's
 down.install(session.state)              -- DOWN/DOWNCAP/REVIVE/GIVEUP/DOWNQ handlers, hook entries; installed from the tick
 session.world_reset_hooks.down = function(why) down.reset(why) end
@@ -251,6 +257,8 @@ ue.delay("boot", 4000, function()
     ue.every("events", 1000, events.tick)
     ue.every("turrets", 250, turrets.tick)
     ue.every("admin", 1000, admin.tick)
+    ue.every("pvpbody", 1000, pvpbody.tick)
+    ue.every("lamps", 1000, lamps.tick)
     ue.every("ffire", 1000, ffire.tick)   -- hooks while wanted; client: the friendly fire notices
     ue.every("down", 250, down.tick)      -- knockdown: host records / progress, client DOWNCAP / views, poses here
     ue.every("ui", 250, ui.slow_tick)
@@ -427,6 +435,8 @@ add("sdcoop_status", "session status", function(_, reply)
     pcall(function() reply(poiclear.status_line()) end)
     pcall(function() reply(require("sdc_combat").status_line()) end)
     pcall(function() reply(ffire.status_line()) end)
+    pcall(function() reply(pvpbody.status_line()) end)
+    pcall(function() reply(lamps.status_line()) end)
     pcall(function() reply(down.status_line()) end)
     pcall(function() reply(chat.status_line()) end)
     pcall(function() reply(perf.peek("status", ue.task_stats)) end)   -- read-only: the [PERF] window goes on

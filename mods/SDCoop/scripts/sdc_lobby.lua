@@ -12,7 +12,7 @@
 --     друзей» saves the world and loads it again, open for friends
 --     (sdc_session.host_on_next_load -> open_world_now).
 --   Main menu: the button stands apart, ABOVE the game's button column and
---     in the co-op panel's amber (coop_button_on_top). It cannot go to the
+--     in the co-op panel's accent (coop_button_on_top). It cannot go to the
 --     top of the column itself: a child added to a live box is appended to
 --     its Slate box, and ShiftChild / InsertChildAt only reorder the UMG slot
 --     array (Slate is not rebuilt), so it becomes a child of the column's
@@ -82,9 +82,9 @@ local ROW_MIN, ROW_MAX = 28, 64   -- its height: one row of the game's column, w
 local TOP_MARKER_FRAMES = 120 -- frames the top-placement marker outlives the placement
 
 local COOP_RU = "Кооператив"  -- the label when sdc_i18n has none
--- the co-op panel's amber (sdc_ui "amber" #DB751A, linear): the main menu's
--- "Кооператив" label, so it reads as the mod's, not the game's
-local ACCENT = { R = 0.708, G = 0.178, B = 0.010, A = 1.0 }
+-- the co-op panel's accent (sdc_ui "mint" #EDE9DF, the warm off-white of
+-- its main buttons; linear): the main menu's "Кооператив" label
+local ACCENT = { R = 0.847, G = 0.815, B = 0.738, A = 1.0 }
 
 -- State for the current world only (see the header).
 local seq = 0                    -- n of the names SDC_Coop<Part>_<n>
@@ -747,7 +747,7 @@ function M.toast_sink(fallback)
     M.fallback_sink = fallback
     return function(text, kind, seconds)
         -- the game's notifications appear on the right, under the co-op
-        -- panel: while it is open the mod's own toast (top centre) is used
+        -- panel: while it is open the panel shows the message itself
         local okp, ui = pcall(require, "sdc_ui")
         if okp and type(ui) == "table" and ui.open and fallback then
             fallback(text, kind, seconds)

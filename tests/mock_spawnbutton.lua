@@ -125,7 +125,7 @@ check(#toasts == 1 and toasts[1]:find("Точка возрождения не з
 -- client wording
 S.role = "client"
 hooks[FN].pre(param(screen))
-check(#toasts == 2 and toasts[2]:find("рядом с хостом"), "client notice")
+check(#toasts == 2 and toasts[2]:find("случайно%.$") and not toasts[2]:find("хост"), "client notice: no button that is not there")
 S.role = "host"
 -- with a point: no notice, logged
 pc._p.RespawnPointEnabled = true

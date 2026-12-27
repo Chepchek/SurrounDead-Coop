@@ -348,7 +348,7 @@ clear_log()
 WORLD.slot = "SDCoop_ClientTemp"
 host_save({})
 check(WORLD.slot:match("^CoopWorld_%d+_%d+$") ~= nil, "slot switched to " .. tostring(WORLD.slot))
-check(logged("[TOAST] [SAVE] host world saved into new slot"), "toast shown")
+check(logged("[TOAST] The world was saved separately"), "said (key save_new_slot: kept on screen until read)")
 WORLD.slot = "MySlot"
 
 print("EMS refused")

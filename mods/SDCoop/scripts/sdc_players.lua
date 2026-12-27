@@ -806,18 +806,14 @@ local function patch_respawn_screen(w)
         local okn, v = pcall(M.native_respawn_ok)
         native = okn and v == true
     end
-    local ok, err
-    if native then
-        -- The game's own buttons stay: RespawnRandomButton -> Svr_RequestRespawn_Random,
-        -- RespawnSpawnPointButton -> Svr_RequestRespawn_SpawnPoint (RespawnScreen
-        -- @1052 / @435); the host runs them for this player (sdc_respawn).
-        -- Only "near the host", which the game does not have, is added.
-        ok, err = pcall(function() add(rnd, "btn_respawn_host", "host", rnd) end)
-    else
+    local ok, err = true, nil
+    -- The game's own buttons stay: RespawnRandomButton -> Svr_RequestRespawn_Random,
+    -- RespawnSpawnPointButton -> Svr_RequestRespawn_SpawnPoint (RespawnScreen
+    -- @1052 / @435); the host runs them for this player (sdc_respawn).
+    if not native then
         ok, err = pcall(function()
-            local b1 = add(rnd, "btn_respawn_host", "host", rnd)
-            local b2 = add(rnd, "btn_respawn_random", "random", b1)
-            if show_point then add(sp, "btn_respawn_point", "point", b2) end
+            local b1 = add(rnd, "btn_respawn_random", "random", rnd)
+            if show_point then add(sp, "btn_respawn_point", "point", b1) end
         end)
         W.hide(rnd)
         W.hide(sp)
@@ -1119,15 +1115,15 @@ local TEXT = {
                            "Не нашлось свободного места — попробуйте ещё раз или попросите хоста отойти." },
     unstuck_refused    = { "Unstuck: the host refused.", "Хост не перенёс персонажа: %s." },
     respawn_wait_host  = { "The host is dead: you respawn next to them as soon as they respawn.",
-                           "Хост мёртв — вы возродитесь рядом с ним, как только он возродится." },
+                           "Хост погиб. Вы возродитесь рядом, как только хост возродится." },
     -- the host's pull: the host's notices (the name first)
     pull_asked         = { "Moving %s to you...", "Переношу игрока %s к вам…" },
     pull_done_host     = { "%s was moved to you.", "%s перенесён к вам." },
     pull_failed_host   = { "Couldn't move %s: there's no free spot next to you. Step away from walls and try again.",
                            "Не удалось перенести игрока %s: рядом с вами нет свободного места. Отойдите от стен и попробуйте ещё раз." },
     pull_unconfirmed   = { "Couldn't confirm that %s was moved.", "Не удалось подтвердить перенос игрока %s." },
-    pull_dead          = { "%s is dead: they can respawn with \"Respawn - Near Host\".",
-                           "Игрок %s погиб — пусть возродится кнопкой «Возрождение — рядом с хостом»." },
+    pull_dead          = { "%s is dead: they need to respawn first.",
+                           "Игрок %s погиб — пусть сначала возродится." },
     pull_vehicle       = { "%s is in a vehicle: they need to get out first.",
                            "Игрок %s в транспорте — пусть сначала выйдет." },
     pull_ladder        = { "%s is on a ladder: they need to get off first.", "Игрок %s на лестнице — пусть слезет." },
@@ -1653,8 +1649,8 @@ local GOTO_TEXT = {
     goto_done          = { "You were moved to %s.", "Вы перенесены к игроку %s." },
     goto_failed        = { "Couldn't move you to %s: no free spot.", "Не удалось перенести вас к игроку %s: нет свободного места." },
     goto_arrived       = { "%s moved to you.", "%s переместился к вам." },
-    goto_ask           = { "%s wants to move to you. Allow: console (~) sdcoop_goto_yes; refuse: sdcoop_goto_no.",
-                           "%s хочет переместиться к вам. Разрешить: консоль (~) → sdcoop_goto_yes, отказать: sdcoop_goto_no." },
+    goto_ask           = { "%s wants to move to you. Open the console (~) and type sdcoop_goto_yes to allow, sdcoop_goto_no to refuse.",
+                           "%s хочет переместиться к вам. Откройте консоль (~) и введите sdcoop_goto_yes, чтобы разрешить, или sdcoop_goto_no, чтобы отказать." },
     goto_allowed_you   = { "%s may come to you.", "Вы разрешили игроку %s переместиться к вам." },
     -- the one moved (a client or the host itself), as the pull's checks
     goto_ladder        = { "Get off the ladder first.", "Сначала слезьте с лестницы." },
@@ -2077,6 +2073,7 @@ function M.register_handlers()
     net.on("RESPAWN", function(f, pc)
         local r = api.remote_record(pc)
         if r.spawn_pending then return end
+        if access_held(r, os.time()) then return end   -- not let in (yet)
         local mode = f[1] or "host"
         local cur = ue.pawn_of(pc)
         if cur and not is_dead(cur) then

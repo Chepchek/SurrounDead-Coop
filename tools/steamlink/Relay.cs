@@ -18,6 +18,7 @@ namespace SDCoopSteamLink
     interface ILink
     {
         bool Send(uint conn, byte[] data, int len);
+        bool SendReliable(uint conn, byte[] data);
         // Delivers every waiting message: onMessage(conn, buffer, length).
         int Pump(Action<uint, byte[], int> onMessage);
     }
@@ -45,6 +46,8 @@ namespace SDCoopSteamLink
         readonly List<Socket> readList = new List<Socket>();
         readonly byte[] buf = new byte[65536];
         readonly Func<long> now;
+        // The door's messages (Door.cs): conn, fields. They never reach the game.
+        public Action<uint, string[]> OnDoor;
 
         public Relay(ILink link, Func<long> now)
         {
@@ -194,8 +197,15 @@ namespace SDCoopSteamLink
         void OnLinkMessage(uint conn, byte[] data, int len)
         {
             Peer p;
-            if (!peers.TryGetValue(conn, out p)) return;
-            p.LastFromLink = now();
+            bool known = peers.TryGetValue(conn, out p);
+            if (known) p.LastFromLink = now();
+            string[] door = DoorWire.Unpack(data, len);
+            if (door != null)
+            {
+                if (OnDoor != null) OnDoor(conn, door);
+                return;
+            }
+            if (!known) return;
             if (p.Game == null || len <= 0)
             {
                 p.Dropped++;
@@ -236,6 +246,8 @@ namespace SDCoopSteamLink
             Sent++;
             return true;
         }
+
+        public bool SendReliable(uint conn, byte[] data) { return Send(conn, data, data.Length); }
 
         public int Pump(Action<uint, byte[], int> onMessage)
         {

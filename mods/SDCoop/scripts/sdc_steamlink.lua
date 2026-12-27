@@ -31,6 +31,9 @@
 --                          read costs ~7 ms in the game thread, 0.9.0 still
 --                          6-7.5 ms/s at one a second, a client once 274 ms)
 --   friends.txt            helper -> mod, friends in SurrounDead right now
+--   door.txt               helper -> mod (host), Steam players asking to come
+--                          in before their game loads the world; there only
+--                          while there are any. sdc_admin.door answers
 --   helper_log.txt         the helper's own log (English, SteamIDs only)
 --
 -- UI interface (work\steamlink_api.md): status(), friends(), join(id),
@@ -68,6 +71,7 @@ local L = {
     host_sent = nil, host_sent_at = 0, host_off_since = nil, hosting_toasted = false,
     cfg_sent = nil,
     join = nil,
+    door = {}, door_next = 0,   -- host: [question id] = { e, sent, done }
     invite_seen = 0, pending_invite = nil,
     ip_patched = false,
 }
@@ -79,7 +83,7 @@ M._L = L   -- tests
 
 local TEXT = {
     sl_joining      = { "Connecting to %s through Steam...", "Подключение к %s через Steam..." },
-    sl_wait_host    = { "%s has not opened a world yet: waiting up to 2 minutes...", "%s ещё не открыл мир — жду до 2 минут..." },
+    sl_wait_host    = { "%s has not opened a world yet: waiting up to 2 minutes...", "Мир игрока %s ещё не открыт. Ждём до 2 минут..." },
     -- no answer yet: too early to tell a slow host from a gone one
     sl_host_no_answer = { "%s does not answer through Steam yet: still trying (a slow world load or a slow connection looks the same for a while)...",
                         "%s пока не отвечает через Steam — ещё пробую (медленная загрузка мира и медленная связь выглядят одинаково)..." },
@@ -103,10 +107,10 @@ local TEXT = {
     sl_bad_id       = { "Not a Steam code (SteamID64, 17 digits).", "Это не код Steam (SteamID64, 17 цифр)." },
     sl_overlay      = { "The Steam overlay did not open (is it enabled for the game?).",
                         "Оверлей Steam не открылся (включён ли он для игры?)." },
-    sl_invite_cmd   = { "The Steam invite could not be handed to the Steam helper.",
-                        "Не удалось передать приглашение помощнику Steam." },
+    sl_invite_cmd   = { "The Steam invite wasn't sent. Try again.",
+                        "Приглашение в Steam не отправлено. Попробуйте ещё раз." },
     -- status() details
-    sl_st_off       = { "Steam join is off (setting steam_link).", "Подключение через Steam выключено (настройка steam_link)." },
+    sl_st_off       = { "Joining through Steam is off. Turn it on in the settings.", "Подключение через Steam выключено. Включите его в настройках." },
     sl_st_starting  = { "Starting the Steam connection...", "Запуск подключения через Steam..." },
     sl_st_relay     = { "Connecting to the Steam network...", "Подключение к сети Steam..." },
     sl_st_ready     = { "Steam: ready.", "Steam: готово." },
@@ -117,14 +121,36 @@ local TEXT = {
                         "%s не отвечает (игра закрыта или вылетела?) — пробую снова..." },
     sl_st_silent_left = { "%s does not answer: the host's game seems to have closed or crashed. Trying again...",
                         "%s не отвечает — похоже, игра хоста закрылась или вылетела. Пробую снова..." },
+    sl_st_approve   = { "Waiting for the host to let you in (up to 2 minutes)...", "Ждём, пока хост вас впустит (до 2 минут)..." },
     sl_st_connected = { "Connected to %s through Steam (ping %s ms)", "Подключено к %s через Steam (пинг %s мс)" },
-    sl_st_no_steam  = { "Steam is not available to the helper: start the game from Steam.",
-                        "Steam недоступен помощнику: запустите игру через Steam." },
+    sl_st_no_steam  = { "No link to Steam: start the game from Steam.",
+                        "Нет связи со Steam: запустите игру из Steam." },
     sl_st_no_dll    = { "The game's steam_api64.dll was not found.", "Не найден steam_api64.dll игры." },
-    sl_st_crashed   = { "The Steam helper stopped (see Mods\\SDCoop\\steamlink\\helper_log.txt).",
-                        "Помощник Steam остановился (см. Mods\\SDCoop\\steamlink\\helper_log.txt)." },
+    sl_st_crashed   = { "Joining through Steam stopped working. Details: Mods\\SDCoop\\steamlink\\helper_log.txt",
+                        "Подключение через Steam перестало работать. Подробности: Mods\\SDCoop\\steamlink\\helper_log.txt" },
     sl_st_restart   = { "Restart the game once: the mod changed its network settings.",
                         "Перезапустите игру один раз: мод изменил её сетевые настройки." },
+    -- <key>_n: the same without a name (tr: the host is not on the friends
+    -- list, only its SteamID is known; digits say nothing to a player)
+    sl_joining_n      = { "Connecting to the host through Steam...", "Подключение к хосту через Steam..." },
+    sl_wait_host_n    = { "The host has not opened a world yet: waiting up to 2 minutes...", "Хост ещё не открыл мир. Ждём до 2 минут..." },
+    sl_host_no_answer_n = { "The host does not answer through Steam yet: still trying (a slow world load or a slow connection looks the same for a while)...",
+                        "Хост пока не отвечает через Steam — ещё пробую (медленная загрузка мира и медленная связь выглядят одинаково)..." },
+    sl_host_silent_n  = { "The host does not answer through Steam: the game may be closed or may have crashed. Trying again for up to 2 minutes...",
+                        "Хост не отвечает через Steam — возможно, его игра закрыта или вылетела. Пробую снова до 2 минут..." },
+    sl_host_silent_left_n = { "The host does not answer: the game seems to have closed or crashed (you were connected %d s ago). Trying again for up to 2 minutes...",
+                        "Хост не отвечает — похоже, его игра закрылась или вылетела (вы были подключены %d с назад). Пробую снова до 2 минут..." },
+    sl_join_failed_n  = { "Could not connect to the host through Steam: %s.", "Не удалось подключиться к хосту через Steam: %s." },
+    sl_rejected_n     = { "The host lets in only Steam friends and invited players.", "Хост пускает только друзей в Steam и приглашённых игроков." },
+    sl_invite_menu_n  = { "Steam: to join, quit to the main menu - joining starts by itself.",
+                        "Steam: чтобы подключиться, выйдите в главное меню — подключение начнётся само." },
+    sl_st_waiting_n   = { "Waiting for the host to open a world...", "Жду, пока хост откроет мир..." },
+    sl_st_no_answer_n = { "The host does not answer yet: still trying...", "Хост пока не отвечает — ещё пробую..." },
+    sl_st_silent_n    = { "The host does not answer (game closed or crashed?): trying again...",
+                        "Хост не отвечает (игра закрыта или вылетела?) — пробую снова..." },
+    sl_st_silent_left_n = { "The host does not answer: the game seems to have closed or crashed. Trying again...",
+                        "Хост не отвечает — похоже, его игра закрылась или вылетела. Пробую снова..." },
+    sl_st_connected_n = { "Connected through Steam (ping %s ms)", "Подключено через Steam (пинг %s мс)" },
     -- reasons (the second %s of sl_join_failed)
     sl_r_timeout    = { "no answer from the host", "хост не отвечает" },
     sl_r_not_hosting = { "the host has not opened a world", "хост не открыл мир" },
@@ -135,7 +161,7 @@ local TEXT = {
     sl_r_host_left  = { "the host closed the connection", "хост закрыл соединение" },
     sl_r_error      = { "connection error", "ошибка соединения" },
     -- friends() status
-    sl_f_hosting    = { "hosting · SDCoop %s", "открыл мир · SDCoop %s" },
+    sl_f_hosting    = { "hosting · SDCoop %s", "мир открыт · SDCoop %s" },
     sl_f_other_ver  = { "hosting · other mod version %s", "открыл мир · другая версия мода %s" },
     sl_f_ingame     = { "in SurrounDead", "в SurrounDead" },
 }
@@ -167,6 +193,10 @@ if type(log.TEXT) == "table" then
 end
 
 local function tr(key, ...)
+    local name = ...
+    if type(name) == "string" and name:match("^7656119%d%d%d%d%d%d%d%d%d%d$") and TEXT[key .. "_n"] then
+        return M.tr(key .. "_n", select(2, ...))
+    end
     if type(log.tr) == "function" and type(log.TEXT) == "table" and log.TEXT[key] then
         local ok, s = pcall(log.tr, key, ...)
         if ok and type(s) == "string" then return s end
@@ -189,7 +219,7 @@ end
 -- (SteamIDs instead of names).
 local function notify(key, kind, seconds, screen_args, log_args)
     screen_args = screen_args or {}
-    log.toast(tr(key, table.unpack(screen_args)), kind, seconds,
+    log.toast(function() return tr(key, table.unpack(screen_args)) end, kind, seconds,
         "steamlink: " .. en(key, table.unpack(log_args or screen_args)), key)
 end
 
@@ -260,7 +290,7 @@ local function send(line)
         return false
     end
     L.sent_t = os.time()   -- its answer comes in status.txt: read it every tick for a while
-    log.debug("steamlink: -> helper: %s", line)
+    log.debug("steamlink: -> helper: %s", (line:gsub(" (%a+)=%x+", { name = " name=*", pw = " pw=*" })))
     return true
 end
 
@@ -571,6 +601,62 @@ local function hosting_tick(now)
 end
 M._hosting_tick = hosting_tick   -- tests
 
+-- Host: the players asking at the door (helper: Door.cs). A question stays in
+-- door.txt until its answer; while all of them wait for the host's own
+-- answer the file is read every 2 s only (is somebody gone, somebody new).
+local function unhex(s) return (tostring(s or ""):gsub("%x%x", function(h) return string.char(tonumber(h, 16)) end)) end
+local function hex(s) return (tostring(s or ""):gsub(".", function(c) return string.format("%02x", c:byte()) end)) end
+
+local function door_tick(now)
+    local adm = package.loaded["sdc_admin"]
+    if L.host_sent ~= 1 or type(adm) ~= "table" or not adm.door then
+        for id in pairs(L.door) do
+            if type(adm) == "table" and adm.door_gone then adm.door_gone(id) end
+            L.door[id] = nil
+        end
+        return
+    end
+    if now >= L.door_next or now < L.door_next - 5 then
+        local there = {}
+        for line in (read_file(path("door.txt")) or ""):gmatch("[^\r\n]+") do
+            local id, sid, version, name, pw = line:match("^ask=([%d%-]+)\t(%d+)\t([^\t]*)\t(%x*)\t(%x*)$")
+            if id then
+                there[id] = true
+                L.door[id] = L.door[id] or { e = { id = id, sid = sid, version = version, pw = unhex(pw),
+                                                   name = M.clean_name(unhex(name)) or friend_name(sid) } }
+            end
+        end
+        for id in pairs(L.door) do
+            if not there[id] then
+                adm.door_gone(id)
+                L.door[id] = nil
+            end
+        end
+    end
+    local held, open = false, false
+    for id, d in pairs(L.door) do
+        if not d.done then
+            if not d.verdict or d.verdict == "wait" then
+                local ok, verdict, code = pcall(adm.door, d.e, now)
+                if not ok then
+                    log.err("steamlink: the door: %s", tostring(verdict))
+                    verdict, code = "ok", nil   -- the world decides
+                end
+                d.verdict, d.code = verdict, code
+            end
+            if d.verdict == "wait" then
+                held = true
+                if not d.told then d.told = send("answer " .. id .. " wait") end
+            else
+                d.done = send("answer " .. id .. " " .. d.verdict .. (d.code and (" " .. d.code) or ""))
+                open = open or not d.done
+            end
+        end
+    end
+    L.door_next = held and not open and now + 2 or now
+end
+M._door_tick = door_tick   -- tests
+
 local function clear_join(why)
     if L.join then log.info("steamlink: join to %s ended (%s)", tostring(L.join.sid), tostring(why)) end
     L.join = nil
@@ -584,7 +670,12 @@ local function send_join(now)
     j.sent_at = now
     j.retry_at = nil
     ensure_helper("join", now)
-    send("join " .. j.sid .. " " .. j.req)
+    -- with what the host asks at the door: the mod version, the name, the
+    -- password kept for this friend
+    local adm = package.loaded["sdc_admin"]
+    local okp, pw = pcall(function() return adm.saved_pw("steam:" .. j.sid) end)
+    send(string.format("join %s %s ver=%s name=%s pw=%s", j.sid, j.req, (tostring(L.version):gsub("[^%w%.%-_]", "")),
+        hex(cfg.player_name()), okp and hex(pw) or ""))
 end
 
 local function fail_join(reason_key, name, sid)
@@ -632,7 +723,7 @@ local function join_tick(now)
         if now - (j.sent_at or now) > JOIN_NO_ANSWER_S then fail_join("sl_r_no_helper", j.name, j.sid) end
         return
     end
-    if st.join_state == "connecting" and now - (j.sent_at or now) > JOIN_NO_ANSWER_S + 15 then
+    if (st.join_state == "connecting" or st.join_state == "asking") and now - (j.sent_at or now) > JOIN_NO_ANSWER_S + 15 then
         -- the helper's own limit is 30 s; this one covers "waiting for Steam"
         send("leave")
         fail_join("sl_r_timeout", j.name, j.sid)
@@ -656,7 +747,14 @@ local function join_tick(now)
         end
     elseif st.join_state == "failed" then
         local reason = st.join_reason or ""
-        if reason == "not_friend" then
+        if reason == "door" then
+            -- the host said no before anything was loaded: said as a KICK is
+            local f = {}
+            for v in tostring(st.join_door or ""):gmatch("[^|]+") do f[#f + 1] = v end
+            clear_join("not let in by the host")
+            local adm = package.loaded["sdc_admin"]
+            if type(adm) == "table" and adm.on_refused then adm.on_refused(f) end
+        elseif reason == "not_friend" then
             notify("sl_rejected", "warn", 10, { j.name }, { j.sid })
             clear_join("rejected by the host")
         elseif reason == "self" then
@@ -725,6 +823,23 @@ local function handle_invite(host, now)
         -- a single-player world: never leave it unsaved; join from the menu
         L.pending_invite = { sid = host, until_t = now + 300 }
         notify("sl_invite_menu", "info", 12, { friend_name(host) }, { host })
+    end
+end
+
+-- Once per game start (update_check): the helper asks GitHub for the newest
+-- release number; a newer one is said once, with the download page's button.
+local function update_tick()
+    if L.latest_done or opt("update_check", true) == false or not L.status then return end
+    if not L.latest_sent then
+        L.latest_sent = send("latest")
+        return
+    end
+    local v = L.status.latest
+    if not v or v == "" then return end
+    L.latest_done = true
+    log.info("steamlink: the newest release is %s, this is %s", v, tostring(L.version))
+    if require("sdc_util").version_cmp(L.version, v) == -1 then
+        log.say("update_available", "info", 12, v, L.version)
     end
 end
 
@@ -857,8 +972,10 @@ function M.tick()
     end
     config_tick()
     hosting_tick(now)
+    door_tick(now)
     join_tick(now)
     invite_tick(now)
+    update_tick()
     friends_tick()
     watch_helper(now)
 end
@@ -963,6 +1080,7 @@ function M.status()
             return detail(s, "sl_st_connected", j.name, (ping and ping >= 0) and tostring(ping) or "?")
         end
         s.state = "joining"
+        if st.join_req == j.req and st.join_state == "wait" then return detail(s, "sl_st_approve") end
         s.waiting = j.waiting == true
         s.silent = j.silent == true   -- the host's Steam gives no answer (its game closed / crashed?)
         if j.silent then return detail(s, j.silent_left and "sl_st_silent_left" or "sl_st_silent", j.name) end

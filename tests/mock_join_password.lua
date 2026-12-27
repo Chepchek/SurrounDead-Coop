@@ -180,13 +180,13 @@ section("settings and strings")
 for _, key in ipairs({ "join_password", "host_passwords" }) do
     local row = i18n.schema_row(key)
     check(row and row[2] == "string" and row[3] == "" and row[4]:find("[\208\209]") ~= nil and row[4]:find("открытым текстом", 1, true)
-        and type(i18n.DESC_EN[key]) == "string" and i18n.DESC_EN[key]:find("plain text", 1, true) and i18n.GROUP_OF[key] == nil,
-        key .. ": a string, empty, RU + EN (plain text said), no settings group")
+        and type(i18n.DESC_EN[key]) == "string" and i18n.DESC_EN[key]:find("plain text", 1, true) and require("sdc_uitext").where(key) == nil,
+        key .. ": a string, empty, RU + EN (plain text said), no settings row")
 end
 check(i18n.schema_row("join_access")[4]:find("password", 1, true) and i18n.DESC_EN.join_access:find("password", 1, true),
     "join_access: password described")
-check(i18n.T("wa_mode_open") == "Все" and i18n.T("wa_mode_password") == "По паролю" and i18n.T("wa_mode_approve") == "По одобрению"
-    and i18n.T("wa_mode_list") == "Только приглашённые", "the four modes: Все / По паролю / По одобрению / Только приглашённые")
+check(i18n.T("wa_mode_open") == "Все" and i18n.T("wa_mode_password") == "По паролю" and i18n.T("wa_mode_approve") == "С моего разрешения"
+    and i18n.T("wa_mode_list") == "Только по списку", "the four modes: Все / По паролю / С моего разрешения / Только по списку")
 local keys = { "access_pw_wrong", "access_pw_none", "access_pw_locked", "access_pw_unset", "access_pw_ok", "access_pw_set",
                "access_pw_cleared", "access_pw_need_you", "access_pw_wrong_you", "access_pw_locked_you",
                "access_pw_unset_you" }
@@ -249,7 +249,7 @@ handlers.JPW({ "wrong" }, b.pc)
 check(b.access == "refused" and fields(last_of("KICK", "b")) == "6|1|0", "wrong: KICK|6|1")
 local w = said_last("access_pw_wrong")
 check(w.args[1] == "Bob" and w.args[2] == 1 and w.args[3] == 10 and w.kind == "warn", "the host: «… (1 из 10)»")
-check(log.tr("access_pw_wrong", "Bob", 1, 10) == "Bob ввёл неверный пароль — не впущен (1 из 10).", "the counted text")
+check(log.tr("access_pw_wrong", "Bob", 1, 10) == "Игрок Bob не впущен: неверный пароль (1 из 10).", "the counted text")
 local rc = admin.recent()[1]
 check(rc.name == "Bob" and rc.sid == sid(20) and rc.reason == "pw_wrong", "recently turned away: wrong password")
 handlers.JPW({ PW }, b.pc)

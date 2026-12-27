@@ -230,7 +230,7 @@ st.client.paks_checked = false
 handlers.HELLO({ "?", "Host", "", "BiggerStacks;HostOnly1;HostOnly2" })
 local pk = pak_toasts()
 check(#pk == 1 and pk[1].kind == "warn"
-    and pk[1].text == "У хоста другие pak-моды игры: только у хоста — HostOnly1, HostOnly2; только у вас — zzBackpack_P. Инвентари и лут могут расходиться.",
+    and pk[1].text == "У хоста другие моды на саму игру (.pak). Только у хоста: HostOnly1, HostOnly2. Только у вас: zzBackpack_P. Вещи и добыча могут не совпадать.",
     "the client is told what differs: " .. tostring(pk[1] and pk[1].text))
 handlers.HELLO({ "?", "Host", "ack", "BiggerStacks;HostOnly1;HostOnly2" })
 check(#pak_toasts() == 1, "once per connection")
@@ -250,7 +250,7 @@ local hello = last_sent("HELLO")
 check(hello and hello.f[3] == "ack" and hello.f[4] == "BiggerStacks;zzBackpack_P", "HELLO|version|name|ack|paks")
 local pt = nil
 for _, t in ipairs(toasts) do if t.text:find("pak", 1, true) then pt = t.text end end
-check(pt == "У игрока Вася другие pak-моды игры: только у него — A, B, C, D, E и ещё 1; только у вас — zzBackpack_P. Инвентари и лут могут расходиться.",
+check(pt == "У игрока Вася другие моды на саму игру (.pak). Только у этого игрока: A, B, C, D, E и ещё 1. Только у вас: zzBackpack_P. Вещи и добыча могут не совпадать.",
     "the host is told, long lists cut: " .. tostring(pt))
 toasts = {}
 handlers.HI({ "?", "Вася", "X" }, cpc)

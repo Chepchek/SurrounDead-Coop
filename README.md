@@ -23,6 +23,7 @@
 
 <p align="center">
   <a href="../../releases/latest"><b>Download</b></a> ·
+  <a href="https://steamcommunity.com/app/1645820/discussions/0/573806344824671122/">Steam discussion</a> ·
   <a href="#installation">Installation</a> ·
   <a href="#how-to-play">How to play</a> ·
   <a href="#what-works">What works</a> ·
@@ -72,9 +73,9 @@ In short: in SurrounSync everyone plays their own single-player game and the mod
 
 **Joining and saves**
 - The clients' characters follow the host's saves: a world save keeps everyone's state, loading it brings everyone back to it; re-joining the same running world continues where you left. The co-op autosave every 10 minutes really saves.
-- The host opens their world with the "Co-op" button in the main menu and loads a save as usual. Friends join through Steam ("Join Game" in the friends list, or the Steam tab in the panel) or by IP.
+- The host opens their world with the "Co-op" button in the main menu and loads a save as usual. Friends join through Steam ("Join Game" in the friends list, or the "Play together" tab in the panel) or by IP.
 - The panel shows the player list: who is connecting, loading, in game, and their ping. A corner of the screen shows who is connected, through Steam or by IP, and the ping.
-- Who may join is the host's choice ("World" tab): everyone, by password, by the host's approval, or invited players only; a player limit, kick and ban. Friends can be invited through Steam right from the panel.
+- Who may join is the host's choice ("World" tab): everyone, by password, with your permission, or listed players only; older mod versions can be turned away; a player limit, kick and ban. Friends can be invited through Steam right from the panel.
 - A join screen shows the stages of joining and, if joining fails, the reason and what to do.
 - The host can pull a player to their side (player list → "More").
 - A player's name comes from the "Name" field on the "Character" tab; if it is empty, from Steam.
@@ -85,7 +86,7 @@ In short: in SurrounSync everyone plays their own single-player game and the mod
 
 **Players**
 - Looks, clothes, weapons in hand and on the back, flashlights, lasers, poses and aiming are visible to others.
-- Death and respawn: at a respawn point or near the host, death marker, the bag with your items.
+- Death and respawn: at a respawn point or a random place, death marker, the bag with your items.
 - Names and GPS markers of other players, shared markers on the big map (in the player's color), the distraction whistle; a Geiger counter is heard only by its owner.
 - A shared map: everyone sees the places any player has discovered; the discovery experience still goes to whoever reaches the place.
 - Experience, skills, the skill tree and statistics are per player.
@@ -177,7 +178,7 @@ You only need to be Steam friends; no IP, VPN or port forwarding.
 
 1. Both start the game through Steam.
 2. Host: main menu → "Co-op" → "Open my world to friends", then load a save or start a new game as usual.
-3. Friend: in the Steam friends list, click the host → "Join Game". Or in the game: "Co-op" → the **Steam** tab → "Join" next to the host. The host can also invite: "Invite a friend" on the Steam tab. On the first join the character creator opens.
+3. Friend: in the Steam friends list, click the host → "Join Game". Or in the game: "Co-op" → the **Play together** tab → "Join" next to the host. The host can also invite: "Invite a friend" on the same tab. On the first join the character creator opens.
 
 Only the host's Steam friends can join through Steam (settings `steam_link_friends_only`, `steam_link_allow`).
 
@@ -189,17 +190,21 @@ Only the host's Steam friends can join through Steam (settings `steam_link_frien
    New-NetFirewallRule -DisplayName "SurrounDead co-op (UDP)" -Direction Inbound -Program "<game folder>\SurrounDead\Binaries\Win64\SurrounDead-Win64-Shipping.exe" -Protocol UDP -Action Allow -Profile Any
    ```
 3. Host: main menu → "Co-op" → "Open my world to friends", then load a save or start a new game as usual.
-4. Client: main menu → "Co-op" → the "By IP" tab → enter the host's Radmin VPN IP (like `26.x.x.x`), port 7777 → "Join by IP". On the first join the character creator opens.
+4. Client: main menu → "Co-op" → the "Play together" tab → "Can't join through Steam? Join by IP" → enter the host's Radmin VPN IP (like `26.x.x.x`), port 7777 → "Join". On the first join the character creator opens.
 
 With UDP port 7777 forwarded on the host's router, the host's external IP works instead of Radmin.
 
 ## Settings
 
-The "Co-op" panel (button in the main menu, or F7) → the "Settings" tab: language (English / Russian), the main settings and every feature of the mod by group. Numbers and texts live in `SurrounDead\Binaries\Win64\ue4ss\Mods\SDCoop\config.ini`. The full list is in [docs/CONFIG.md](docs/CONFIG.md) (in Russian; the in-game panel shows every setting in English too); almost every feature of the mod can be switched off on its own.
+The "Co-op" panel (button in the main menu, or F7) → the "Settings" tab: language (English / Russian), the main settings by group. The host's world rules are on the "World" tab. The rest is in `SurrounDead\Binaries\Win64\ue4ss\Mods\SDCoop\config.ini`. The full list is in [docs/CONFIG.md](docs/CONFIG.md) (in Russian); almost every feature of the mod can be switched off on its own.
+
+At game start the mod asks GitHub for the number of the newest release and tells you if yours is older. It sends nothing about you and downloads or installs nothing; `update_check = false` turns it off.
 
 ## If something breaks
 
 Right after the problem, copy `SurrounDead\Binaries\Win64\ue4ss\UE4SS.log` — the next game start overwrites it. Ideally from both PCs. The `[SNAP] head v=…` line shows which mod version was actually running.
+
+Questions, impressions and help from other players: the [Steam discussion](https://steamcommunity.com/app/1645820/discussions/0/573806344824671122/).
 
 [Open an issue](../../issues/new/choose) with the "Bug" template — a description and the logs. The easiest way is from the game itself: the "Co-op" panel (F7) → "Report a bug" opens the form with the mod version already filled in, and the log folder.
 

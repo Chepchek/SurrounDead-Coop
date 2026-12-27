@@ -161,6 +161,12 @@ end
 
 local function remote_present() return S ~= nil and #(S.remote_pcs or {}) > 0 end
 local function host_blocks() return S ~= nil and S.role == "host" and not ff_on() and remote_present() end
+-- players can hurt each other here now (sdc_pvpbody)
+function M.players_hurt()
+    if not S then return false end
+    if S.role == "host" then return ff_on() and remote_present() end
+    return S.role == "client" and client.ff == true
+end
 local function client_blocks() return S ~= nil and S.role == "client" and client.ff == false end
 -- the SetBurning hook, on or off (remembers who set whom burning)
 local function burn_watch()

@@ -112,7 +112,7 @@ local POLL_MS = 250
 local POLL_N = 16             -- the taken-back pickup is looked for ~4 s
 
 local TEXT = {
-    horde_wave  = { "Wave %d begins!", "Волна %d началась!" },
+    horde_wave  = { "Wave %d begins.", "Волна %d началась." },
     horde_done  = { "Wave %d completed! Next wave in 15 seconds...", "Волна %d отбита! Следующая через 15 секунд..." },
     horde_final = { "Final wave defeated!", "Последняя волна отбита!" },
     horde_kept  = { "A player died, but the horde goes on while at least one of you is alive.",

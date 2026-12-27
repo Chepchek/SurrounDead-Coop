@@ -137,7 +137,7 @@ local TEXT = {
     sleep_late        = { "Morning has come: you get up.", "Наступило утро — вы встаёте." },
     -- any fall > HURT_HP: a hit, bleeding, thirst, infection, radiation
     sleep_hurt        = { "You are losing health: you wake up.", "Вы теряете здоровье — вы проснулись." },
-    bed_slept     = { "%s went to sleep: the night passes.", "%s лёг спать — ночь проходит." },
+    bed_slept     = { "%s went to sleep: the night passes.", "Игрок %s спит: ночь проходит." },
     bed_sleep_off = { "The host does not let players skip the night.", "Хост не разрешает игрокам пропускать ночь." },
     bed_early     = { "It's too early to sleep yet, wait until 19:30.", "Ещё рано спать, подождите до 19:30." },
     bed_spawn_set = { "Spawn point set.", "Точка возрождения установлена." },
@@ -145,8 +145,8 @@ local TEXT = {
         "No respawn point set (sleep in a bed or a sleeping bag to set one): use the random respawn.",
         "Точка возрождения не задана (её ставит сон в кровати или спальном мешке). Возродитесь случайно." },
     respawn_no_point_client = {
-        "No respawn point set (sleep in a bed or a sleeping bag to set one): respawn randomly or next to the host.",
-        "Точка возрождения не задана (её ставит сон в кровати или спальном мешке). Возродитесь случайно или рядом с хостом." },
+        "No respawn point set (sleep in a bed or a sleeping bag to set one): use the random respawn.",
+        "Точка возрождения не задана (её ставит сон в кровати или спальном мешке). Возродитесь случайно." },
 }
 for k, v in pairs(TEXT) do
     if not log.TEXT[k] then log.TEXT[k] = v end

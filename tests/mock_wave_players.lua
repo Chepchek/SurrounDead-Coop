@@ -437,7 +437,7 @@ vpawn._p["PlayerDead?"] = false
 -- being asked
 toasts, sent = {}, {}
 H.GOTOASK({ "a9", "Петя" })
-check(last_toast().text == "Петя хочет переместиться к вам. Разрешить: консоль (~) → sdcoop_goto_yes, отказать: sdcoop_goto_no.",
+check(last_toast().text == "Петя хочет переместиться к вам. Откройте консоль (~) и введите sdcoop_goto_yes, чтобы разрешить, или sdcoop_goto_no, чтобы отказать.",
     "asked: the notice says how to answer")
 check(players.goto_answer(true) == "sdcoop_goto: Петя may come" and last_sent("GOTOANS").args[1] == "a9"
     and last_sent("GOTOANS").args[2] == "1", "sdcoop_goto_yes: GOTOANS|a9|1")

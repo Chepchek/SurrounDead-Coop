@@ -18,7 +18,7 @@ The mod never ships game assets and never edits `.pak` files; it only calls the 
 | `mods/SDCoop/enabled.txt` | Empty file; makes UE4SS load the mod without editing `mods.txt`. |
 | `docs/CONFIG.md` | Every setting (`config.ini` key, type, default, description), generated from `SCHEMA` in `sdc_config.lua` by `tools/gen_config_doc.py`. |
 | `tests/` | Offline tests: each one loads real modules against fake UE objects and checks behaviour. Run all with `tools/run_tests.sh`. |
-| `tools/steamlink/` | `SDCoopSteamLink.exe`, the Steam join helper (C#, .NET Framework 4, built with the system `csc.exe` by `build.ps1`). It loads the game's own `steam_api64.dll` and tunnels the game's UDP port over Steam P2P (friends only), sets rich presence for "Join Game", lists friends. Shipped in release archives at `Mods/SDCoop/steamlink/`. |
+| `tools/steamlink/` | `SDCoopSteamLink.exe`, the Steam join helper (C#, .NET Framework 4, built with the system `csc.exe` by `build.ps1`). It loads the game's own `steam_api64.dll` and tunnels the game's UDP port over Steam P2P (friends only), sets rich presence for "Join Game", lists friends, looks up the newest release number on GitHub (`Latest.cs`, setting `update_check`; nothing is downloaded). `Door.cs`: once linked, the joiner's helper asks the host whether the player may come in (mod version, name, password), before the game opens the tunnel; the host's mod answers (`sdc_admin.door`). The checks in the host's world stay, for IP joins and older versions. Shipped in release archives at `Mods/SDCoop/steamlink/`. |
 | `tools/package.ps1` | Builds `dist/SDCoop_<version>.zip` (UE4SS taken from the local game install + this mod + the Steam helper + a Russian README). |
 | `tools/deploy.ps1` | Copies the scripts into a game install (and an optional second test install). |
 | `tools/run_tests.sh` | `luac -p` on every file, a global-variable scan, then every test. Needs a Lua 5.4 `lua.exe`/`luac.exe` in `tools/lua54/`. |
@@ -60,7 +60,7 @@ The mod never ships game assets and never edits `.pak` files; it only calls the 
 |---|---|
 | `sdc_lobby.lua` | The co-op lobby built into the game's own main menu (host / join / character). |
 | `sdc_widgets.lua` | Helpers that clone the game's own widgets so new buttons look native. |
-| `sdc_ui.lua` | The co-op panel (main menu button and F7): tabs Steam / By IP / Character / Settings, the players list in the header, collapsible sections, settings built from `SCHEMA`, «Report a bug»; the mod's own toasts in the panel's style. |
+| `sdc_ui.lua` | The co-op panel (main menu button and F7): tabs Play together / Character / World / Settings, the players list in the header, collapsible sections, settings built from `SCHEMA`, «Report a bug»; the mod's own toasts in the panel's style. |
 | `sdc_i18n.lua` | On-screen language (RU/EN): panel strings, English setting descriptions, translation of other modules' toasts. Log text stays English. |
 | `sdc_charcreate.lua` | A client's co-op character made in the game's own character creator before joining. |
 

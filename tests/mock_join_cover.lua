@@ -153,6 +153,7 @@ local persist = require("sdc_persist")
 persist.install(session.state)
 local UI = require("sdc_ui")
 local JC = UI._jc
+local notice = require("sdc_notice")
 local T = i18n.T
 
 local function tick() UI.join_cover_tick(); return UI.join_cover_model() end
@@ -181,10 +182,11 @@ end
 check(cfg.get("join_cover") == true, "join_cover defaults to on")
 W.pc = mkpc("PC_menu", 3)
 check(pcall(UI.build), "UI.build runs with the cover")
-check(UI.jc_root ~= nil and UI.jc_note ~= nil and #UI.jc_steps == 4, "cover, note and four steps built")
+check(UI.jc_root ~= nil and UI.gw ~= nil and #UI.jc_steps == 4, "cover, version warning and four steps built")
 check(UI.canvas._children[1] == UI.jc_root, "the cover is the canvas's first child (toast and panel draw above it)")
-check(UI.canvas._children[3] == UI.toast_box, "the toast comes after the cover and its note")
-check(vis(UI.jc_root) == 1 and vis(UI.jc_note) == 1, "built collapsed")
+check(UI.canvas._children[2] == UI.gw.root and UI.canvas._children[3] == UI.notice_box,
+    "the version warning and the notices come after the cover")
+check(vis(UI.jc_root) == 1 and vis(UI.gw.root) == 1, "built collapsed")
 
 -- ---------------------------------------------------------------- 1. never for a host / single player
 local m = tick()
@@ -207,11 +209,11 @@ W.pending = true
 m = tick()
 check(m.visible and m.stage == "connect", "pending connection: connect stage shown")
 check(m.text == "Подключение к хосту…" and m.title == "Подключение к миру друга", "connect: text / title (RU)")
-check(m.hint == "Хост: 10.0.0.5:7777", "connect: the address as the hint: " .. m.hint)
+check(m.hint == "IP хоста: 10.0.0.5:7777", "connect: the address as the hint: " .. m.hint)
 check(m.steps[1].state == "now" and m.steps[2].state == "todo" and m.steps[4].text == "Вещи и место", "connect: steps")
 check(m.key == "0 с · F7 — показать игру", "elapsed + key line: " .. m.key)
 check(vis(UI.jc_root) == 0 and UI.jc_text._text == "Подключение к хосту…", "widgets show it (visible: takes the clicks)")
-check(UI.jc_steps[1].dot._color ~= nil and UI.jc_hint._text == "Хост: 10.0.0.5:7777", "step dot coloured, hint text")
+check(UI.jc_steps[1].dot._color ~= nil and UI.jc_hint._text == "IP хоста: 10.0.0.5:7777", "step dot coloured, hint text")
 check(logged("ui: join cover: stage arming -> connect", lm), "log: stage change")
 
 advance(1.5)
@@ -224,7 +226,7 @@ check(m.steps[1].state == "now" and m.steps[2].state == "todo", "connection step
 
 -- the level change: widget refs dropped, the cover state kept
 UI.forget_world("loadmap")
-check(UI.jc_root == nil and UI.jc_note == nil and UI.jc_steps == nil and UI.jc_sig == nil, "forget_world drops the cover's refs")
+check(UI.jc_root == nil and UI.gw == nil and UI.jc_steps == nil and UI.jc_sig == nil, "forget_world drops the cover's refs")
 W.pc = nil
 advance(5.6)
 m = tick()
@@ -295,15 +297,22 @@ m = tick()
 check(m.visible and m.stage == "pawn", "59 s: still covered")
 advance(1.5)
 m = tick()
-check(JC.s.finished == "timeout" and not m.visible and m.note ~= nil, "60 s in the host's world: timeout, game shown")
-check(m.note:find("F7", 1, true) and m.note:find("Отключиться", 1, true), "note names the key and Disconnect: " .. tostring(m.note))
-check(vis(UI.jc_root) == 1 and vis(UI.jc_note) == 3 and UI.jc_note_text._text == m.note, "note widget on, cover off")
+check(JC.s.finished == "timeout" and not m.visible, "60 s in the host's world: timeout, game shown")
+-- what was not ready is a major notice (sdc_notice): it stays until "Got it"
+local pend = notice.pending()
+check(#pend == 1 and pend[1].key == "jc_timeout_pawn" and pend[1].text:find("F7", 1, true)
+    and pend[1].text:find("персонажа", 1, true), "timeout: a major notice says the character never came, with the key")
+check(vis(UI.jc_root) == 1, "cover off")
 check(logged("ui: join cover: timeout at stage pawn", lm), "log: timeout")
+check(UI.notice_model().cards[1] ~= nil and UI.notice_model().cards[1].text == pend[1].text, "shown as a card over the game")
+advance(notice.CARD_S + 1)
+local nm = UI.notice_model()
+check(#nm.cards == 0 and nm.chip ~= nil and nm.chip.text:find("1", 1, true), "after 20 s: one compact line, still there")
+UI.on_ack()
+check(#notice.pending() == 0 and UI.notice_model().chip == nil, "Got it: gone, kept in the history")
 W.pawn = mkpawn()
 verdict("fresh")
 m = tick()
-check(m.note == nil and vis(UI.jc_note) == 1, "the character is ready: note off")
-check(logged("ui: join cover: note taken off (the character is ready)", lm), "log: note off")
 
 -- ---------------------------------------------------------------- 5. new character (sdc_progress applies it)
 local applied_v = nil
@@ -469,12 +478,12 @@ log.say("connecting", "info", 6, "10.0.0.5:7778")
 check(ntoasts() == 0, "'connecting' goes to the cover, not a toast")
 W.pending = true
 m = tick()
-check(m.visible and m.stage == "connect" and m.hint == "Хост: 10.0.0.5:7778", "connect stage shows the address")
+check(m.visible and m.stage == "connect" and m.hint == "IP хоста: 10.0.0.5:7778", "connect stage shows the address")
 connect()
 log.say("connected", "ok")
 m = tick()
 check(m.stage == "connect" and ntoasts() == 0, "'connected' while the cover shows the connection: no toast")
-check(m.hint == "Хост: 10.0.0.5:7778", "no answer for a moment: the address")
+check(m.hint == "IP хоста: 10.0.0.5:7778", "no answer for a moment: the address")
 -- the failed connection loads the menu again: its new controller (Authority) is not the host's world
 W.pc = mkpc("PC_menu_again", 3)
 m = tick()
@@ -491,14 +500,15 @@ m = UI.join_cover_model()
 check(JC.s.finished == "failed" and m.visible and m.stage == "failed" and m.error, "no answer: the cover shows the error")
 check(ntoasts() == 0, "no toast for it")
 check(m.title == "Не удалось подключиться" and m.text == "Хост не отвечает", "title / reason: " .. m.title .. " | " .. m.text)
-check(m.hint:find("10.0.0.5:7778", 1, true) and m.hint:find("UDP 7777", 1, true), "what to do, with the address: " .. m.hint)
+check(m.hint:find("10.0.0.5:7778", 1, true) and m.hint:find("Radmin VPN", 1, true), "what to do, with the address: " .. m.hint)
 check(m.steps[1].state == "fail" and m.steps[2].state == "todo", "no answer: the connection step failed")
 check(m.key == "Esc или F7 — закрыть" and m.retry == true and m.close == true, "close line, both buttons: " .. m.key)
-check(vis(UI.jc_root) == 0 and UI.jc_text._text == "Хост не отвечает", "widgets: visible (takes the clicks), the reason")
+check(vis(UI.jc_root) == 0 and UI.jc_title._text == "Хост не отвечает" and UI.jc_over._text == "Не удалось подключиться",
+    "widgets: visible (takes the clicks); the reason is the big line, «could not join» above it")
 check(vis(UI.jc_btns) == 4 and vis(UI.jc_retry) == 0 and vis(UI.jc_close) == 0, "buttons shown")
-check(UI.jc_bar._color ~= nil and UI.jc_steps[2].dot._color ~= nil, "bar and failed step coloured")
+check(UI.jc_steps[1].dot._color ~= nil and UI.jc_steps[1].dot._color ~= UI.jc_steps[2].dot._color, "the failed step in its own colour")
 check(logged("ui: join cover: failed at stage connect", lm) and logged("(host_no_answer)", lm), "log: failed")
-check(logged("[TOAST] The host did not answer at 10.0.0.5:7778", lm), "UE4SS.log still has the message")
+check(logged("[TOAST] No answer from the host at 10.0.0.5:7778", lm), "UE4SS.log still has the message")
 -- a lower message after it does not replace it; it is not toasted either
 log.say("connection_lost", "warn", 8)
 m = UI.join_cover_model()
@@ -507,7 +517,7 @@ check(m.text == "Хост не отвечает" and ntoasts() == 0, "a later 'c
 UI.forget_world("loadmap")
 W.pc = mkpc("PC_menu_err", 3)
 UI.frame_tick()
-check(UI.jc_root ~= nil and vis(UI.jc_root) == 0 and UI.jc_text._text == "Хост не отвечает", "after the level change: rebuilt, still shown")
+check(UI.jc_root ~= nil and vis(UI.jc_root) == 0 and UI.jc_title._text == "Хост не отвечает", "after the level change: rebuilt, still shown")
 -- the Close button (polled by the cover itself, not by the panel's loop)
 local close = UI.jc_recs and UI.jc_recs.close
 check(close ~= nil and not (function() for _, b in ipairs(UI.buttons) do if b == close then return true end end end)(),
@@ -678,6 +688,40 @@ m = UI.join_cover_model()
 check(m.title == "Не удалось подключиться" and m.text == "Вы забанены в этом мире" and #m.steps == 0 and not m.retry,
     "banned at the join: title, reason, no steps, no Try again: " .. m.title)
 JC.dismiss("test")
+-- turned away for an older mod (refuse_older_mod, KICK|7): both versions on
+-- the band's left, the outdated one marked; "Download the update", no Try again
+leave()
+session.state.join.started_at, session.state.join.target, session.state.join.via = NOW + 40, "10.0.0.5:7777", "ip"
+W.pending = true
+tick()
+connect()
+UI.forget_world("loadmap")
+W.pc = mkpc("PC_client_old", 2)
+W.pending = false
+tick()
+log.say("access_old_you", "warn", 12, "0.12.5", "0.12.6")
+m = UI.join_cover_model()
+check(m.stage == "failed" and m.update == true and not m.retry and #m.steps == 0 and m.close == true,
+    "an older mod turned away: Download and Close, no Try again, no steps")
+check(m.versions and m.versions[1].version == "0.12.5" and m.versions[1].old == true and m.versions[1].tag == "нужно обновить"
+    and m.versions[2].version == "0.12.6" and not m.versions[2].old, "both versions from the host's message, the own one marked")
+advance(1)
+UI.frame_tick()   -- the level change: the cover is built again
+check(vis(UI.jc_vers_box) == 3 and UI.jc_vers[1].ver._text == "0.12.5" and UI.jc_vers[2].ver._text == "0.12.6"
+    and vis(UI.jc_update) == 0 and vis(UI.jc_retry) == 1 and vis(UI.jc_close) == 0, "widgets: the versions, Download, Close: "
+    .. table.concat({ tostring(vis(UI.jc_vers_box)), tostring(UI.jc_vers[1].ver._text), tostring(vis(UI.jc_update)), tostring(vis(UI.jc_retry)), tostring(vis(UI.jc_close)) }, " "))
+check(UI.jc_vers[1].ver._color ~= UI.jc_vers[2].ver._color, "the outdated version in its own colour")
+do
+    local real_open, opened = UI.open_update_page, 0
+    UI.open_update_page = function() opened = opened + 1; return true end
+    JC.get_update()
+    m = UI.join_cover_model()
+    check(opened == 1 and m.hint == T("vg_update_opened") and m.stage == "failed", "Download: the page opens, the cover stays and says so")
+    UI.open_update_page = real_open
+end
+JC.dismiss("test")
+tick()
+check(vis(UI.jc_vers_box) == 1 or vis(UI.jc_root) == 1, "dismissed: gone")
 -- a host: its messages are toasts as before; a message the cover does not know: a toast
 leave()
 session.state.role = "host"
@@ -722,9 +766,9 @@ check(log.TEXT.host_no_answer and log.TEXT.host_no_answer_steam, "the session's 
 -- ---------------------------------------------------------------- 10. setting, strings, persist accessor
 local row = i18n.schema_row("join_cover")
 check(row and row[2] == "bool" and row[3] == true, "SCHEMA: join_cover bool true")
-check(type(i18n.DESC_EN.join_cover) == "string" and i18n.LABEL.join_cover ~= nil and i18n.GROUP_OF.join_cover == "connect",
-    "EN description, label, group")
-local keys = { "jc_title", "jc_title_host", "jc_hint_ip", "jc_hint_steam", "jc_key", "jc_note" }
+check(type(i18n.DESC_EN.join_cover) == "string" and i18n.LABEL.join_cover ~= nil and require("sdc_uitext").keys().join_cover == true,
+    "EN description, label, in the panel")
+local keys = { "jc_title", "jc_title_host", "jc_hint_ip", "jc_hint_steam", "jc_key", "jc_done_unsure" }
 for _, k in ipairs(JC.STEPS) do keys[#keys + 1] = k end
 for _, k in pairs(JC.TEXT) do keys[#keys + 1] = k end
 for _, k in pairs(JC.HINT) do keys[#keys + 1] = k end

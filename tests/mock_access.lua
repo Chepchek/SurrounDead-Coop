@@ -114,9 +114,9 @@ local function key_of(who)
     return string.format("%032x", h)
 end
 local early = admin.on_early_id
-admin.on_early_id = function(r, name, sid)
+admin.on_early_id = function(r, name, sid, version)
     r.client_key = r.client_key or key_of(tostring(sid or name):lower())
-    return early(r, name, sid)
+    return early(r, name, sid, version)
 end
 -- friends the host let in before: their keys are on file
 local function known(...)
@@ -156,7 +156,8 @@ local rows = { join_access = "string", allowed_players = "string", max_players =
 for key, kind in pairs(rows) do
     local row = i18n.schema_row(key)
     check(row and row[2] == kind and type(row[4]) == "string" and row[4]:find("[\208\209]") ~= nil
-        and type(i18n.DESC_EN[key]) == "string" and i18n.GROUP_OF[key] == nil, key .. ": " .. kind .. ", RU + EN, no group")
+        and type(i18n.DESC_EN[key]) == "string" and require("sdc_uitext").where(key) == (key == "max_players" and "world" or nil),
+        key .. ": " .. kind .. ", RU + EN; only max_players is a row (the World tab), the others have their own controls")
 end
 check(not i18n.schema_row("banned_players")[4]:find("в настройках", 1, true)
     and not i18n.DESC_EN.banned_players:find("in the settings", 1, true), "banned_players: bans are lifted on the World tab")
@@ -495,6 +496,56 @@ package.loaded["sdc_steamlink"] = nil
 cfg.set("join_access", "open")
 cfg.set("allowed_players", "")
 
+print("refuse_older_mod: a mod older than the host's is turned away")
+do
+    reset_world()
+    cfg.set("allowed_players", "")
+    package.loaded["sdc_session"] = { VERSION = "0.12.6" }
+    local function hello(r, v) r.hello, r.version = true, v return admin.on_hello(r) end
+    check(cfg.get("refuse_older_mod") == false, "off by default")
+    local a = join("oa")
+    check(admin.on_early_id(a, "OA", nil) == false and hello(a, "0.12.5") == false and not a.kicked, "off: an older mod gets in")
+    cfg.set("refuse_older_mod", true)
+    check(admin.on_hello(a) == false and not a.kicked, "switched on: a player already in stays, also when its hello repeats")
+    local b = join("ob")
+    check(admin.access_gate(b, NOW) == false, "no early id yet: no character")
+    sent, said = {}, {}
+    b.name = "OB"
+    check(hello(b, "0.12.5") == true and last_of("KICK", "ob").f[1] == "7" and last_of("KICK", "ob").f[2] == "0.12.6",
+        "older: KICK|7|<the host's version>")
+    local s = said_last("access_old")
+    check(s.args[1] == "OB" and s.args[2] == "0.12.5" and s.args[3] == "0.12.6" and admin.recent()[1].reason == "old",
+        "the host is told who and which versions; remembered for the panel")
+    check(admin.access_gate(b, NOW) == false, "it gets no character")
+    for _, v in ipairs({ "0.12.6", "0.13.0", "dev", "" }) do
+        local r = join("ov" .. v)
+        admin.on_early_id(r, "V" .. v, nil)
+        check(hello(r, v) == false and not r.kicked and admin.access_gate(r, NOW) == true, "version '" .. v .. "': let in")
+    end
+    cfg.set("join_access", "approve")
+    local d = join("od")
+    said = {}
+    check(admin.on_early_id(d, "OD", nil, "0.11.0") == true and d.access == "refused" and said_n("access_wait") == 0,
+        "approve: the older one is turned away without asking")
+    cfg.set("join_access", "open")
+    local e = join("oe")
+    check(admin.access_gate(e, NOW + 24) == false and admin.access_gate(e, NOW + 25) == true,
+        "no early id for 25 s: the character is held no longer")
+    -- the order in the game: the hello comes only once the player HAS a
+    -- character, so the version has to come with the early id
+    package.loaded["sdc_session"] = { VERSION = "0.12.7" }
+    local g = join("og")
+    local early = admin.on_early_id(g, "OG", nil, "0.12.7")
+    check(early == false and admin.access_gate(g, NOW) == true,
+        "the same version: the character comes at once, before any hello")
+    local k = join("ok")
+    sent, said = {}, {}
+    check(admin.on_early_id(k, "OK", nil) == true and last_of("KICK", "ok").f[1] == "7" and admin.access_gate(k, NOW) == false
+        and said_last("access_old").args[2] == "<= 0.12.6", "a released mod whose id has no version: turned away before its character")
+    cfg.set("refuse_older_mod", false)
+    package.loaded["sdc_session"] = nil
+end
+
 print("client: KICK codes and ACCESS")
 S.role, S.client = "client", {}
 local stopped = nil
@@ -509,6 +560,10 @@ for code, key in pairs(CODES) do
     check(said_n(key) == 1 and said[1].kind == "warn" and execs[1] == "disconnect" and S.disconnect_requested == true
         and stopped ~= nil, "KICK|" .. code .. ": " .. key .. ", the automatic join stops (" .. tostring(stopped) .. "), disconnect")
 end
+package.loaded["sdc_session"].VERSION = "0.12.5"
+said = {}
+handlers.KICK({ "7", "0.12.6", "0" })
+check(said_n("access_old_you") == 1 and said[1].args[1] == "0.12.5" and said[1].args[2] == "0.12.6", "KICK|7: both versions said")
 handlers.KICK({ "1" })
 check(stopped == "banned by the host", "KICK|1: 'banned by the host' as before")
 for code = 2, 5 do
@@ -529,6 +584,76 @@ S.client = { }
 handlers.ACCESS({ "wait" })
 handlers.KICK({ "2" })
 check(S.client.access == nil, "the host ignores ACCESS / KICK")
+package.loaded["sdc_session"] = nil
+
+-- ------------------------------------------------ the door (Steam: asked before the world loads)
+io.write("the door\n")
+S.role = "host"
+reset_world()
+package.loaded["sdc_session"] = { VERSION = "0.12.6" }
+for k, v in pairs({ allowed_players = "", banned_players = "", player_keys = "", max_players = 0, join_password = "",
+                    refuse_older_mod = false, join_access = "open" }) do cfg.set(k, v) end
+local n_ask = 0
+local function ask(t)
+    n_ask = n_ask + 1
+    return { id = "9-" .. n_ask, sid = t.sid or "76561190000000077", name = t.name or "Dora", version = t.version or "0.12.6",
+             pw = t.pw or "" }
+end
+local function door(t) local v, c = admin.door(ask(t)) return v .. (c and (" " .. c) or "") end
+check(door({}) == "ok", "door: open: in")
+check(door({ version = "0.12.5" }) == "ok", "door: an older mod: in while the setting is off")
+cfg.set("refuse_older_mod", true)
+check(door({ version = "0.12.5" }) == "no 7|0.12.6", "door: an older mod: refused, with the host's version")
+check(admin.recent()[1].reason == "old" and admin.recent()[1].name == "Dora", "door: in the recently turned away")
+check(door({}) == "ok" and door({ version = "0.13.0" }) == "ok", "door: the same or a newer mod: in")
+cfg.set("banned_players", "76561190000000077:Dora")
+check(door({}) == "no 1" and door({ sid = "76561190000000078" }) == "ok", "door: banned")
+cfg.set("banned_players", "")
+cfg.set("max_players", 2)
+check(door({}) == "ok", "door: room for one more")
+join("x").access = "ok"
+check(door({}) == "no 5", "door: full")
+reset_world()
+cfg.set("max_players", 0)
+cfg.set("join_access", "list")
+check(door({}) == "no 2", "door: list only")
+cfg.set("allowed_players", "76561190000000077:Dora")
+check(door({}) == "ok", "door: on the list: in")
+cfg.set("allowed_players", "")
+cfg.set("join_access", "password")
+check(door({ pw = "a" }) == "no 6|3|0", "door: no password set by the host")
+cfg.set("join_password", "sesame")
+check(door({}) == "no 6|0|0" and door({ pw = "a" }) == "no 6|1|0" and door({ pw = "sesame" }) == "ok", "door: none, wrong, right password")
+for _ = 1, 8 do door({ pw = "a" }) end
+check(door({ pw = "a" }) == "no 6|2|10" and door({ pw = "sesame" }):find("no 6|2|", 1, true) == 1,
+    "door: ten wrong passwords stop the tries here as well")
+NOW = NOW + 700
+cfg.set("join_access", "approve")
+local e = ask({})
+local n_said = said_n("access_ask")
+check(admin.door(e) == "wait" and admin.door(e) == "wait" and said_n("access_ask") == n_said + 1, "door: approve: waits, the host is told once")
+local w = admin.waiting()
+check(#w == 1 and w[1].name == "Dora" and w[1].sid == e.sid, "door: in the World tab's waiting list")
+check(admin.deny(w[1].key) and #admin.waiting() == 0, "door: Deny")
+local v, c = admin.door(e)
+check(v == "no" and c == "3", "door: ... reaches the player")
+e = ask({})
+admin.door(e)
+check(admin.allow(admin.waiting()[1].key) and admin.door(e) == "ok" and admin.is_allowed("Dora", e.sid), "door: Allow: in, and on the list")
+cfg.set("allowed_players", "")
+e = ask({})
+admin.door(e)
+NOW = NOW + 121
+v, c = admin.door(e)
+check(v == "no" and c == "4" and #admin.waiting() == 0, "door: no answer in 2 minutes")
+e = ask({})
+admin.door(e)
+admin.door_gone(e.id)
+check(#admin.waiting() == 0, "door: gave up: off the waiting list")
+e = ask({})
+admin.door(e)
+cfg.set("join_access", "open")
+check(admin.door(e) == "ok", "door: the mode opened while it waits: in")
 package.loaded["sdc_session"] = nil
 
 print = real_print

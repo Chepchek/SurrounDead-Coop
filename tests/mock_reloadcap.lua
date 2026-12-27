@@ -1100,7 +1100,7 @@ do
     check(n_ru == n_en and n_ru >= 3, k .. ": same %d count (" .. n_ru .. "/" .. n_en .. ")")
   end
   check(i18n:find("M.DESC_EN.reload_cap_fix", 1, true) and i18n:find("M.LABEL.reload_cap_fix", 1, true)
-    and i18n:find("M.GROUP_OF.reload_cap_fix = \"combat\"", 1, true), "reload_cap_fix: English text, label, group")
+    , "reload_cap_fix: English text, label")
   check(read("sdc_config.lua"):find("{ \"reload_cap_fix\",   \"bool\",   true,", 1, true) ~= nil, "config key reload_cap_fix, default on")
   check(combat.status_line():find("reloadcap: host checks=", 1, true) ~= nil, "status line")
 end

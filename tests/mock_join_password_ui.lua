@@ -2,7 +2,7 @@
 -- (sdc_ui + the real sdc_admin / sdc_i18n / sdc_config / sdc_log; stub UMG
 -- widgets, engine and session).
 --   1. the World tab: four exclusive modes, two buttons a row (Все / По
---      паролю, По одобрению / Только приглашённые); the password box only
+--      паролю, С моего разрешения / Только по списку); the password box only
 --      with «По паролю» (its own Save through the frame loop, the state
 --      line, refilled when the panel opens); a wrong password in the
 --      recently turned away (Add to list); English
@@ -222,7 +222,7 @@ UI.set_open(true)
 UI.pick_tab("world")
 UI.refresh_world()
 local MODES = { "open", "password", "approve", "list" }
-local LABELS = { open = "Все", password = "По паролю", approve = "По одобрению", list = "Только приглашённые" }
+local LABELS = { open = "Все", password = "По паролю", approve = "С моего разрешения", list = "Только по списку" }
 local all4 = true
 for _, v in ipairs(MODES) do
     local rec = UI.mode_buttons[v]
@@ -235,7 +235,7 @@ for _, v in ipairs(MODES) do
     for _, w in ipairs(created) do if w._class == "TextBlock" and w._text == LABELS[v] then found = true end end
     if not found then labels_ok = false end
 end
-check(labels_ok, "labels: Все / По паролю / По одобрению / Только приглашённые")
+check(labels_ok, "labels: Все / По паролю / С моего разрешения / Только по списку")
 -- the rows: each HorizontalBox holding mode buttons holds two, in order
 local rows = {}
 for _, w in ipairs(created) do
@@ -280,8 +280,8 @@ check(UI.world_pw._text == PW, "the panel opened again: the saved password (an u
 UI.inputs.host_ip._text = "1.2.3.4"
 
 UI.world_pw._text = "not saved"
-rec_of("btn_save").fn()
-check(cfg.get("join_password") == PW, "the footer's Save does not touch it")
+UI.commit_settings()
+check(cfg.get("join_password") == PW, "taking the settings (the panel closes, a join) does not touch it: its own Save")
 UI.world_pw._text = PW
 -- a wrong password: recently turned away
 local n_idx = 0
@@ -319,12 +319,12 @@ check(kn[1] == "6" and kn[2] == "3" and m.recent[1] and m.recent[1].name == "Nor
     "no password saved: KICK|6|3, recently turned away «пароль не задан»")
 admin.set_join_password(PW)
 click(UI.mode_buttons.approve)
-check(cfg.get("join_access") == "approve" and not vis(UI.world_pw_box), "«По одобрению»: the password box goes")
+check(cfg.get("join_access") == "approve" and not vis(UI.world_pw_box), "«С моего разрешения»: the password box goes")
 UI.frame_tick()
 check(not polled("wa_pw_save"), "its Save is not polled")
 click(UI.mode_buttons.list)
-check(cfg.get("join_access") == "list" and UI.world_caption._text:find("отправляет ему приглашение", 1, true) ~= nil,
-    "«Только приглашённые»: the caption names the Steam invite")
+check(cfg.get("join_access") == "list" and UI.world_caption._text:find("отправляет другу приглашение", 1, true) ~= nil,
+    "«Только по списку»: the caption names the Steam invite")
 i18n.set("en")
 click(UI.mode_buttons.password)
 check(UI.world_caption._text:find("by IP and through Steam alike", 1, true) ~= nil and UI.world_pw_state._text == "The password is set.",
@@ -365,20 +365,19 @@ admin.save_pw("steam:76561190000000042", "steam-pw")
 UI.inputs.host_ip._text = "76561190000000042"
 click(rec_of("btn_join"))
 check(UI.ip_pw._text == "steam-pw", "a friend's Steam code in the address: that friend's password")
--- the footer's «Сохранить» (no join): the typed address and password kept
--- together (auto_join after a restart answers with it)
+-- the panel closes (no join): the typed address and password kept together
+-- (auto_join after a restart answers with it)
 UI.inputs.host_ip._text = "26.5.5.5"
 UI.ip_pw._text = "footer-pw"
 local nj = #joins
-rec_of("btn_save").fn()
+UI.commit_settings()
 check(admin.saved_pw("26.5.5.5:7777") == "footer-pw" and cfg.get("host_ip") == "26.5.5.5" and #joins == nj,
-    "the footer's Save: the typed password kept for the typed address (no join)")
-check(game_got[#game_got] == "Настройки сохранены." and UI.ip_pw._text == "footer-pw" and UI.ip_pw_shown == "footer-pw",
-    "  «Настройки сохранены», the field shows what is kept")
+    "the panel closes: the typed password kept for the typed address (no join)")
+check(UI.ip_pw._text == "footer-pw" and UI.ip_pw_shown == "footer-pw", "  the field shows what is kept")
 UI.inputs.host_ip._text = "26.6.6.6"
-rec_of("btn_save").fn()
+UI.commit_settings()
 check(admin.saved_pw("26.6.6.6:7777") == "" and admin.saved_pw("26.5.5.5:7777") == "footer-pw" and UI.ip_pw._text == "",
-    "the footer's Save, another address, the field left as shown: not carried over")
+    "another address, the field left as shown: not carried over")
 check(#errors == 0, "no log errors: " .. table.concat(errors, " | "))
 
 -- ---------------------------------------------------------------- 3. the join cover
@@ -508,7 +507,7 @@ check(last_sent("JPW", "host").f[1] == "" and logged("no join target known: an e
     "no join recorded: an empty answer (not the IP tab's address's password)")
 handlers.KICK({ "6", "0", "0" })
 m = UI.join_cover_model()
-local HINT_WHERE = "Это подключение начато не из панели мода, поэтому мод не знает адрес хоста. Подключитесь к нему на вкладке «IP» (адрес и пароль) или «Steam» — там пароль можно ввести."
+local HINT_WHERE = "Подключитесь к хосту ещё раз на вкладке «Играть вместе»: там можно ввести пароль."
 check(m.visible and m.text == "Хост требует пароль" and m.hint == HINT_WHERE and not m.password and not m.retry,
     "  refused: «Хост требует пароль», where to join it from; no field, no Join (no address to keep it for)")
 check(not vis(UI.jc_pw_row) and not vis(UI.jc_enter) and not vis(UI.jc_retry) and vis(UI.jc_close)
@@ -643,7 +642,7 @@ tick()
 handlers.KICK({ "6", "0", "0" })
 m = UI.join_cover_model()
 check(m.text == "The host requires a password" and not m.password
-    and m.hint == "This join didn't start from the mod's panel, so the mod doesn't know the host's address. Join it from the IP tab (address and password) or the Steam tab, where you can enter the password.",
+    and m.hint == "Join the host again from the Play together tab, where you can type the password.",
     "English, no join recorded: where to join it from")
 cfg.set("language", "auto")
 JC.dismiss("test")

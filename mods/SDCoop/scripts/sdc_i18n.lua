@@ -35,25 +35,22 @@ M.STR = {}
 M.STR.ru = {
     title = "Кооператив",
     coop_button = "Кооператив",
-    version = "v%s",
-    tab_steam = "Steam",
-    tab_ip = "IP",
     tab_char = "Персонаж",
     tab_world = "Мир",
     tab_settings = "Настройки",
     -- status line (dot + one sentence + one dim line)
     st_host = "Мир открыт для друзей.",
     st_host_menu_hint = "Загрузите сохранение: Continue или Load.",
-    st_host_wait = "Пока никто не подключился. Друзья подключаются по вашему IP, порт 7777 (UDP).",
-    st_host_wait_steam = "Пока никто не подключился. Друзья подключаются через Steam или по вашему IP (порт 7777, UDP).",
+    st_host_wait = "Пока никого нет. Отправьте другу свой IP: друг вводит его у себя на вкладке «Играть вместе».",
+    st_host_wait_steam = "Пока никого нет. Друг заходит к вам через Steam, из списка друзей у себя в панели.",
     st_client = "Вы в мире хоста %s.",
     st_client_noname = "Вы подключены к хосту.",
     st_ping = "Пинг %d мс.",
     st_version = "Версия мода у хоста %s, у вас %s.",
-    st_version_you = "Пора обновить мод у вас.",
+    st_version_you = "Обновите мод.",
     btn_get_update = "Скачать новую версию",
     get_update_opening = "Страница загрузки откроется в браузере (Alt+Tab, если игра на весь экран).",
-    st_version_host = "Мод пора обновить хосту.",
+    st_version_host = "Попросите хоста обновить мод.",
     st_connecting = "Подключение к %s…",
     st_opening = "Мир открывается для друзей…",
     st_opening_hint = "Меню перезагрузится.",
@@ -61,29 +58,28 @@ M.STR.ru = {
     st_closed_hint = "Откройте свой мир или подключитесь к другу.",
     st_autojoin = "Автоподключение к %s:%d, попытка %d.",
     st_single = "Одиночная игра: мир закрыт для друзей.",
-    st_single_hint = "«Открыть мир для друзей»: игра сохранится и загрузит этот мир заново — уже открытым.",
+    st_single_hint = "Игра сохранится и загрузит этот же мир заново, уже открытым для друзей.",
     st_loading = "Загрузка…",
     -- play
     sec_join = "Подключиться к другу",
     f_ip = "IP хоста",
-    f_ip_hint = "например 127.0.0.1",
+    f_ip_hint = "например 26.14.3.7",
     f_port = "Порт",
     f_host_pw = "Пароль (если хост его задал)",
     f_host_pw_hint = "пароль хоста",
     btn_join = "Подключиться",
     btn_disconnect = "Отключиться",
+    btn_leave_sure = "Точно выйти?",
+    disconnect_cap = "Ваши вещи и место сохранит хост.",
     btn_host = "Открыть мир для друзей",
     host_caption = "Меню перезагрузится, затем загрузите сохранение.",
     host_caption_world = "Игра сохранится и загрузит этот мир заново — уже открытым для друзей (несколько секунд).",
     btn_fresh = "Новая карта без сохранения",
-    fresh_caption = "Чистая карта как сервер — чтобы быстро проверить связь.",
+    fresh_caption = "Пустая карта, чтобы проверить, могут ли друзья к вам зайти. Ваши сохранения не меняются.",
     sec_help = "Как играть по IP",
     sec_test = "Проверка связи",
-    btn_go_ip = "Подключиться по IP",
-    help_text = "1. Все ставят Radmin VPN или ZeroTier и входят в одну сеть (или хост пробрасывает порт 7777 UDP на роутере).\n"
-        .. "2. Хост нажимает «Открыть мир для друзей» и загружает сохранение.\n"
-        .. "3. Друг вводит IP хоста из Radmin VPN и нажимает «Подключиться».\n"
-        .. "Не подключается? Хосту нужно разрешить игру в брандмауэре Windows: входящие подключения UDP.",
+    btn_go_ip = "Показать вход по IP",
+    help_text = "Это запасной способ. Обычно хватает Steam.\n1. Нужна общая сеть: домашняя, либо Radmin VPN или ZeroTier у обоих. Без них хост открывает порт 7777 (UDP) на своём роутере.\n2. Хост нажимает «Открыть мир для друзей» и загружает сохранение.\n3. Друг вводит IP хоста и нажимает «Подключиться».\nНе получается? Хосту нужно разрешить игру в брандмауэре Windows.",
     -- players
     pl_title = "Игроки (%d)",
     pl_title_none = "Игроки",
@@ -94,6 +90,7 @@ M.STR.ru = {
     pl_loading = "Загрузка…",
     pl_you = "%s (вы)",
     pl_more = "…и ещё %d",
+    pl_first = "К началу списка",
     pl_ping = "%d мс",
     pl_state_host = "хост",
     pl_state_connecting = "подключается",
@@ -101,7 +98,7 @@ M.STR.ru = {
     pl_state_dead = "погиб",
     pl_state_game = "в игре",
     -- Steam (sdc_steamlink: its status lines and friend states are its own)
-    steam_error_plain = "Ошибка Steam-соединения.",
+    steam_error_plain = "Не получилось связаться со Steam.",
     steam_restart = "Перезапустите игру один раз: мод изменил её сетевые настройки.",
     steam_friends_only = "Подключиться могут только ваши друзья в Steam.",
     btn_steam_invite = "Пригласить друга",
@@ -112,7 +109,7 @@ M.STR.ru = {
     steam_more = "…и ещё %d",
     steam_join_failed = "Не удалось подключиться через Steam: %s",
     steam_invite_failed = "Не удалось открыть приглашение Steam: %s",
-    help_steam = "Как это работает: хост нажимает «Открыть мир для друзей» вверху панели, друг находит его в списке «Друзья в SurrounDead» и нажимает «Подключиться». Без IP и VPN.",
+    help_steam = "Как это работает: хост нажимает «Открыть мир для друзей» на вкладке «Играть вместе», друг находит его в списке «Друзья в SurrounDead» и нажимает «Подключиться». Без IP и VPN.",
     -- character
     sec_name = "Имя",
     f_name_hint = "как вас увидят другие",
@@ -158,19 +155,10 @@ M.STR.ru = {
     bug_opening_web = "Форма откроется в браузере. Если игра на весь экран — переключитесь (Alt+Tab).",
     bug_opening_folder = "Папка с UE4SS.log откроется в проводнике (Alt+Tab, если игра на весь экран).",
     bug_open_failed = "Не удалось открыть: %s",
-    toast_err_hint = "Ошибка мода — сообщите о ней: %s → «Сообщить об ошибке»",
-    sec_main = "Основное",
-    sec_all = "Все функции мода",
-    all_caption = "Наведите курсор на пункт, чтобы прочитать подробности. Числа под некоторыми пунктами (проценты, пределы зомби) меняются здесь и сохраняются кнопкой «Сохранить»; остальные числа и тексты (порт, задержки, сеть) — в config.ini.",
-    group_count = "%s (%d)",
-    settings_note = "Изменения применяются после «Сохранить», часть — после перезапуска игры.",
     -- footer
-    btn_save = "Сохранить",
-    btn_close = "Закрыть",
-    hint_key = "%s — открыть или закрыть панель",
     -- notifications from the panel
     -- players table (in game, top right; players_hud / players_hud_key)
-    btn_kick = "Кик",
+    btn_kick = "Выгнать",
     btn_ban = "Бан",
     btn_ban_sure = "Точно?",
     kick_tip = "Выгнать игрока из мира (сможет зайти снова)",
@@ -178,34 +166,33 @@ M.STR.ru = {
     -- a player's row: «Ещё ›» opens a strip with the rarer actions (not next to Kick / Ban)
     btn_more = "Ещё",
     more_tip = "Другие действия с этим игроком",
-    btn_pull = "Притянуть к себе",
+    btn_pull = "Перенести к себе",
     pull_tip = "Перенести игрока к себе — если он застрял, провалился под землю или потерялся",
     sec_bans = "Баны",
     bans_none = "Никто не забанен.",
-    btn_unban = "Снять все",
+    btn_unban = "Разбанить всех",
     -- the World tab (host: who can join, the waiting and turned-away players, the list, bans; sdc_admin)
     wa_guest = "Миром управляет хост — тот, кто открыл свой мир для друзей.",
     wa_sec_access = "Кто может войти",
     wa_mode_open = "Все",
     wa_mode_password = "По паролю",
-    wa_mode_approve = "По одобрению",
-    wa_mode_list = "Только приглашённые",
+    wa_mode_approve = "С моего разрешения",
+    wa_mode_list = "Только по списку",
     wa_mode_tip = "Кто может войти в ваш мир (сохраняется сразу)",
     wa_cap_open = "Входят все, кроме забаненных.",
     wa_cap_password = "Игроки из списка входят сразу, остальные вводят пароль — и по IP, и через Steam. Верный пароль добавляет игрока в список.",
     wa_cap_approve = "Игроки из списка входят сразу, остальных вы впускаете здесь — на ответ 2 минуты.",
-    wa_cap_list = "Входят только игроки из списка ниже, остальным — сразу отказ. «Пригласить» у друга на вкладке «Steam» отправляет ему приглашение и добавляет в список.",
+    wa_cap_list = "Войдут только игроки из списка ниже. Кнопка «Пригласить» на вкладке «Играть вместе» отправляет другу приглашение и добавляет в список.",
     wa_pw_title = "Пароль для входа",
     wa_pw_hint = "впишите пароль",
     wa_pw_save = "Сохранить",
     wa_pw_set = "Пароль задан.",
     wa_pw_unset = "Пароль не задан: пока вы его не сохраните, новые игроки не войдут.",
-    wa_pw_cap = "Его спрашивают у всех, кого нет в списке, — и по IP, и через Steam. Новый пароль не выгонит тех, кто уже в списке. Хранится в config.ini открытым текстом: не ставьте пароль от Steam или почты.",
-    wa_limit = "Не больше %d игроков в мире, считая вас (max_players в config.ini).",
+    wa_pw_cap = "Пароль спрашивают у всех, кого нет в списке. Новый пароль не выгонит тех, кто уже в списке. Он хранится в файле мода открыто: не берите пароль от Steam или почты.",
     wa_sec_waiting = "Ждут разрешения",
     wa_waiting_none = "Никто не ждёт.",
     wa_secs = "%d с",
-    wa_unproven = "под вопросом",
+    wa_unproven = "личность не проверена",
     wa_btn_allow = "Пустить",
     wa_btn_deny = "Отказать",
     wa_allow_tip = "Впустить игрока и добавить его в список",
@@ -215,26 +202,24 @@ M.STR.ru = {
     wa_why_denied = "отказано",
     wa_why_timeout = "нет ответа",
     wa_why_full = "мир заполнен",
+    wa_why_old = "старая версия мода",
     wa_why_pw_none = "без пароля",
     wa_why_pw_wrong = "неверный пароль",
     wa_why_pw_locked = "много попыток",
     wa_why_pw_unset = "пароль не задан",
     wa_btn_add = "Добавить в список",
-    wa_add_tip = "Игрок из списка входит сразу — без пароля, без одобрения и в режиме «Только приглашённые»",
+    wa_add_tip = "Игрок из списка входит сразу — без пароля, без одобрения и в режиме «Только по списку»",
     wa_sec_allowed = "Список допущенных",
-    wa_allowed_none = "Список пуст. Сюда попадают впущенные («Пустить»), вошедшие по паролю и приглашённые с вкладки «Steam».",
+    wa_allowed_none = "Список пуст. Сюда попадают те, кого вы впустили или пригласили, и те, кто ввёл пароль.",
     wa_btn_remove = "Убрать",
     wa_remove_tip = "Убрать из списка допущенных",
     wa_btn_unban = "Снять бан",
     wa_unban_tip = "Снять бан с этого игрока",
     wa_btn_save = "Сохранить мир сейчас",
-    wa_save_cap = "Обычное сохранение игры в текущий слот — вместе с персонажами друзей.",
+    wa_save_cap = "Обычное сохранение игры, вместе с персонажами друзей.",
     wa_sec_rules = "Правила мира",
-    wa_ff_cap = "Выкл.: игроки не ранят друг друга. Зомби, падение, ловушки и своя граната ранят как обычно.",
     hud_title = "Игроки: %d",
     hud_hint = "%s — скрыть",
-    hud_col_name = "Игрок",
-    hud_col_ping = "Пинг",
     hud_more = "и ещё %d",
     hud_shown = "Таблица игроков показана. %s — скрыть.",
     hud_hidden = "Таблица игроков скрыта. %s — показать.",
@@ -248,7 +233,7 @@ M.STR.ru = {
     jc_fresh = "Подготовка нового персонажа…",
     jc_verdict = "Загрузка данных персонажа…",
     jc_done = "Готово",
-    jc_hint_ip = "Хост: %s",
+    jc_hint_ip = "IP хоста: %s",
     jc_hint_wait = "Хост %s пока не отвечает. Обычно ответ приходит за пару секунд.",
     jc_hint_steam = "Подключение через Steam.",
     jc_hint_load = "Загружается тот же мир, в котором играет хост.",
@@ -263,11 +248,10 @@ M.STR.ru = {
     jc_step_world = "Мир",
     jc_step_char = "Персонаж",
     jc_step_items = "Вещи и место",
-    jc_note = "Хост ещё не закончил с вашим персонажем — игра показана. Если что-то не так: %s → «Отключиться».",
     jc_err_title = "Не удалось подключиться",
     jc_err_title_left = "Соединение с хостом прервано",
     jc_err_no_answer = "Хост не отвечает",
-    jc_err_no_answer_hint = "Адрес: %s. Проверьте IP и порт: хост слушает UDP 7777, а его мир должен быть открыт для друзей. Если вы не в одной сети, нужен Radmin VPN, ZeroTier или проброс порта.",
+    jc_err_no_answer_hint = "IP: %s. Проверьте, что IP верный и что хост открыл мир для друзей. Если вы не в одной домашней сети, нужен Radmin VPN или ZeroTier у обоих.",
     jc_err_no_answer_steam = "Хост не отвечает через Steam",
     jc_err_no_answer_steam_hint = "Друг должен быть в своём мире, открытом для друзей, и в сети Steam.",
     jc_err_lost = "Связь с хостом прервалась",
@@ -276,20 +260,21 @@ M.STR.ru = {
     jc_err_kicked_hint = "Подключиться снова можно, если хост не против.",
     jc_err_banned = "Вы забанены в этом мире",
     jc_err_banned_hint = "Пустить вас снова может только хост: «Кооператив» → «Мир» → «Баны».",
-    jc_err_list = "Этот мир только по приглашению",
-    jc_err_list_hint = "Хост пускает только игроков из своего списка. Попросите его добавить вас: «Кооператив» → «Мир».",
+    jc_err_list = "Хост пускает только по списку",
+    jc_err_list_hint = "Попросите хоста добавить вас: у него «Кооператив» → «Мир» → «Недавно не впущены» → «Добавить в список».",
     jc_err_denied = "Хост не впустил вас",
     jc_err_denied_hint = "Хост отклонил ваш запрос на вход. Подключиться снова можно, если хост не против.",
     jc_err_no_reply = "Хост не ответил на запрос",
-    jc_err_no_reply_hint = "Хост не впустил вас за 2 минуты — возможно, он отошёл. Напишите ему и подключитесь снова.",
+    jc_err_no_reply_hint = "Хост не ответил за 2 минуты. Напишите хосту и подключитесь снова.",
     jc_err_full = "Мир заполнен",
+    jc_err_old_hint = "Скачайте новую версию SDCoop, поставьте её при закрытой игре и подключитесь снова.",
     jc_err_full_hint = "В мире хоста уже столько игроков, сколько он разрешил. Подключитесь, когда кто-нибудь выйдет.",
     jc_err_steam_hint = "Проверьте, что друг в своём мире, открытом для друзей, и попробуйте ещё раз.",
-    jc_err_rejected_hint = "Попросите друга пригласить вас через Steam.",
+    jc_err_rejected_hint = "Добавьте хоста в друзья Steam и подключитесь снова.",
     jc_err_pw_need = "Хост требует пароль",
     jc_err_pw_wrong = "Неверный пароль",
     jc_err_pw_hint = "Узнайте пароль у хоста, впишите его ниже и нажмите «Войти».",
-    jc_err_pw_hint_where = "Это подключение начато не из панели мода, поэтому мод не знает адрес хоста. Подключитесь к нему на вкладке «IP» (адрес и пароль) или «Steam» — там пароль можно ввести.",
+    jc_err_pw_hint_where = "Подключитесь к хосту ещё раз на вкладке «Играть вместе»: там можно ввести пароль.",
     jc_err_pw_locked_hint = "Уточните пароль у хоста.",
     jc_err_pw_unset = "Хост ещё не задал пароль",
     jc_err_pw_unset_hint = "Хост пускает только по паролю, но сам пароль не сохранил. Попросите его задать пароль на вкладке «Мир» и подключитесь снова.",
@@ -299,42 +284,29 @@ M.STR.ru = {
     jc_btn_close = "Закрыть",
     jc_btn_enter = "Войти",
     -- setting groups
-    g_connect = "Подключение",
-    g_players = "Игроки и персонажи",
-    g_zombies = "Зомби и звери",
-    g_npc = "Люди, торговцы и задания",
-    g_combat = "Бой и предметы",
-    g_world = "Мир",
-    g_vehicles = "Машины",
-    g_saves = "Сохранения",
-    g_debug = "Сеть и отладка",
-    g_other = "Другое",
     -- other players' events (sdc_playernotes; the game's notification widget)
-    pe_died = "%s погиб.",
-    pe_back = "%s возродился.",
+    pe_died = "Игрок %s погиб.",
+    pe_back = "Игрок %s снова в игре.",
 }
 
 M.STR.en = {
     title = "Co-op",
     coop_button = "Co-op",
-    version = "v%s",
-    tab_steam = "Steam",
-    tab_ip = "IP",
     tab_char = "Character",
     tab_world = "World",
     tab_settings = "Settings",
     st_host = "Your world is open to friends.",
     st_host_menu_hint = "Load your save: Continue or Load.",
-    st_host_wait = "Nobody has joined yet. Friends join by your IP, port 7777 (UDP).",
-    st_host_wait_steam = "Nobody has joined yet. Friends join through Steam or by your IP (port 7777, UDP).",
+    st_host_wait = "Nobody yet. Send your friend your IP: they type it on their Play together tab.",
+    st_host_wait_steam = "Nobody yet. Your friend joins through Steam, from the friends list in their panel.",
     st_client = "You are in %s's world.",
     st_client_noname = "You are connected to the host.",
     st_ping = "Ping %d ms.",
     st_version = "The host runs mod version %s, you run %s.",
-    st_version_you = "Time to update your mod.",
+    st_version_you = "Update your mod.",
     btn_get_update = "Get the new version",
     get_update_opening = "The download page opens in your browser (Alt+Tab if the game is full screen).",
-    st_version_host = "The host needs to update the mod.",
+    st_version_host = "Ask the host to update the mod.",
     st_connecting = "Connecting to %s…",
     st_opening = "Opening your world to friends…",
     st_opening_hint = "The menu will reload.",
@@ -342,28 +314,27 @@ M.STR.en = {
     st_closed_hint = "Open your world or join a friend.",
     st_autojoin = "Auto-joining %s:%d, attempt %d.",
     st_single = "Single player: your world is closed to friends.",
-    st_single_hint = "“Open my world to friends”: the game saves and loads this world again, open.",
+    st_single_hint = "The game saves and loads this same world again, open to friends.",
     st_loading = "Loading…",
     sec_join = "Join a friend",
     f_ip = "Host IP",
-    f_ip_hint = "for example 127.0.0.1",
+    f_ip_hint = "for example 26.14.3.7",
     f_port = "Port",
     f_host_pw = "Password (if the host set one)",
     f_host_pw_hint = "host's password",
     btn_join = "Join",
     btn_disconnect = "Disconnect",
+    btn_leave_sure = "Leave for sure?",
+    disconnect_cap = "The host keeps your items and your place.",
     btn_host = "Open my world to friends",
     host_caption = "The menu reloads, then load your save.",
     host_caption_world = "The game saves and loads this world again, open for friends (a few seconds).",
     btn_fresh = "New map without a save",
-    fresh_caption = "A clean map as a server, to test the connection quickly.",
+    fresh_caption = "An empty map to check that friends can join you. Your saves stay as they are.",
     sec_help = "How to play by IP",
     sec_test = "Connection test",
-    btn_go_ip = "Join by IP",
-    help_text = "1. Everyone installs Radmin VPN or ZeroTier and joins one network (or the host forwards port 7777 UDP on the router).\n"
-        .. "2. The host presses “Open my world to friends” and loads a save.\n"
-        .. "3. A friend enters the host's Radmin VPN IP and presses “Join”.\n"
-        .. "Can't connect? The host must allow the game in Windows Firewall: inbound UDP.",
+    btn_go_ip = "Show joining by IP",
+    help_text = "This is the backup way. Steam is usually enough.\n1. You need one network: at home, or Radmin VPN or ZeroTier on both PCs. Without those, the host opens port 7777 (UDP) on their router.\n2. The host presses “Open my world to friends” and loads a save.\n3. The friend types the host's IP and presses “Join”.\nNot working? The host must allow the game in Windows Firewall.",
     pl_title = "Players (%d)",
     pl_title_none = "Players",
     pl_closed_menu = "Your world is closed: nobody is here.",
@@ -373,13 +344,14 @@ M.STR.en = {
     pl_loading = "Loading…",
     pl_you = "%s (you)",
     pl_more = "…and %d more",
+    pl_first = "Back to the first",
     pl_ping = "%d ms",
     pl_state_host = "host",
     pl_state_connecting = "connecting",
     pl_state_loading = "loading",
     pl_state_dead = "dead",
     pl_state_game = "in game",
-    steam_error_plain = "Steam link error.",
+    steam_error_plain = "Couldn't reach Steam.",
     steam_restart = "Restart the game once: the mod changed its network settings.",
     steam_friends_only = "Only your Steam friends can join.",
     btn_steam_invite = "Invite a friend",
@@ -390,7 +362,7 @@ M.STR.en = {
     steam_more = "…and %d more",
     steam_join_failed = "Couldn't join through Steam: %s",
     steam_invite_failed = "Couldn't open the Steam invite: %s",
-    help_steam = "How it works: the host presses “Open my world to friends” at the top of the panel, the friend finds them under “Friends in SurrounDead” and presses “Join”. No IP, no VPN.",
+    help_steam = "How it works: the host presses “Open my world to friends” on the Play together tab, the friend finds them under “Friends in SurrounDead” and presses “Join”. No IP, no VPN.",
     sec_name = "Name",
     f_name_hint = "how others see you",
     sec_looks = "Appearance",
@@ -432,15 +404,6 @@ M.STR.en = {
     bug_opening_web = "The form opens in your browser. If the game is full screen, switch to it (Alt+Tab).",
     bug_opening_folder = "The UE4SS.log folder opens in Explorer (Alt+Tab if the game is full screen).",
     bug_open_failed = "Couldn't open: %s",
-    toast_err_hint = "A mod error. Please report it: %s → “Report a bug”",
-    sec_main = "Main",
-    sec_all = "All mod features",
-    all_caption = "Hover an item for details. The numbers under some items (percentages, zombie limits) are changed here and kept with Save; other numbers and text values (port, delays, network) are set in config.ini.",
-    group_count = "%s (%d)",
-    settings_note = "Changes apply after Save; some need a game restart.",
-    btn_save = "Save",
-    btn_close = "Close",
-    hint_key = "%s opens or closes this panel",
     btn_kick = "Kick",
     btn_ban = "Ban",
     btn_ban_sure = "Sure?",
@@ -448,33 +411,32 @@ M.STR.en = {
     ban_tip = "Ban: remove the player and keep them out (a second click confirms)",
     btn_more = "More",
     more_tip = "More actions for this player",
-    btn_pull = "Pull to me",
+    btn_pull = "Move to me",
     pull_tip = "Move the player next to you: stuck, fell through the ground or lost",
     sec_bans = "Bans",
     bans_none = "Nobody is banned.",
-    btn_unban = "Clear all",
+    btn_unban = "Unban all",
     wa_guest = "The world is managed by its host: the player who opened it to friends.",
     wa_sec_access = "Who can join",
     wa_mode_open = "Anyone",
     wa_mode_password = "Password",
-    wa_mode_approve = "Approval",
-    wa_mode_list = "Invite only",
+    wa_mode_approve = "Ask me first",
+    wa_mode_list = "List only",
     wa_mode_tip = "Who may join your world (saved at once)",
     wa_cap_open = "Everyone gets in except banned players.",
     wa_cap_password = "Players on the list join at once; everyone else gives the password, by IP and through Steam alike. The right password puts the player on the list.",
     wa_cap_approve = "Players on the list join at once; you let the others in here (2 minutes to answer).",
-    wa_cap_list = "Only players on the list below get in; everyone else is turned away. Invite on a friend's row (Steam tab) sends them a Steam invite and puts them on the list.",
+    wa_cap_list = "Only players on the list below get in. Invite on the Play together tab sends your friend an invite and adds them to the list.",
     wa_pw_title = "Join password",
     wa_pw_hint = "type a password",
     wa_pw_save = "Save",
     wa_pw_set = "The password is set.",
     wa_pw_unset = "No password yet: new players can't get in until you save one.",
-    wa_pw_cap = "Everyone not on the list is asked for it, by IP and through Steam alike. A new password doesn't lock out players already on the list. Stored in config.ini as plain text: don't reuse your Steam or email password.",
-    wa_limit = "At most %d players in the world, you included (max_players in config.ini).",
+    wa_pw_cap = "Everyone not on the list is asked for it. A new password doesn't lock out players already on the list. It is stored openly in the mod's file: don't reuse your Steam or email password.",
     wa_sec_waiting = "Waiting to join",
     wa_waiting_none = "Nobody is waiting.",
     wa_secs = "%d s",
-    wa_unproven = "unverified",
+    wa_unproven = "identity not checked",
     wa_btn_allow = "Allow",
     wa_btn_deny = "Deny",
     wa_allow_tip = "Let the player in and add them to the list",
@@ -484,26 +446,24 @@ M.STR.en = {
     wa_why_denied = "denied",
     wa_why_timeout = "no answer",
     wa_why_full = "world full",
+    wa_why_old = "old mod version",
     wa_why_pw_none = "no password",
     wa_why_pw_wrong = "wrong password",
     wa_why_pw_locked = "too many tries",
     wa_why_pw_unset = "no password set",
     wa_btn_add = "Add to list",
-    wa_add_tip = "A player on the list gets in at once: no password, no approval, and with Invite only",
+    wa_add_tip = "A player on the list gets in at once: no password, no approval, also with List only",
     wa_sec_allowed = "Allowed players",
-    wa_allowed_none = "The list is empty. Players you Allow, players who gave the password and friends you invite from the Steam tab go here.",
+    wa_allowed_none = "The list is empty. Players you let in or invite, and players who gave the password, go here.",
     wa_btn_remove = "Remove",
     wa_remove_tip = "Take the player off the allowed list",
     wa_btn_unban = "Unban",
     wa_unban_tip = "Lift this player's ban",
     wa_btn_save = "Save the world now",
-    wa_save_cap = "The game's own save into the current slot, friends' characters included.",
+    wa_save_cap = "The game's own save, friends' characters included.",
     wa_sec_rules = "World rules",
-    wa_ff_cap = "Off: players can't hurt each other. Zombies, falls, traps and your own grenade hurt as usual.",
     hud_title = "Players: %d",
     hud_hint = "%s to hide",
-    hud_col_name = "Player",
-    hud_col_ping = "Ping",
     hud_more = "and %d more",
     hud_shown = "Player table shown. %s to hide it.",
     hud_hidden = "Player table hidden. %s to show it.",
@@ -516,7 +476,7 @@ M.STR.en = {
     jc_fresh = "Setting up your new character…",
     jc_verdict = "Getting your character's data…",
     jc_done = "Ready",
-    jc_hint_ip = "Host: %s",
+    jc_hint_ip = "Host IP: %s",
     jc_hint_wait = "No answer from %s yet. It usually comes within a couple of seconds.",
     jc_hint_steam = "Connecting through Steam.",
     jc_hint_load = "Loading the same world the host is playing in.",
@@ -531,7 +491,7 @@ M.STR.en = {
     jc_err_title = "Couldn't join",
     jc_err_title_left = "Disconnected from the host",
     jc_err_no_answer = "The host isn't answering",
-    jc_err_no_answer_hint = "Address: %s. Check the IP and the port: the host listens on UDP 7777, with its world open for friends. If you're not on the same network, use Radmin VPN, ZeroTier or port forwarding.",
+    jc_err_no_answer_hint = "IP: %s. Check the IP and that the host opened their world to friends. If you're not in one home network, you both need Radmin VPN or ZeroTier.",
     jc_err_no_answer_steam = "The host isn't answering through Steam",
     jc_err_no_answer_steam_hint = "Your friend must be in their own world, open for friends, and online in Steam.",
     jc_err_lost = "Lost the connection to the host",
@@ -540,20 +500,21 @@ M.STR.en = {
     jc_err_kicked_hint = "You can join again if the host agrees.",
     jc_err_banned = "You're banned from this world",
     jc_err_banned_hint = "Only the host can let you back in: Co-op → World → Bans.",
-    jc_err_list = "This world is invite-only",
-    jc_err_list_hint = "The host lets in only players on their list. Ask them to add you: Co-op → World.",
+    jc_err_list = "The host lets in only listed players",
+    jc_err_list_hint = "Ask the host to add you: on their side Co-op → World → Recently turned away → Add to list.",
     jc_err_denied = "The host didn't let you in",
     jc_err_denied_hint = "The host turned down your request to join. You can try again if the host agrees.",
     jc_err_no_reply = "The host didn't answer your request",
-    jc_err_no_reply_hint = "The host didn't let you in within 2 minutes; maybe they're away. Message them and join again.",
+    jc_err_no_reply_hint = "No answer from the host in 2 minutes. Message them and join again.",
     jc_err_full = "The world is full",
+    jc_err_old_hint = "Download the new SDCoop, install it with the game closed, then join again.",
     jc_err_full_hint = "The host's world already has as many players as they allow. Join again when someone leaves.",
     jc_err_steam_hint = "Make sure your friend is in their own world, open for friends, and try again.",
-    jc_err_rejected_hint = "Ask your friend to invite you through Steam.",
+    jc_err_rejected_hint = "Add the host to your Steam friends, then join again.",
     jc_err_pw_need = "The host requires a password",
     jc_err_pw_wrong = "Wrong password",
     jc_err_pw_hint = "Ask the host for the password, type it below and press Join.",
-    jc_err_pw_hint_where = "This join didn't start from the mod's panel, so the mod doesn't know the host's address. Join it from the IP tab (address and password) or the Steam tab, where you can enter the password.",
+    jc_err_pw_hint_where = "Join the host again from the Play together tab, where you can type the password.",
     jc_err_pw_locked_hint = "Check the password with the host.",
     jc_err_pw_unset = "The host hasn't set a password yet",
     jc_err_pw_unset_hint = "The host lets players in by password only but hasn't saved one. Ask them to set it on the World tab, then join again.",
@@ -565,20 +526,9 @@ M.STR.en = {
     jc_step_world = "World",
     jc_step_char = "Character",
     jc_step_items = "Items and place",
-    jc_note = "The host hasn't finished with your character yet; the game is shown. If something is wrong: %s → Disconnect.",
-    g_connect = "Connection",
-    g_players = "Players and characters",
-    g_zombies = "Zombies and animals",
-    g_npc = "People, traders and quests",
-    g_combat = "Combat and items",
-    g_world = "World",
-    g_vehicles = "Vehicles",
-    g_saves = "Saves",
-    g_debug = "Network and debug",
-    g_other = "Other",
     -- other players' events (sdc_playernotes; the game's notification widget)
     pe_died = "%s died.",
-    pe_back = "%s respawned.",
+    pe_back = "%s is back in the game.",
 }
 
 -- ---------------------------------------------------------------------------
@@ -588,7 +538,7 @@ M.STR.en = {
 M.DESC_EN = {
     host_ip = "Friend's code (Steam) or the host's IP to connect to",
     port = "Host port (UDP). The host always listens on 7777",
-    host_passwords = "Client: hosts' join passwords, one per address: <IP:port or steam:SteamID>=<password>;... (IP tab → Password, or Join on the connection screen). A password goes only to the host you join, and only when it asks. Stored here as plain text",
+    host_passwords = "Client: hosts' join passwords, one per address: <IP:port or steam:SteamID>=<password>;... (Play together → Join by IP → Password, or Join on the connection screen). A password goes only to the host you join, and only when it asks. Stored here as plain text",
     player_name = "Your name for other players; empty = your Steam name (without Steam: your Windows user name)",
     listen_on_load = "Host: every world you load (a save or a new game) is open to friends right away",
     auto_join = "Client: connect to host_ip automatically from the main menu",
@@ -700,12 +650,13 @@ ghost_cleanup = "Host: remove slots on a client's screen that its inventory copy
     client_cheats = "Host: clients may use the game's debug menu and cheats (Debug.Allow: items and XP, invincibility, no-clip, no hunger, thirst or fatigue). Off = the client's mod keeps them off while the client is in your world and gives its own settings back afterwards (only an edited mod gets around it)",
     friendly_fire = "Host: friendly fire: players can hurt each other (bullets, blows, stomps, grenades, launcher shells and rockets, Molotov fire). Off = the host drops that damage, while zombies, people, animals, falls, traps, barrels and turrets hurt as usual, and so do your own grenade and fire. Players get a notice when the rule changes; clients don't need to set it: the host decides",
     banned_players ="Host: banned players separated by ';': a SteamID (optionally SteamID:Name) or a name. The Ban button in the player list adds a player here; bans are lifted on the co-op panel's World tab",
-    join_access = "Host: who may join your world: open (anyone), password (players on allowed_players at once; everyone else, by IP and through Steam alike, gives join_password), approve (players on allowed_players at once; you let the others in on the co-op panel's World tab, no answer in 2 minutes = turned away) or list (invite only: only players on allowed_players; Invite on the Steam tab puts a friend there)",
+    join_access = "Host: who may join your world: open (anyone), password (players on allowed_players at once; everyone else, by IP and through Steam alike, gives join_password), approve (players on allowed_players at once; you let the others in on the co-op panel's World tab, no answer in 2 minutes = turned away) or list (list only: only players on allowed_players; Invite on the Play together tab puts a friend there)",
     join_password = "Host: the password for join_access = password, set on the World tab. The right password puts the player on allowed_players. Stored here as plain text: don't reuse your Steam or email password",
     allowed_players = "Host: players allowed in, separated by ';': a SteamID (optionally SteamID:Name) or a name. Allow on the World tab adds a player here",
     host_id = "Host: your host's random number, by which a client picks its key (created automatically; file keys.ini)",
     player_keys = "Host: keys of the players you know: <SteamID or n:name>=<key>,...;... Written by the mod: with them, someone claiming another's SteamID or name does not pass for them. Delete a player's entry to have the mod learn them again (file keys.ini)",
     host_keys = "Client: your keys for hosts (written by the mod; send them to nobody). Without the old key a host sees you as a stranger and asks to confirm (file keys.ini)",
+    refuse_older_mod = "Host: turn away players whose mod version is older than yours. Checked when they join; players already in the world stay. A newer version is let in",
     max_players = "Host: how many players can be in your world at once, you included; 0 = no limit. A full world turns new players away",
     lobby = "Co-op pages in the game's menus (main menu and pause)",
     menu_in_main_menu = "The co-op panel opens by itself in the main menu. Only without the Co-op button in the game's menu (lobby = false): with the button, the panel opens from it",
@@ -734,6 +685,7 @@ ghost_cleanup = "Host: remove slots on a client's screen that its inventory copy
     steam_server_api = "Add bUseSteamNetworking=False to the game's Engine.ini (plain UDP sockets when the game runs through Steam: needed both for joining through Steam and by IP); takes effect from the next start",
     steam_link = "Joining through Steam without IP or VPN: the SDCoopSteamLink.exe helper carries the game's traffic over the Steam network; friends see \"Join Game\" while your world is open",
     steam_link_friends_only = "Host: only your Steam friends (and players in steam_link_allow) can join through Steam; off = anyone who knows your Steam code",
+    update_check = "At game start, look on GitHub for a newer version of the mod and tell you. The mod downloads and installs nothing; works while steam_link is on",
     steam_link_allow = "Host: Steam codes (SteamID64, comma-separated) of players who aren't your friends but may join through Steam",
     explosion_shake_zone = "Screen shake from an explosion (exploding zombie, barrel) for every player whose character is in the blast zone, and only for them (the game shook \"player 0\": the host, even when only a client was near the blast)",
     throw_sync = "Grenades, pipe bombs, firecrackers, Molotov cocktails and bottles: the host performs a client's throw (explosion, damage, fire, noise for zombies; kills and XP go to the client), and everyone sees every throw: flight, explosion, fire",
@@ -816,7 +768,7 @@ M.LABEL = {
     persist_clients = { "Сохранять персонажей друзей в моём мире", "Save friends' characters in my world" },
     persist_restore_position = { "Возвращать игрока туда, где он вышел", "Return players where they left" },
     persist_early_id = { "Персонаж сразу на сохранённом месте", "Character straight at the saved place" },
-    persist_follow_host_save = { "Персонажи друзей — по сохранению мира", "Friends' characters follow the world save" },
+    persist_follow_host_save = { "Персонажи друзей откатываются вместе с миром", "Friends' characters roll back with the world" },
     persist_map = { "Сохранять открытые места на карте", "Keep discovered map places" },
     map_shared = { "Общие открытые места на карте", "Shared discovered map places" },
     skilltree_sync = { "Навыки клиента действуют у хоста", "Client skills work on the host" },
@@ -844,7 +796,7 @@ ai_looks_slow_log = { "Писать медленный вид зомби в ло
     ai_toughness = { "Зомби крепче при нескольких игроках", "Tougher zombies with more players" },
     ai_horde_beacon = { "Маяк орды у клиентов", "Horde beacon for clients" },
     ai_horde_continue = { "Орда идёт, пока жив хоть один игрок", "The horde goes on while anyone is alive" },
-    -- number rows (M.NUMS_OF): the text left of the box
+    -- number rows (sdc_ui, under their switch): the text left of the box
     ai_player_scaling_pct = { "+ % зомби в группе за каждого игрока", "+% zombies in a group per player" },
     ai_player_scaling_cap_pct = { "Группа не больше, % от обычной", "A group at most, % of normal" },
     ai_host_cap_zombies = { "Предел при 2–4 игроках", "The limit with 2-4 players" },
@@ -865,7 +817,7 @@ ai_looks_slow_log = { "Писать медленный вид зомби в ло
     gps_compass = { "Игроки на компасе", "Players on the compass" },
     map_markers_shared = { "Общие метки на карте", "Shared map markers" },
     hide_zero_damage_numbers = { "Не показывать «0» при ударе ножом", "Hide \"0\" on knife hits" },
-    client_hitmarker = { "Хитмаркер у клиента", "Hit marker for clients" },
+    client_hitmarker = { "Метка попадания в мире друга", "Hit marker in a friend's world" },
     whistle_sync = { "Свист слышат все", "Everyone hears whistling" },
     shot_sounds = { "Звуки чужих выстрелов", "Other players' gunshot sounds" },
     sound_range_guard = { "Чужие звуки только рядом", "Other players' sounds only nearby" },
@@ -888,8 +840,9 @@ ai_looks_slow_log = { "Писать медленный вид зомби в ло
     notes_owner_only = { "Убирать уведомления о чужих действиях", "Hide notices about others' actions" },
     player_event_notes = { "Уведомления: игрок погиб / возродился", "Notices: a player died / respawned" },
     players_hud = { "Таблица игроков на экране (F8)", "Player table on screen (F8)" },
-    client_cheats = { "Клиентам можно читы и отладочное меню игры", "Clients may use the game's cheats and debug menu" },
+    client_cheats = { "Друзьям можно читы игры", "Friends may use the game's cheats" },
     friendly_fire = { "Огонь по своим", "Friendly fire" },
+    refuse_older_mod = { "Не пускать со старой версией мода", "Turn away older mod versions" },
     turret_sync ={ "Синхронизация турелей", "Turret sync" },
     redirect_player0 = { "Логика игры клиента — для его персонажа", "Client game logic uses their character" },
     replicate_items = { "Предметы общие через хоста", "Items shared through the host" },
@@ -917,14 +870,15 @@ ghost_cleanup = { "Убирать пустые слоты у клиента", "R
     quest_sync = { "Задания группы видны клиенту", "Clients see group quests" },
     quest_tracker = { "Задания группы в трекере", "Group quests in the tracker" },
     quest_datatask = { "Действия клиента идут в задания группы", "Client actions count for group quests" },
-    quest_goto = { "«Дойти до места» — любой игрок", "\"Go to a place\": any player" },
+    quest_goto = { "«Дойти до места»: хватит одного игрока", "\"Go to a place\": one player is enough" },
     quest_crate = { "Ящик, открытый клиентом, открыт у хоста", "Crates opened by clients open for the host" },
-    quest_markers = { "Метки заданий группы у клиента", "Group quest markers for clients" },
+    quest_markers = { "Метки общих заданий на карте и компасе", "Group quest markers on the map and compass" },
     quest_xp = { "Опыт за задание группы каждому", "Group quest XP for everyone" },
     gap_trace = { "Отладка: счёт действий игры по игрокам", "Debug: game actions per player" },
     listen_ip_fallback = { "Обычные UDP-сокеты перед подключением по IP", "Plain UDP sockets before an IP join" },
     steam_server_api = { "Сетевая настройка игры в Engine.ini", "Game network setting in Engine.ini" },
     steam_link = { "Подключение через Steam (без IP и VPN)", "Join through Steam (no IP, no VPN)" },
+    update_check = { "Сообщать о новой версии мода", "Tell me about new mod versions" },
     steam_link_friends_only = { "Через Steam — только друзья", "Steam joins: friends only" },
     explosion_shake_zone = { "Тряска от взрыва — только вблизи", "Explosion shake only near the blast" },
     throw_sync = { "Броски гранат и бутылок видны всем", "Everyone sees thrown grenades and bottles" },
@@ -953,7 +907,7 @@ ghost_cleanup = { "Убирать пустые слоты у клиента", "R
     world_build_doors = { "Двери и ворота построек у всех одинаковые", "Placed doors and gates match for everyone" },
     world_build_power = { "Питание построек — от хоста", "Buildable power comes from the host" },
     world_rename = { "Переименование хранилищ у всех", "Storage renaming for everyone" },
-    world_resource_to_inventory = { "Ресурсы — в инвентарь", "Resources go to the inventory" },
+    world_resource_to_inventory = { "Добытые ресурсы сразу в инвентарь", "Gathered resources go to the inventory" },
     world_horde_bosses = { "Босс орды привязан к ближайшему игроку", "Horde boss tied to the nearest player" },
     world_infest_wave_target = { "Волна гнезда идёт к ближайшему игроку", "Nest waves go for the nearest player" },
     world_prefabs = { "Общие лагеря и события", "Shared camps and events" },
@@ -963,7 +917,7 @@ ghost_cleanup = { "Убирать пустые слоты у клиента", "R
     vehicle_sync = { "Машины в кооперативе", "Vehicles in co-op" },
     vehicle_passengers = { "Пассажиры в машинах", "Vehicle passengers" },
     vehicle_seats = { "Больше мест в машинах", "More seats in vehicles" },
-    vehicle_seats_untuned = { "Неподобранные места (проверка)", "Untuned seats (test)" },
+    vehicle_seats_untuned = { "Задние места в фургонах и пикапах", "Rear seats in vans and pickups" },
     vehicle_state = { "Машины у клиента как у хоста", "Vehicles match the host" },
     vehicle_ghosts = { "Без машин-призраков у клиента", "No ghost vehicles on clients" },
     vehicle_radio = { "Общее радио в машине", "Shared vehicle radio" },
@@ -978,75 +932,6 @@ ghost_cleanup = { "Убирать пустые слоты у клиента", "R
     net_send_budget = { "Сообщения мода без лавины", "No message floods" },
     log_batch_always = { "Лог пачками (меньше подвисаний)", "Log in batches (fewer stalls)" },
     debug_net = { "Писать в лог все сетевые сообщения", "Log every network message" },
-}
-
--- Number settings shown in «Все функции мода» right under the switch they
--- belong to (sdc_ui: a label and a box; kept with the footer's Save).
-M.NUMS_OF = {
-    ai_player_scaling = { "ai_player_scaling_pct", "ai_player_scaling_cap_pct" },
-    ai_host_cap = { "ai_host_cap_zombies", "ai_host_cap_per_player", "ai_host_cap_max" },
-    ai_toughness = { "ai_toughness_health_pct", "ai_toughness_damage_pct", "ai_toughness_cap_pct" },
-}
-
--- «Основное»: the settings players understand and change.
-M.MAIN = {
-    "listen_on_load", "auto_join", "no_pause", "sync_env", "quest_own", "coop_autosave",
-    "player_names", "players_hud", "client_cheats", "gps_markers", "map_markers_shared", "explosion_shake_zone",
-    "steam_link", "log_batch_always", "debug",
-}
-
--- Groups of «Все функции мода», in order. A key goes to its GROUP_OF group,
--- else to the first matching prefix, else to "other".
-M.GROUPS = { "connect", "players", "zombies", "npc", "combat", "world", "vehicles", "saves", "debug", "other" }
-
-M.GROUP_OF = {
-    listen_on_load = "connect", auto_join = "connect", auto_host = "connect", no_pause = "connect",
-    sync_env = "connect", unload_menu_level = "connect", block_menu_level = "connect",
-    lobby = "connect", menu_in_main_menu = "connect", ui_open_at_menu = "connect",
-    join_cover = "connect",
-    listen_ip_fallback = "connect", steam_server_api = "connect",
-    steam_link = "connect", steam_link_friends_only = "connect",
-    coop_slowtime_off = "connect",
-    respawn_native = "players", guard_player_sweeps = "players", fresh_client_progress = "players",
-    skilltree_sync = "players", bed_for_client = "players", client_sleep_skips_night = "players",
-    coop_sleep_all = "players",
-    char_create = "players", fix_capsule_replication = "players", client_movement_authority = "players",
-    client_swimming = "players",
-    player_names = "players", gps_markers = "players", gps_compass = "players", map_markers_shared = "players",
-    map_shared = "players",
-    relay_skill_xp = "players", redirect_player0 = "players", client_quiet_others = "players",
-    game_ui_input = "players", notes_relay = "players", notes_owner_only = "players", player_event_notes = "players", turret_sync = "world",
-    players_hud = "players", client_cheats = "connect",
-    medical_host_cure = "players", radiation_exit_sync = "players", geiger_own_only = "players",
-    client_infection_hud = "players",
-    stealth_sync = "players", explosion_shake_zone = "players", whistle_sync = "players",
-    ai_kill_log = "debug", ai_looks_slow_log = "debug", quest_trace = "debug", stealth_trace = "debug", gap_trace = "debug", selftest = "debug",
-    melee_client_hits = "combat", reload_loop_fix = "combat", fix_client_damage = "combat",
-    weapon_pose_fix = "combat", client_weapon_stats = "combat", host_weapon_fx_quiet = "combat",
-    hide_zero_damage_numbers = "combat", client_hitmarker = "combat", shot_noise = "combat",
-    throw_sync = "combat", throw_single_consume = "combat", launcher_sync = "combat",
-    shot_sounds = "combat", sound_range_guard = "combat", replicate_items = "combat",
-    prevent_client_loot = "combat", craft_one_at_a_time = "combat", craft_resync_pause_s = "combat",
-    ghost_cleanup = "combat",
-    item_gains_from_host = "combat",
-    craft_needs_components = "combat", stations_on_host = "combat", loot_box_attachments = "combat",
-    client_tools = "combat", client_gear_hud = "combat", client_durability_from_host = "combat", host_adds_to_inventory = "combat",
-    container_moves_reliable = "combat", container_relocate = "combat", deathbox_remove_empty = "combat", refused_items_to_feet = "combat",
-    inventory_walk_events = "combat",
-    friendly_fire = "combat",
-    client_save_guard = "saves", autosave_watchdog = "saves", coop_autosave = "saves",
-    persist_follow_host_save = "saves",
-    infestation_xp_shared = "world", ground_take = "world",
-    ai_keep_chase = "zombies", ai_spawn_check_all = "zombies", ai_player_scaling = "zombies",
-    world_infest_wave_target = "world",
-}
-
-M.PREFIX_GROUP = {
-    { "ai_", "zombies" }, { "npc_", "npc" }, { "quest_", "npc" }, { "trade_", "npc" },
-    { "world_", "world" }, { "vehicle_", "vehicles" }, { "persist_", "saves" }, { "save", "saves" },
-    { "net_", "debug" }, { "debug", "debug" }, { "log", "debug" }, { "ui_", "connect" },
-    { "steam", "connect" }, { "listen", "connect" }, { "throw_", "combat" }, { "craft_", "combat" },
-    { "weapon", "combat" }, { "melee", "combat" }, { "player", "players" }, { "respawn", "players" },
 }
 
 -- ---------------------------------------------------------------------------
@@ -1068,19 +953,19 @@ toast_text("Создайте персонажа для кооператива и
 toast_text("Измените персонажа и нажмите «Continue».", "Change your character and press Continue.")
 toast_text("Откройте главное меню (любая клавиша) — там откроется редактор персонажа.",
     "Open the main menu (press any key): the character editor opens there.")
-toast_text("Персонаж по умолчанию: своего можно создать в главном меню (панель кооператива).",
-    "Default character: you can make your own in the main menu (co-op panel).")
+toast_text("Вы играете стандартным персонажем. Своего можно создать в главном меню: «Кооператив», вкладка «Персонаж».",
+    "You play the default character. Make your own in the main menu: Co-op, Character tab.")
 toast_text("Персонажа для кооператива можно изменить только в главном меню.",
     "The co-op character can only be changed in the main menu.")
 -- sdc_dialogue: traders and NPC talks (its notices are always "warn")
-toast_text("Это копия торговца только на вашем компьютере — она убирается. Подойдите к торговцу хоста и нажмите F снова.",
-    "This trader exists only on your computer and is being removed. Go to the host's trader and press F again.")
+toast_text("Этого торговца видите только вы, сейчас он исчезнет. Подойдите к торговцу, которого видит хост, и нажмите F.",
+    "Only you see this trader, and it is about to vanish. Go to the one the host sees and press F.")
 toast_text("Окно диалогов ещё не готово — разговор с торговцем не начат. Попробуйте через несколько секунд.",
     "The dialogue window isn't ready yet, so the conversation didn't start. Try again in a few seconds.")
 toast_text("Хост не нашёл этого торговца рядом с вашим персонажем — разговор не начат. Подойдите ближе и нажмите F снова.",
     "The host found no such trader near your character, so the conversation didn't start. Come closer and press F again.")
-toast_text("Хост не смог начать разговор с торговцем (подробности — в журнале хоста).",
-    "The host couldn't start the conversation with the trader (details in the host's log).")
+toast_text("Хост не смог начать разговор с торговцем. Попробуйте ещё раз.",
+    "The host couldn't start the conversation with the trader. Try again.")
 toast_text("Хост не видит вашего персонажа — разговор не начат.",
     "The host can't see your character, so the conversation didn't start.")
 toast_text("Окно диалогов ещё не готово — разговор не начат. Попробуйте через несколько секунд.",
@@ -1102,11 +987,14 @@ toast_text("Совместная игра: автосохранение мира
     "Co-op: the world autosaves every 10 minutes (the game's setting is unchanged).")
 toast_text("Мод обновил сетевые настройки игры. Перезапустите игру один раз, чтобы открыть мир для друзей или подключиться.",
     "The mod updated the game's network settings. Restart the game once to open your world to friends or to join.")
-toast_text("127.0.0.1 — это ваш собственный компьютер. Впишите IP хоста или подключитесь к другу на вкладке Steam.",
-    "127.0.0.1 is your own computer. Enter the host's IP, or join a friend on the Steam tab.")
+toast_text("127.0.0.1 — это ваш собственный компьютер. Впишите IP хоста или подключитесь к другу через Steam на вкладке «Играть вместе».",
+    "127.0.0.1 is your own computer. Enter the host's IP, or join a friend through Steam on the Play together tab.")
 -- arguments of catalog messages (sdc_players REFUSE_RU, sdc_vehicles buy.WHY)
 toast_text("нет персонажа", "no character")
 toast_text("персонаж мёртв", "the character is dead")
+toast_text("персонаж лежит раненый", "the character is down")
+toast_text("вы слишком далеко", "you are too far away")
+toast_text("попробуйте ещё раз", "try again")
 toast_text("персонаж в транспорте", "the character is in a vehicle")
 toast_text("слишком часто", "too often")
 toast_text("нет места", "no free spot")
@@ -1119,14 +1007,10 @@ toast_text("деньги не списались", "the money wasn't taken")
 -- Strings with names / numbers: { Lua pattern, English with %1.. }.
 -- Captures that are Russian themselves go through TOAST_EXACT.
 M.TOAST_PATTERNS = {
-    { "^Рядом найден другой UE4SS%-мод %((.-)%)%. Он может сломать SDCoop: см%. README_SDCoop%.txt%.$",
-      "Another UE4SS mod was found next to SDCoop (%1). It can break SDCoop: see README_SDCoop.txt." },
     { "^Сохранения: «Продолжить» снова указывает на ваше сохранение (.-) %(имя прошлого слота было испорчено модом, сохранения с ним нет%)%.$",
       "Saves: Continue points to your save %1 again (the previous slot name was broken by the mod; there is no save with it)." },
     { "^Сохранения: «Продолжить» снова указывает на ваше сохранение (.-) %(игра была закрыта во время подключения к другу%)%.$",
       "Saves: Continue points to your save %1 again (the game was closed while connected to a friend)." },
-    { "^Мир сохранён в новый слот (.-) %(текущим был временный слот клиента%)%.$",
-      "The world was saved into a new slot %1 (the current one was the client's temporary slot)." },
     { "^Задания группы: (%d+)$", "Group quests: %1" },
     { "^Новое задание: (.+)$", "New quest: %1" },
     { "^Общее задание: (.+)$", "Shared quest: %1" },
@@ -1163,7 +1047,6 @@ M.SAY = {
         unstuck_failed = "No free spot found: try again or ask the host to step aside.",
         unstuck_refused = "The host didn't move your character: %s.",
         listen_failed = "Couldn't open the world for friends. Details in UE4SS.log; try “New map without a save”.",
-        btn_respawn_host = "Respawn: near the host",
         btn_respawn_random = "Respawn: random",
         btn_respawn_point = "Respawn: spawn point",
         sl_st_ready = "Steam is ready: join a friend or invite one.",
@@ -1177,7 +1060,7 @@ M.SAY = {
         sl_st_ready = "Steam готов: подключитесь к другу или пригласите его.",
         sl_st_hosting = "Мир открыт для друзей в Steam. Подключено: %d",
         sl_st_connected = "Подключено к %s через Steam, пинг %s мс",
-        sl_f_hosting = "открыл мир",
+        sl_f_hosting = "мир открыт",
         sl_f_other_ver = "другая версия мода: %s",
         sl_f_ingame = "в игре",
         -- the panel's button is «Новая карта без сохранения» now
@@ -1369,37 +1252,6 @@ function M.label(key)
     return M.short(M.desc(key))
 end
 
-function M.group_of(key)
-    local g = M.GROUP_OF[key]
-    if g then return g end
-    for _, p in ipairs(M.PREFIX_GROUP) do
-        if key:sub(1, #p[1]) == p[1] then return p[2] end
-    end
-    return "other"
-end
-
--- { { id = "connect", keys = { ... } }, ... } for every bool setting, in
--- SCHEMA order; empty groups are left out.
-function M.groups()
-    local by = {}
-    for _, row in ipairs(M.schema()) do
-        if row[2] == "bool" and type(row[1]) == "string" then
-            local g = M.group_of(row[1])
-            by[g] = by[g] or {}
-            table.insert(by[g], row[1])
-        end
-    end
-    local out = {}
-    for _, id in ipairs(M.GROUPS) do
-        if by[id] and #by[id] > 0 then out[#out + 1] = { id = id, keys = by[id] } end
-    end
-    return out
-end
-
-function M.group_name(id)
-    return M.T("g_" .. tostring(id))
-end
-
 -- ---------------------------------------------------------------------------
 -- Toast path (installed into sdc_log below)
 -- ---------------------------------------------------------------------------
@@ -1461,7 +1313,6 @@ log.classify = M.classify
 -- sdc_deathbox: the death boxes saved with the world (config deathbox_persist)
 M.DESC_EN.deathbox_persist = "Dead players' loot boxes are saved with the host's world: after loading a save or restarting the game they are back in place with the same items (the game itself does not save them); boxes that were not in the loaded save are removed. With persist_follow_host_save off, a load neither puts boxes back nor removes them (otherwise a friend who took the items after the save would get them twice)"
 M.LABEL.deathbox_persist = { "Ящики погибших сохраняются", "Death boxes are saved" }
-M.GROUP_OF.deathbox_persist = "saves"
 
 -- 0.7.3 wave, group "session" (sdc_session / sdc_players / sdc_playermarks / sdc_sync)
 -- the player list's new states (sdc_session.roster)
@@ -1474,8 +1325,6 @@ M.DESC_EN.teleport_to_players = "Host: players can move to any teammate (console
 M.DESC_EN.host_difficulty_sync = "Host: the difficulty settings the game works out on each player's own machine are the host's on the clients - the XP multiplier, search time, weapon and suppressor wear, jams, headshot-only mode, backpack in backpack, selling to traders, the map without a GPS. A client gets its own values back when it leaves (and at the next start if the game closed while connected). Off = only the map without a GPS, as before"
 M.LABEL.teleport_to_players = { "Перенос к любому напарнику", "Move to any teammate" }
 M.LABEL.host_difficulty_sync = { "Сложность хоста у клиентов", "The host's difficulty on clients" }
-M.GROUP_OF.teleport_to_players = "players"
-M.GROUP_OF.host_difficulty_sync = "players"
 
 -- sdc_chat: the text chat (0.7.3): its line, feed notes and settings
 M.STR.ru.chat_hint = "Enter — отправить, Esc — закрыть"   -- one line of the input line (414 px): the longer one took two
@@ -1489,23 +1338,11 @@ M.DESC_EN.chat_sound = "A quiet click when another player's message comes (at mo
 M.DESC_EN.chat_key = "The key that opens the chat, as an Unreal key name: Enter, Slash... (not the names menu_key uses; not vehicle_seat_key, G). Sending is always Enter, closing Esc"
 M.LABEL.chat = { "Чат (Enter)", "Chat (Enter)" }
 M.LABEL.chat_sound = { "Звук сообщений чата", "Chat message sound" }
-M.GROUP_OF.chat = "players"
-M.GROUP_OF.chat_sound = "players"
--- «Основное»: right after the players table
-do
-    local at = #M.MAIN + 1
-    for i, k in ipairs(M.MAIN) do if k == "players_hud" then at = i + 1 end end
-    table.insert(M.MAIN, at, "chat")
-end
-
 -- sdc_down: knockdown and revive by a teammate (host rule down_enabled)
 M.DESC_EN.down_enabled = "Host: knockdown and revive by a teammate. A deadly hit does not kill at once when someone in the world can help (a player with this version of the mod): the player sits on the ground for down_bleedout_s seconds, a teammate gets them up by looking at them and holding the interact key (F) for 5 seconds; health after that: as before the hit, at least 10 and at most 25. Zombies leave a downed player alone and players can't hurt them; hold F for 3 seconds to give up. Hunger, thirst, radiation, drowning and infection kill as usual. Never in single player; clients don't need to set it: the host decides"
 M.DESC_EN.down_bleedout_s = "Host: how many seconds a downed player lies before dying (knockdown: down_enabled; 15 to 300)"
 M.LABEL.down_enabled = { "Нокдаун и подъём напарником", "Knockdown and revive by a teammate" }
 M.LABEL.down_bleedout_s = { "Секунд до смерти лёжа", "Seconds before a downed player dies" }
-M.GROUP_OF.down_enabled = "combat"
-M.GROUP_OF.down_bleedout_s = "combat"
-M.NUMS_OF.down_enabled = { "down_bleedout_s" }
 M.STR.ru.wa_down_cap = "Вкл.: смертельный удар сажает игрока на землю, если рядом есть кому помочь; напарник поднимает его, держа F 5 с. Голод, жажда, радиация, утопление и инфекция убивают как обычно."
 M.STR.en.wa_down_cap = "On: a deadly hit puts a player on the ground when someone can help; a teammate gets them up by holding F for 5 s. Hunger, thirst, radiation, drowning and infection kill as usual."
 M.STR.ru.pl_state_down = "ранен"
@@ -1524,7 +1361,6 @@ M.STR.en.down_mate = "a teammate"
 -- sdc_reloadcap: a loop reload stops at the gun's capacity (reload_cap_fix)
 M.DESC_EN.reload_cap_fix = "A one-round-at-a-time reload stops at the gun's capacity (on a client a network delay used to fill a sawn-off with dozens of shells). Client: every round put in counts on its screen at once, without waiting for the host, so the game itself stops the reload when the gun is full, at any ping. Host: never keeps more rounds in a gun than it holds - the extra round goes back onto the player's ammo stack (or at their feet when there is none); a gun already loaded past its capacity is set right at its next reload"
 M.LABEL.reload_cap_fix = { "Перезарядка не больше ёмкости", "Reloads stay within capacity" }
-M.GROUP_OF.reload_cap_fix = "combat"
 M.STR.ru.rlcap_back = "Оружие было заряжено сверх нормы (%d патр. при ёмкости %d): лишние (%d) возвращены в инвентарь."
 M.STR.en.rlcap_back = "The gun was loaded past its capacity (%d rounds, holds %d): the extra ones (%d) went back to your inventory."
 M.STR.ru.rlcap_drop = "Оружие было заряжено сверх нормы (%d патр. при ёмкости %d): лишние возвращены в инвентарь (%d) и выпали под ноги (%d)."

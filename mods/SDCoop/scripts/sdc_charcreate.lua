@@ -1058,7 +1058,7 @@ function M.before_join(ip, port, is_auto)
     end
     if not ue.in_main_menu() or (S and S.role == "client") then
         log.info("charcreate: menu: join from outside the main menu without a co-op character: default character")
-        toast("Персонаж по умолчанию: своего можно создать в главном меню (панель кооператива).", "warn", 8,
+        toast("Вы играете стандартным персонажем. Своего можно создать в главном меню: «Кооператив», вкладка «Персонаж».", "warn", 8,
             "join without a co-op character")
         return false
     end

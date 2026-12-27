@@ -863,12 +863,18 @@ local function coop_autosave(now, gm, pawn)
         if ws ~= world_state then return end   -- another world by now
         ws.coop_verify = nil
         if (ws.last_save or -1) >= t_call then
+            ws.coop_fail_said = nil
             M.stats.coop_autosaves_ok = M.stats.coop_autosaves_ok + 1
             log.info("[SAVE] co-op autosave: the game's AutoSaveGame saved the world (save #%d, slot '%s'); the next in %d minutes",
                 save_n, tostring(ue.ems_current_slot()), COOP_AUTOSAVE_S // 60)
             return
         end
         ws.coop_retry_at = clock() + COOP_RETRY_S
+        -- on screen once per run of failures (it is tried again every COOP_RETRY_S)
+        if not ws.coop_fail_said then
+            ws.coop_fail_said = true
+            log.say("autosave_failed", "warn", 12)
+        end
         local gps, wc = ue.gameplay_statics(), ue.world_context()
         local paused = gps and wc and ue.try(function() return gps:IsGamePaused(wc) end)
         local me = ue.local_pawn()
@@ -948,8 +954,7 @@ local function guards_before_save(r)
             M.stats.slot_guard = M.stats.slot_guard + 1
             r.slot = name
             r.notes[#r.notes + 1] = "throwaway slot replaced by new slot " .. name
-            log.toast("Мир сохранён в новый слот " .. name .. " (текущим был временный слот клиента).", "warn", 10,
-                "[SAVE] host world saved into new slot " .. name)
+            log.say("save_new_slot", "warn", 10, name)
         end
     end
     local okg, g = pcall(host_guard, true)

@@ -153,10 +153,10 @@ local TEXT = {
     veh_rejected    = { "The host did not seat you (%s).", "Хост не посадил вас в машину (%s)." },
     veh_passenger   = { "You are a passenger: %s drives.", "Вы пассажир: машину ведёт %s." },
     veh_driver_now  = { "You now drive this vehicle.", "Теперь машину ведёте вы." },
-    veh_buy_money   = { "Purchase cancelled: the host has %d money for you, the vehicle costs %d.",
-                        "Покупка отменена: на хосте у вас %d денег, машина стоит %d." },
-    veh_buy_failed  = { "The vehicle purchase did not go through on the host (%s).",
-                        "Покупка машины не прошла на хосте (%s)." },
+    veh_buy_money   = { "Purchase cancelled: you have %d money, the vehicle costs %d.",
+                        "Покупка отменена: у вас денег %d, а машина стоит %d." },
+    veh_buy_failed  = { "The host didn't confirm the vehicle purchase (%s).",
+                        "Хост не подтвердил покупку машины (%s)." },
     veh_driver_only = { "Only the driver uses the lights and the horn.", "Фарами и сигналом управляет только водитель." },
 }
 for k, v in pairs(TEXT) do
@@ -1431,6 +1431,10 @@ end
 
 -- count: the seats the refused player had (VSEAT none|full|M: "No free seat
 -- (M seats)" on a client that knows seats 3+).
+-- host_reject's reasons for the player's screen (sdc_i18n.TOAST_EXACT has the English)
+local REJECT_RU = { ["no character"] = "нет персонажа", ["vehicle not found"] = "машина не найдена",
+                    ["too far"] = "вы слишком далеко" }
+
 local function host_reject(pc, why, count)
     M.stats.rejected = M.stats.rejected + 1
     if count then send_seat(pc, "none", why, tostring(count)) else send_seat(pc, "none", why) end
@@ -2702,7 +2706,7 @@ local function local_force_exit(v, why, count)
         if count and count > 2 then log.say("veh_full_n", "warn", 5, count) else log.say("veh_full", "warn", 5) end
     else
         -- (down: sdc_down's own notice says so)
-        if why ~= "downed" then log.say("veh_rejected", "warn", 5, tostring(why)) end
+        if why ~= "downed" then log.say("veh_rejected", "warn", 5, REJECT_RU[why] or "попробуйте ещё раз") end
     end
 end
 

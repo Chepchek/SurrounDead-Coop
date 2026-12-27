@@ -298,11 +298,15 @@ namespace SDCoopSteamLink
 
         public SteamLink(SteamSession session) { s = session; }
 
-        public bool Send(uint conn, byte[] data, int len)
+        public bool Send(uint conn, byte[] data, int len) { return Send(conn, data, len, Steam.SendUnreliableNoNagle); }
+
+        public bool SendReliable(uint conn, byte[] data) { return Send(conn, data, data.Length, Steam.SendReliableNoNagle); }
+
+        bool Send(uint conn, byte[] data, int len, int flags)
         {
             if (!s.Ok) return false;
             int r = Steam.SteamAPI_ISteamNetworkingSockets_SendMessageToConnection(s.Sockets, conn, data, (uint)len,
-                Steam.SendUnreliableNoNagle, IntPtr.Zero);
+                flags, IntPtr.Zero);
             if (r != Steam.ResultOK)
             {
                 SendFailures++;

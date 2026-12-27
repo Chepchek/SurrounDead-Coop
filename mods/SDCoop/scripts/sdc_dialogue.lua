@@ -622,7 +622,7 @@ local function client_trader_f(npc, a, cur)
     end
     if own and cfg.get("trade_host_traders") then
         ghost_next = 0
-        notice("own-trader", "Это копия торговца только на вашем компьютере — она убирается. Подойдите к торговцу хоста и нажмите F снова.",
+        notice("own-trader", "Этого торговца видите только вы, сейчас он исчезнет. Подойдите к торговцу, которого видит хост, и нажмите F.",
             string.format("trade: client: F on %s (%s): a trader only this machine has (role authority, spawned here); the host does not know it - not asking, it is removed", name, ue.class_name(npc)))
         return
     end
@@ -894,7 +894,7 @@ end
 local QF_TEXT = {
     nonpc = { "Хост не нашёл этого торговца рядом с вашим персонажем — разговор не начат. Подойдите ближе и нажмите F снова.",
               "dialogue not started: the host found no such NPC near this player's character" },
-    start = { "Хост не смог начать разговор с торговцем (подробности — в журнале хоста).",
+    start = { "Хост не смог начать разговор с торговцем. Попробуйте ещё раз.",
               "dialogue not started: the host could not start it (see the host's log)" },
     nochar = { "Хост не видит вашего персонажа — разговор не начат.",
                "dialogue not started: the host has no character for this player" },

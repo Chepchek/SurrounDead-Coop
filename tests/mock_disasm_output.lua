@@ -525,8 +525,8 @@ check(calls[1] and calls[1][1] == "consume", "the source is consumed first, its 
 T = T + 1
 handlers.DISASM({ "Buildable_DisassemblyWorkbench_C", "0", "0", "0" }, pc)
 local told = false
-for _, t in ipairs(notes_shown) do if t:find("busy", 1, true) then told = true end end
-check(told, "the second click is told that the station is busy (on its screen)")
+for _, m in ipairs(sent) do if m.kind == "MSG" and m.args[1] == "station_busy" and m.pc == pc then told = true end end
+check(told, "the second click is told that the station is busy (a key: shown in its own language)")
 -- the player pulls item 3 out of the station now
 for i, it in ipairs(IN8[F_ITEMS].items) do if it == its[3] then table.remove(IN8[F_ITEMS].items, i) break end end
 local g8 = 0

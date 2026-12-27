@@ -49,16 +49,19 @@
 --     copy that starts a track late (join, the vehicle came into view) jumps
 --     to the sender's position in it (MediaPlayer.Seek).
 --
---   * since the game update of 2026-12 a track that starts to play shuffles to
---     another one 5 s later (RadioComponent @771-832 -> @15: Delay 5 ->
---     ShuffleRadioSongs, which starts the next track, and so on), on every
---     machine's copy for itself: each seated player's machine took its own
---     shuffle for that player's change and the players kept switching each
---     other's music. In co-op every track that starts on a copy (this player's
---     or one applied here) therefore has that one shuffle find no files:
---     "Found Files" is empty from HOLD_FROM_S after the start until HOLD_S
---     after the track is ready, then it is filled again. The track stays until
---     somebody changes it; Next does nothing on that machine for those ~4 s.
+--   * a track that ends makes the game shuffle to another one (Event_Play... ->
+--     Play -> Bind_EndOfSongReached: OnEndReached -> EndReached_Previous ->
+--     ShuffleRadioSongs; since the game update of 27.12.2026, the one of 24.12
+--     did it 5 s after every start; as of 27.12 the player loops and a looping
+--     MediaPlayer gives no OnEndReached, seen in game: the track just repeats
+--     until the game turns looping off), on every machine's copy for itself: each
+--     would pick its own next track. In co-op the host's copy picks: its new
+--     track goes to every client (host_follow). Everywhere else (a client's
+--     copy; the host's while it plays a stand-in for a track it does not
+--     have) the shuffle finds no files: "Found Files" is empty for the last
+--     END_S of a track, until END_AFTER_S after it. The MediaPlayer loops, so
+--     such a copy starts the same track again until the host's next one
+--     arrives. Next does nothing on that machine for those few seconds.
 --
 -- VRADIO|x|y|z|class|on|paused|volume|speed|position s (-1 = unknown)|track
 --   client -> host: a seated player's change; host -> client: the state.
@@ -84,9 +87,8 @@ local LOCAL_WINS_S = 2    -- client: a host state this soon after our own change
 local PENDING_S = 6       -- s: waiting for an opened track to play (seek, speed, pause after it)
 local SEEK_MIN_S = 3      -- s: a smaller position is not worth a jump
 local FILES_S = 60        -- s: Found Files read again
-local HOLD_S = 7          -- s after a track is ready: the game's shuffle (its Delay 5, in game time) is over
-local HOLD_FROM_S = 3     -- s after it was started: the files go (before that Next works)
-local HOLD_MAX_S = 40     -- s: a track that never gets ready: the files come back anyway
+local END_S = 3           -- s before a track's end: the files go
+local END_AFTER_S = 2     -- s after it: they come back
 local HEAR_CM = 6000      -- PlayerRadio: 10 m + 50 m falloff (the on-screen note only near the vehicle)
 local VOL_MIN, VOL_MAX = 0, 1          -- RadioUI VolumeSlider
 local RATE_MIN, RATE_MAX = 0.5, 3      -- RadioUI SpeedSlider
@@ -105,7 +107,7 @@ end
 --   apply / the last poll, sig = the state applied or sent from here,
 --   local_at = this machine's own change, pend = { song, pos, at, rate,
 --   paused, till } while an opened track has not started, hold = { files,
---   prev, till, cap } while its Found Files are taken away (hold_shuffle) }
+--   prev, out } while its Found Files are taken away (hold_tick) }
 local rad = {}
 -- host: want[vehicle address] = { name, st, at }: the vehicle's radio state
 local want = {}
@@ -247,25 +249,8 @@ local function read(v, prev)
     return st, rc, mp, ms
 end
 
--- A track just started on this copy: the game's shuffle 5 s after it is to
--- find no files, so it starts nothing (and no further shuffle either). The
--- files go only shortly before it (hold_tick): Next works until then. A track
--- started while an earlier one's Delay still runs gets no Delay of its own (the
--- engine keeps one per place in the code): `from` stays the first one's.
-local function hold_shuffle(r, rc)
-    if not rc then return end
-    local t = os.clock()
-    local h = r.hold
-    if not h then
-        h = { from = t + HOLD_FROM_S }
-        r.hold = h
-    end
-    if h.files then h.prev = ue.str(ue.prop(rc, "PreviousSong")) end
-    h.till, h.cap = t + HOLD_S, t + HOLD_MAX_S
-end
-
--- Takes the files away. False: nothing to take (no music), or it failed.
-local function hold_take(h, rc)
+-- Takes the files away. Nil: nothing to take (no music), or it failed.
+local function hold_take(rc)
     local arr = ue.prop(rc, "Found Files")
     local list = {}
     local ok = arr and pcall(function()
@@ -274,17 +259,15 @@ local function hold_take(h, rc)
             if s ~= "" then list[#list + 1] = s end
         end)
     end)
-    if not ok or #list == 0 then return false end
-    if not pcall(function() arr:Empty() end) then return false end
-    h.files, h.prev = list, ue.str(ue.prop(rc, "PreviousSong"))
+    if not ok or #list == 0 then return nil end
+    if not pcall(function() arr:Empty() end) then return nil end
     M.stats.holds = M.stats.holds + 1
-    return true
+    return { files = list, prev = ue.str(ue.prop(rc, "PreviousSong")) }
 end
 
 local function hold_release(r, rc)
     local h = r.hold
     r.hold = nil
-    if not h.files then return end
     local arr = ue.prop(rc, "Found Files")
     local n = arr and num(ue.try(function() return arr:GetArrayNum() end)) or 0
     if arr and n == 0 then
@@ -301,24 +284,48 @@ local function hold_release(r, rc)
     end
 end
 
--- Every tick: the lists whose shuffle is over come back. all: at once.
-local function hold_tick(t, all)
+-- True: this copy plays the last END_S of its track. Nil: it does not play
+-- (paused, still opening, off), or the length is not known.
+local function ending(mp)
+    if ue.try(function() return mp:IsPlaying() end) ~= true then return nil end
+    local dur = seconds(ue.try(function() return mp:GetDuration() end))
+    local pos = seconds(ue.try(function() return mp:GetTime() end))
+    if not (dur and pos) or dur <= 2 * END_S then return nil end
+    local rate = num(ue.try(function() return mp:GetRate() end)) or 1
+    return (dur - pos) / (rate > 0 and rate or 1) <= END_S
+end
+
+-- Host: its copy plays the vehicle's own track, so the game's choice of the
+-- next one counts for everybody.
+local function host_picks(a, r)
+    local w = want[a]
+    return w ~= nil and w.name == r.name and r.last ~= nil
+        and (r.last.song or ""):lower() == (w.st.song or ""):lower()
+end
+
+-- Every tick, each radio known here: the files go before its track ends and
+-- come back after. all: back at once.
+local function hold_tick(t, role, all)
     for a, r in pairs(rad) do
         local h = r.hold
-        if h then
+        if h or (not all and r.last and r.last.on) then
             local v = api.vehicle_by(a, r.name)
             local rc, mp
             if v then rc, mp = parts(v) end
             if not rc then
                 r.hold = nil
-            elseif all or t >= h.cap then
+            elseif all then
                 hold_release(r, rc)
-            elseif not h.files and t >= h.from and not hold_take(h, rc) then
-                r.hold = nil
-            elseif mp and ue.try(function() return mp:IsReady() end) == false then
-                h.till = t + HOLD_S   -- still opening: its Delay has not begun
-            elseif t >= h.till then
-                hold_release(r, rc)
+            else
+                local e = mp and ending(mp)
+                if not h then
+                    if e and not (role == "host" and host_picks(a, r)) then r.hold = hold_take(rc) end
+                elseif e then
+                    h.out = nil
+                elseif e == false or not mp or ue.prop(rc, "TurnedOn?") ~= true then
+                    h.out = h.out or t
+                    if t - h.out >= END_AFTER_S then hold_release(r, rc) end
+                end
             end
         end
     end
@@ -415,7 +422,6 @@ local function apply_state(v, a, st)
             pcall(function() rc:StartRadio() end)
             local named = set_song(rc, track)
             local ok, err = pcall(function() rc:Event_PlayCurrentRadioSong() end)
-            if ok then hold_shuffle(r, rc) end
             if not ok then return nil, "Event_PlayCurrentRadioSong failed: " .. tostring(err) end
             r.pend = { song = track, pos = st.pos, at = t, rate = st.rate, paused = st.paused, till = t + PENDING_S }
             did[#did + 1] = string.format("%s \"%s\"%s (StartRadio + Event_PlayCurrentRadioSong%s)",
@@ -643,10 +649,25 @@ local function host_scan(t)
                     local st = read(v, r.last)
                     if st then
                         r.last = st
-                        hold_shuffle(r, rc)
                         adopt(v, a, st, t, "found playing on the host's copy")
                     end
                 end
+            end
+        end
+    end
+end
+
+-- The track on the host's copy ended and the game took another one: that is the
+-- vehicle's track now. (The vehicle the host sits in: poll saw it already.)
+local function host_follow(t)
+    for a, w in pairs(want) do
+        local r = rad[a]
+        if w.st.on and r and not r.pend and host_picks(a, r) then
+            local v = api.vehicle_by(a, w.name)
+            local st = v and read(v, r.last)
+            if st and st.on and st.song ~= "" and st.song ~= r.last.song then
+                r.last = st
+                adopt(v, a, st, t, "the next track on the host's copy")
             end
         end
     end
@@ -782,7 +803,6 @@ local function poll(t, role)
     if not st then return end
     if not r.last then
         r.last = st
-        if st.on then hold_shuffle(r, (parts(v))) end   -- (playing before this module looked)
         local w = want[a]
         if role == "host" and st.on and (not w or w.name ~= r.name) then
             adopt(v, a, st, t, "the radio of the vehicle the host sits in")
@@ -791,7 +811,6 @@ local function poll(t, role)
     end
     local before = r.last
     r.last = st
-    if st.on and (not before.on or before.song ~= st.song) then hold_shuffle(r, (parts(v))) end
     if sig(st) ~= sig(before) then local_change(v, a, r, st, before, t, role) end
 end
 
@@ -805,12 +824,13 @@ local function tick(role)
     local t = os.clock()
     if role == "host" then
         if #(S.remote_pcs or {}) == 0 then
-            hold_tick(t, true)   -- alone again: the plain game
+            hold_tick(t, "host", true)   -- alone again: the plain game
             return
         end
         pending_tick(t)
-        hold_tick(t)
         poll(t, "host")
+        host_follow(t)
+        hold_tick(t, "host")
         host_seats(t)
         if t - host.scan_at >= SCAN_S then
             host.scan_at = t
@@ -828,8 +848,8 @@ local function tick(role)
             log.info("vehicles: radio: asked the host for the vehicle radios (%s)", ok and "sent" or "NOT sent")
         end
         pending_tick(t)
-        hold_tick(t)
         poll(t, "client")
+        hold_tick(t, "client", not api.host_cap())   -- (a host without vehicle sync sends no next track)
     end
 end
 
@@ -837,7 +857,7 @@ end
 function M.tick(role)
     if not api then return end
     if not on() then
-        pcall(hold_tick, os.clock(), true)
+        pcall(hold_tick, os.clock(), nil, true)
         return
     end
     local ok, err = pcall(tick, role)
@@ -860,7 +880,7 @@ M.on_query = on_query
 
 function M.reset(why)
     -- (no copy is left without its files; a world that goes takes its copies along)
-    if api and not tostring(why):find("^world") then pcall(hold_tick, os.clock(), true) end
+    if api and not tostring(why):find("^world") then pcall(hold_tick, os.clock(), nil, true) end
     rad, want, said, last_seat = {}, {}, {}, nil
     host.refresh_at, host.scan_at, host.seen_seat = -100, -100, {}
     client.asked, client.nocap_logged = false, false

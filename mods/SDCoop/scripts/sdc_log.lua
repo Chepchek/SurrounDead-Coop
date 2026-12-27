@@ -281,38 +281,70 @@ local function class_of(text, kind, key)
     return "game"
 end
 
+-- A notification to its sink, past the join cover and sdc_notice (which
+-- also sends the toasts it held under the cover this way).
+function M.deliver(text, kind, seconds, class)
+    local sink = M.toast_sink
+    if class == "mod" and M.mod_sink then sink = M.mod_sink end
+    if sink then
+        local ok, e = pcall(sink, text, kind or "info", seconds or 6, class)
+        if not ok then emit("[ERROR]", "toast sink: " .. tostring(e)) end
+    end
+end
+
 -- On-screen notification. `kind` is "info" | "ok" | "warn" | "err".
 -- `log_text` is what goes to UE4SS.log (English); defaults to `text`.
 -- `key`: the catalog key (log.say), used to pick the route.
 function M.toast(text, kind, seconds, log_text, key)
+    -- a function: the text in the language set now (the history asks again
+    -- after a change of the language)
+    local make = type(text) == "function" and text or nil
+    if make then
+        local ok, s = pcall(make)
+        text = ok and tostring(s) or tostring(key or "?")
+    end
     emit("[TOAST]", log_text or text)
+    local shown = for_screen(text)
+    local nh = M.notice_hook
+    -- for the history (sdc_notice): how to say it again in another language
+    local said = M.saying
+    M.saying = nil
+    M.again = make or function()
+        if said and said.key == key then return M.tr(key, table.unpack(said.args, 1, said.args.n)) end
+        return for_screen(text)
+    end
     -- the join cover (sdc_ui) takes the join's own messages: its progress and
     -- why a join failed show on it, not as a toast
     local js = M.join_sink
     if key and js then
-        local ok, took = pcall(js, key, for_screen(text), kind or "info")
-        if ok and took then return end
+        local ok, took = pcall(js, key, shown, kind or "info")
+        if ok and took then
+            if nh then pcall(nh, shown, kind, seconds, key, nil, true) end
+            return
+        end
         if not ok then emit("[ERROR]", "join sink: " .. tostring(took)) end
     end
     local class = class_of(text, kind, key)
-    local sink = M.toast_sink
-    if class == "mod" and M.mod_sink then sink = M.mod_sink end
-    if sink then
-        local ok, e = pcall(sink, for_screen(text), kind or "info", seconds or 6, class)
-        if not ok then emit("[ERROR]", "toast sink: " .. tostring(e)) end
+    -- sdc_notice: the history; a major notice stays until acknowledged, one
+    -- that would come under the join cover waits for its end
+    if nh then
+        local ok, took = pcall(nh, shown, kind or "info", seconds or 6, key, class)
+        if ok and took then return end
+        if not ok then emit("[ERROR]", "notice hook: " .. tostring(took)) end
     end
+    M.deliver(shown, kind, seconds, class)
 end
 
 -- Message catalog: key = { English (log), Russian (screen) }.
 M.TEXT = {
     menu_listen       = { "Opening the world for friends: the menu reloads, then load your save (Continue / Load).",
                           "Открываю мир для друзей: меню перезагрузится, затем загрузите сохранение (Continue / Load)." },
-    already_host      = { "The server is already running. Friends join through Steam or by your IP, port 7777 (UDP).",
-                          "Сервер уже запущен. Друзья подключаются через Steam или по вашему IP, порт 7777 (UDP)." },
-    is_client         = { "You are connected to another server. Disconnect first.",
-                          "Вы подключены к чужому серверу. Сначала отключитесь." },
-    single_world      = { "This world was loaded as single player. Save, quit to the main menu (it reopens for friends), then press Continue.",
-                          "Этот мир загружен как одиночный. Сохранитесь и выйдите в главное меню — оно откроется для друзей, затем нажмите Continue." },
+    already_host      = { "Your world is already open. A friend can join through Steam or by your IP.",
+                          "Мир уже открыт. Друг может зайти через Steam или по вашему IP." },
+    is_client         = { "You are in a friend's world. Disconnect first.",
+                          "Вы сейчас в мире друга. Сначала отключитесь." },
+    single_world      = { "Friends can't join this world yet. Save, quit to the main menu and press Continue: the world opens to friends.",
+                          "Друзья пока не могут зайти в этот мир. Сохранитесь, выйдите в главное меню и нажмите Continue: мир откроется для друзей." },
     reopen_saving     = { "Opening your world for friends: saving the game...",
                           "Открываю мир для друзей: сохраняю игру..." },
     reopen_loading    = { "Saved. Your world loads again, open for friends (a few seconds).",
@@ -325,14 +357,14 @@ M.TEXT = {
     reopen_busy       = { "Your world is already being opened for friends...", "Мир уже открывается для друзей..." },
     admin_kicked_you  = { "The host removed you from the world.", "Хост выгнал вас из мира." },
     admin_banned_you  = { "The host banned you from this world.", "Хост забанил вас в этом мире." },
-    admin_kick_done   = { "%s was kicked.", "%s выгнан из мира." },
-    admin_ban_done    = { "%s was banned.", "%s забанен и выгнан из мира." },
-    admin_banned_join = { "%s is banned: not let in.", "%s забанен — в мир не пущен." },
+    admin_kick_done   = { "%s was kicked.", "Игрок %s выгнан из мира." },
+    admin_ban_done    = { "%s was banned.", "Игрок %s забанен и выгнан из мира." },
+    admin_banned_join = { "%s is banned: not let in.", "Игрок %s забанен и не впущен в мир." },
     admin_player_kicked = { "The host kicked %s.", "Хост выгнал игрока %s." },
     admin_cheats_off  = { "The host has switched off the game's cheats and debug menu in this world.",
                           "Хост выключил читы и отладочное меню игры в своём мире." },
     admin_unbanned    = { "The ban list is cleared.", "Список банов очищен." },
-    admin_unbanned_one = { "%s is unbanned.", "%s разбанен." },
+    admin_unbanned_one = { "%s is unbanned.", "Игрок %s разбанен." },
     -- who may join (sdc_admin: join_access, allowed_players, max_players); the host's notices
     access_ask        = { "%s wants to join: %s → World.", "%s хочет войти в мир: %s → «Мир»." },
     access_ask_id     = { "%s says they are a player you know but can't prove it: %s → World.",
@@ -347,15 +379,16 @@ M.TEXT = {
     access_not_listed = { "%s is not on the list: not let in.", "%s нет в списке — не впущен." },
     access_full       = { "The world is full (%d of %d players): %s was not let in.",
                           "Мир заполнен (%d из %d игроков) — %s не впущен." },
-    access_listed     = { "%s was added to the list.", "%s добавлен в список." },
-    access_unlisted   = { "%s was taken off the list.", "%s убран из списка." },
+    access_old        = { "%s was not let in: their mod is %s, yours is %s.", "Игрок %s не впущен: версия мода %s, а у вас %s." },
+    access_listed     = { "%s was added to the list.", "Игрок %s добавлен в список." },
+    access_unlisted   = { "%s was taken off the list.", "Игрок %s убран из списка." },
     access_invited    = { "Steam invite sent: %s (on the allowed list).", "Приглашение через Steam отправлено: %s (в списке допущенных)." },
     world_saved       = { "The world is saved.", "Мир сохранён." },
     world_save_failed = { "Couldn't save the world (details in UE4SS.log).", "Не удалось сохранить мир (подробности в UE4SS.log)." },
     -- the join password (join_access password)
-    access_pw_wrong   = { "%s gave a wrong password: not let in (%d of %d).", "%s ввёл неверный пароль — не впущен (%d из %d)." },
+    access_pw_wrong   = { "%s gave a wrong password: not let in (%d of %d).", "Игрок %s не впущен: неверный пароль (%d из %d)." },
     -- no network address (Steam, a local tunnel): tries are not counted
-    access_pw_none    = { "%s gave no password: not let in.", "%s не ввёл пароль — не впущен." },
+    access_pw_none    = { "%s gave no password: not let in.", "Игрок %s не впущен: пароль не введён." },
     access_pw_locked  = { "%s: too many wrong passwords, can't join for %d min.",
                           "%s: слишком много неверных паролей — вход закрыт на %d мин." },
     access_pw_unset   = { "%s was not let in: no join password is set (Co-op → World).",
@@ -368,11 +401,13 @@ M.TEXT = {
     access_wait_you   = { "The host has to let you in: waiting for an answer (up to 2 minutes).",
                           "Хост должен вас впустить — ждём ответа (до 2 минут)." },
     access_ok_you     = { "The host let you in.", "Хост впустил вас." },
-    access_list_you   = { "This world is invite-only: the host hasn't put you on its list.",
-                          "Этот мир только по приглашению: хост не добавил вас в свой список." },
+    access_list_you   = { "The host lets in only players on their list, and you're not on it.",
+                          "Хост пускает только игроков из своего списка, а вас в нём нет." },
     access_denied_you = { "The host didn't let you in.", "Хост не впустил вас в мир." },
     access_timeout_you = { "The host didn't answer your request to join.", "Хост не ответил на ваш запрос на вход." },
     access_full_you   = { "The host's world is full.", "Мир хоста заполнен." },
+    access_old_you    = { "The host doesn't let in older mod versions: you run %s, the host runs %s.",
+                          "Хост не пускает со старой версией мода: у вас %s, у хоста %s." },
     access_pw_need_you = { "The host requires a password to join.", "Хост требует пароль для входа." },
     access_pw_wrong_you = { "Wrong password.", "Неверный пароль." },
     access_pw_locked_you = { "Too many wrong passwords: try again in %d min.",
@@ -394,35 +429,37 @@ M.TEXT = {
                           "Сначала возродитесь, затем откройте мир для друзей." },
     server_needs_solo = { "A server can only be started from single player.",
                           "Сервер можно запустить только из одиночной игры." },
-    server_starting   = { "Starting a server on %s...", "Запуск сервера на %s..." },
+    server_starting   = { "Starting the map %s...", "Запускаю карту %s..." },
+    station_busy      = { "The bench is busy, wait a second.", "Верстак занят, подождите секунду." },
     already_client    = { "Already connected to a server.", "Уже подключено к серверу." },
     host_cannot_join  = { "You are hosting. Quit to the main menu to join a friend.",
                           "Вы сейчас хост. Чтобы подключиться к другу, выйдите в главное меню." },
     need_ip           = { "Enter the host IP.", "Укажите IP хоста." },
     connecting        = { "Connecting to %s...", "Подключение к %s..." },
     disconnecting     = { "Disconnecting...", "Отключение..." },
-    host_quit_hint    = { "To close the server, quit to the main menu from the game menu; saving works as usual.",
-                          "Чтобы закрыть сервер, выйдите в главное меню через меню игры — сохранение пройдёт как обычно." },
+    host_quit_hint    = { "To leave your open world, quit to the main menu from the game menu. Saving works as usual.",
+                          "Чтобы выйти из открытого мира, вернитесь в главное меню через меню игры. Сохранение пройдёт как обычно." },
     no_connection     = { "No active connection.", "Нет активного подключения." },
     player_connecting = { "A player is connecting...", "Игрок подключается..." },
-    player_joined     = { "%s joined.", "%s подключился." },
-    player_left       = { "%s left.", "%s отключился." },
-    no_local_pawn     = { "No local character.", "Нет локального персонажа." },
-    listen_failed     = { "Could not open the world for friends. See UE4SS.log; try 'New server world'.",
-                          "Не удалось открыть мир для друзей. Подробности в UE4SS.log; попробуйте «Новый мир-сервер»." },
-    server_started    = { "Server started. Friends join through Steam (Join Game) or by your IP, port 7777 (UDP).",
-                          "Сервер запущен. Друзья подключаются через Steam («Присоединиться к игре») или по вашему IP, порт 7777 (UDP)." },
+    player_joined     = { "%s joined.", "Игрок %s зашёл в мир." },
+    player_left       = { "%s left.", "Игрок %s вышел из мира." },
+    no_local_pawn     = { "You have no character in the world yet.", "У вас пока нет персонажа в мире." },
+    listen_failed     = { "Couldn't open the world for friends. Details in UE4SS.log; try “New map without a save”.",
+                          "Не удалось открыть мир для друзей. Подробности в UE4SS.log; попробуйте «Новая карта без сохранения»." },
+    server_started    = { "Your world is open. A friend can join through Steam or by your IP.",
+                          "Мир открыт. Друг может зайти через Steam или по вашему IP." },
     connected         = { "Connected to the server.", "Подключено к серверу." },
     connected_to      = { "Connected to %s.", "Подключено к %s." },
     disconnected      = { "You left the server.", "Вы отключились от сервера." },
     connection_lost   = { "Connection to the host was lost.", "Соединение с хостом потеряно." },
-    host_no_answer    = { "The host did not answer at %s: check the address and the port (the host listens on UDP 7777, its world open for friends).",
-                          "Хост не ответил по адресу %s: проверьте адрес и порт (хост слушает UDP 7777, его мир должен быть открыт для друзей)." },
+    host_no_answer    = { "No answer from the host at %s. Check the IP and that the host opened their world to friends.",
+                          "Хост не ответил по IP %s. Проверьте IP и что хост открыл мир для друзей." },
     host_no_answer_steam = { "The host did not answer through Steam: its world must be open for friends.",
                           "Хост не ответил через Steam: его мир должен быть открыт для друзей." },
     server_closed     = { "Server closed.", "Сервер закрыт." },
     peer_version      = { "%s runs mod version %s, you run %s.", "У %s другая версия мода (%s, у вас %s)." },
     host_version      = { "Mod versions differ: host %s, you %s.", "Версии мода отличаются: у хоста %s, у вас %s." },
+    update_available  = { "SDCoop %s is out, you run %s.", "Вышла новая версия SDCoop: %s. У вас %s." },
     -- versions differ and it is known whose is older (the older one updates)
     ver_you_old_client = { "Your mod is out of date: you run %s, the host runs %s. Time to update SDCoop: github.com/Chepchek/SurrounDead-Coop/releases",
                            "Ваш мод устарел: у вас %s, у хоста %s. Пора обновить SDCoop: github.com/Chepchek/SurrounDead-Coop/releases" },
@@ -432,13 +469,40 @@ M.TEXT = {
                            "Ваш мод устарел: у вас %s, у %s версия %s. Пора обновить SDCoop: github.com/Chepchek/SurrounDead-Coop/releases" },
     ver_peer_old       = { "%s has an old version of the mod: %s, you run %s. Ask them to update SDCoop.",
                            "У %s старая версия мода: %s, у вас %s. Попросите обновить SDCoop." },
+    -- what used to be only a log line: failures the player has to know
+    -- (sdc_notice keeps them on screen until acknowledged)
+    persist_inv_failed_you = { "The host couldn't load your saved items. Tell the host and don't pick anything up: leaving and joining again may bring them back.",
+                               "Хост не смог загрузить ваши сохранённые вещи. Скажите хосту и ничего не подбирайте: выход и повторный вход может их вернуть." },
+    persist_not_saved = { "%s's character is NOT being saved in your world: the game gave that player no lasting id (or two players share one). Their progress will be lost when they leave.",
+                          "Персонаж игрока %s НЕ сохраняется в вашем мире: игра не дала ему постоянный номер (или у двух игроков он одинаковый). Его прогресс пропадёт при выходе." },
+    persist_not_saved_you = { "Your character is NOT being saved in this world: the host can't tell you apart from another player. Start the game through Steam, or ask the host to check its log.",
+                              "Ваш персонаж НЕ сохраняется в этом мире: хост не может отличить вас от другого игрока. Запустите игру через Steam или попросите хоста посмотреть лог." },
+    save_failed = { "The game did NOT save the world. Players' characters were written anyway. Save again by hand.",
+                    "Игра НЕ сохранила мир. Персонажи игроков записаны отдельно. Сохранитесь ещё раз вручную." },
+    autosave_failed = { "The co-op autosave didn't work (the game is paused or the host is dead?). The mod tries again in a minute; save by hand to be sure.",
+                        "Автосохранение совместной игры не сработало (игра на паузе или хост мёртв?). Мод попробует ещё раз через минуту; для надёжности сохранитесь вручную." },
+    save_new_slot = { "The world was saved separately, as %s: the previous save was left from playing at a friend's. Load the new one next time.",
+                      "Мир сохранён отдельно, как %s: прежнее сохранение осталось от игры у друга. В следующий раз загружайте новое." },
+    jc_restore_unsure = { "The host didn't confirm that your items and place were restored. Check your inventory; if things are missing, leave and join again.",
+                          "Хост не подтвердил, что ваши вещи и место восстановлены. Проверьте инвентарь; если чего-то нет, выйдите и зайдите снова." },
+    jc_timeout_load = { "The host's world didn't load in 2 minutes, so the join screen was taken off. If the game doesn't show, disconnect (%s) and try again.",
+                        "Мир хоста не загрузился за 2 минуты, экран подключения убран. Если игра не появилась, отключитесь (%s) и попробуйте снова." },
+    jc_timeout_pawn = { "The host hasn't put your character into the world yet, so the join screen was taken off. If nothing changes in a minute, disconnect (%s) and join again.",
+                        "Хост так и не поставил вашего персонажа в мир, экран подключения убран. Если за минуту ничего не изменится, отключитесь (%s) и зайдите снова." },
+    jc_timeout_items = { "The host hasn't finished restoring your items and place, so the join screen was taken off. Wait a little; if things are missing, disconnect (%s) and join again.",
+                         "Хост не закончил восстанавливать ваши вещи и место, экран подключения убран. Подождите немного; если чего-то нет, отключитесь (%s) и зайдите снова." },
+    no_host_channel = { "The host doesn't answer the mod's messages. It may run the game without SDCoop, or with a very old version: co-op features won't work.",
+                        "Хост не отвечает на сообщения мода. Возможно, у него игра без SDCoop или очень старая версия: функции совместной игры работать не будут." },
+    startup_foreign_ue4ss = { "Another UE4SS mod was found next to SDCoop (%s). It can break SDCoop: see README_SDCoop.txt.",
+                              "Рядом найден другой UE4SS-мод (%s). Он может сломать SDCoop: см. README_SDCoop.txt." },
+    ui_disabled = { "The co-op panel is off for this session: it crashed the game while opening twice. Restart the game; console commands (sdcoop_help) still work.",
+                    "Панель кооператива отключена до перезапуска: она дважды привела к вылету при открытии. Перезапустите игру; команды консоли (sdcoop_help) работают." },
     respawning        = { "Respawning...", "Возрождение..." },
     settings_saved    = { "Settings saved.", "Настройки сохранены." },
     settings_failed   = { "Could not save settings.", "Не удалось сохранить настройки." },
     settings_num_bad  = { "Not a number: %s. The previous value was kept.",
                           "Не число: %s. Оставлено прежнее значение." },
     -- labels of buttons placed into the game's own screens
-    btn_respawn_host   = { "Respawn - Near Host", "Возрождение — рядом с хостом" },
     btn_respawn_random = { "Respawn - Random", "Возрождение — случайно" },
     btn_respawn_point  = { "Respawn - Spawn Point", "Возрождение — точка возрождения" },
 }
@@ -458,7 +522,12 @@ function M.say(key, kind, seconds, ...)
         M.toast(key, kind, seconds, nil, key)
         return
     end
+    -- what this message is made of, for a sink that shows it in its own way
+    -- (the join cover: the two versions of a version refusal)
+    M.said = { key = key, args = table.pack(...) }
+    M.saying = M.said
     M.toast(say_text(key, t, ...), kind, seconds, fmt(t[1], ...), key)
+    M.saying = nil
 end
 
 return M

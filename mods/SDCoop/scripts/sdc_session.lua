@@ -229,10 +229,10 @@ paks.names_text = names_text
 
 local TEXT = {
     -- the host about a joining player / the client about the host (pak mods)
-    peer_paks = { "%s has other pak mods of the game: only theirs - %s; only yours - %s. Inventories and loot may differ.",
-                  "У игрока %s другие pak-моды игры: только у него — %s; только у вас — %s. Инвентари и лут могут расходиться." },
-    host_paks = { "The host has other pak mods of the game: only the host's - %s; only yours - %s. Inventories and loot may differ.",
-                  "У хоста другие pak-моды игры: только у хоста — %s; только у вас — %s. Инвентари и лут могут расходиться." },
+    peer_paks = { "%s has different game mods (.pak). Only theirs: %s. Only yours: %s. Items and loot may differ.",
+                  "У игрока %s другие моды на саму игру (.pak). Только у этого игрока: %s. Только у вас: %s. Вещи и добыча могут не совпадать." },
+    host_paks = { "The host has different game mods (.pak). Only the host's: %s. Only yours: %s. Items and loot may differ.",
+                  "У хоста другие моды на саму игру (.pak). Только у хоста: %s. Только у вас: %s. Вещи и добыча могут не совпадать." },
     paks_none = { "none", "нет" },
     paks_more = { "and %d more", "и ещё %d" },
     -- the client: the host went to its main menu (HOSTMENU); the join cover shows it
@@ -554,7 +554,7 @@ function M.join(ip, port, is_auto)
     -- joining it only reloads this game's own menu.
     local low = ip:lower()
     if not is_auto and (low == "127.0.0.1" or low == "localhost") and steam.own_id() then
-        log.toast("127.0.0.1 — это ваш собственный компьютер. Впишите IP хоста или подключитесь к другу на вкладке Steam.",
+        log.toast("127.0.0.1 — это ваш собственный компьютер. Впишите IP хоста или подключитесь к другу через Steam на вкладке «Играть вместе».",
             "warn", 10, "join: refused 127.0.0.1 while running through Steam")
         return
     end
@@ -1286,6 +1286,7 @@ local function client_tick_body(now)
         net.send_to_host("HI", M.VERSION, cfg.player_name(), paks.mine())
         if cs.hello_attempts == 12 then
             log.warn("client: host never acknowledged HI (client->host channel not working)")
+            log.say("no_host_channel", "warn", 12)
         end
     end
 

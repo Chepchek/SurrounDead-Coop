@@ -1,24 +1,47 @@
--- SDCoop: the co-op panel and on-screen notifications, built from plain UMG
--- classes at runtime (no Blueprint assets needed).
+-- SDCoop: everything the mod draws itself, built from plain UMG classes at
+-- runtime (no Blueprint assets needed): the co-op panel, the important
+-- notices, the join cover with the version warning, the players table.
 --
 -- Widget tree:
 --   UserWidget (outer = GameInstance, survives level changes)
 --     CanvasPanel  (self-hit-test-invisible: never blocks the game)
---       Border "toast"  - top centre, notifications
---       Overlay "panel" - right column, 82% of the screen height (anchored
---                         9%..91%, so DPI scaling and resolution never clip
---                         it); the panel inside is as tall as its content and
---                         at most that column:
---         Border (night)
---           header: title (the game's menu font) + version
---           status: coloured dot + one sentence + one dim line
---           tabs:   Steam / По IP / Персонаж / Мир / Настройки (amber bar = active)
---           ScrollBox: the active tab's page (collapsible sections)
---           footer: Сохранить / Закрыть (always visible)
+--       Border "join cover" - full screen while this game joins a friend: an
+--                             opaque dark screen with one band across it
+--       Border "gate"       - the version warning: the same band, on the
+--                             cover or over a shaded game
+--       VerticalBox "notices" - top centre, under the compass: important
+--                             cards, a compact line for the ones not yet
+--                             acknowledged, waits; ordinary messages only
+--                             where the game's own notifications are not
+--                             there (main menu, panel open)
+--       Overlay "panel" - a sheet across the top edge, as tall as its
+--                         content and at most 65% of the screen (the health
+--                         bars and the hotbar stay in sight; the page
+--                         scrolls inside):
+--         Border (sheet)
+--           strip:  the tabs (Играть вместе / Персонаж / Мир / Настройки),
+--                   at its right end the state and who is in the world
+--           attention: the newest important notice until "Got it"
+--           ScrollBox: the active tab's page, in columns
+--           footer: what was saved / the mod, its author, its page /
+--                   report a bug / Close
+--       Border "players table" - top right
 --
--- Text comes from sdc_i18n (Russian / English); every text is registered with
--- the function that makes it, so a language change relabels the panel in
--- place. Collapsed sections build their body the first time they open.
+-- One visual language (C below): graphite surfaces, off-white text, one
+-- off-white button for the thing to do next (dark text on it); colour only
+-- for state: green = in the game, amber = not yet / not answering, coral =
+-- what went wrong or needs reading. Corners are rounded by the engine's
+-- RoundedBox brush (no textures).
+--
+-- Every setting in the panel is applied and saved when it is changed (there
+-- is no Save button): a switch at its click, a field once it has stayed the
+-- same for a second (read at 4 Hz while its tab shows), and once more when
+-- the tab or the panel goes.
+--
+-- Text comes from sdc_i18n and sdc_uitext (Russian / English); every text is
+-- registered with the function that makes it, so a language change relabels
+-- the panel in place. Folded parts build their body the first time they
+-- open.
 --
 -- UE4SS cannot bind Lua functions to UMG delegates, so button clicks are
 -- detected by polling UButton::IsPressed every frame while the panel is open
@@ -31,17 +54,19 @@ local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local session = require("sdc_session")
 local i18n = require("sdc_i18n")
+local notice = require("sdc_notice")
+local uitext = require("sdc_uitext")
 local T = i18n.T
 
 local UI = {
     VERSION = "?",
     widget = nil, tree = nil, canvas = nil, panel = nil,
-    toast_box = nil, toast_text = nil, status_title = nil, status_body = nil,
-    inputs = {}, checks = {}, buttons = {}, active = {}, active_dirty = true,
-    ltexts = {}, gtexts = {}, sections = {}, pages = {}, check_state = {},
+    status_title = nil, status_body = nil,
+    inputs = {}, checks = {}, fields = {}, buttons = {}, active = {}, active_dirty = true,
+    ltexts = {}, gtexts = {}, sections = {}, pages = {},
     tab = nil,
     open = false, shown = nil, input_mode_changed = false,
-    toasts = {}, toasts_dirty = false,
+    toasts = {},
     build_failures = 0, builds = 0, last_map = nil,
     -- widgets collapsed by show(w, false) (weak keys: the wrappers this
     -- module holds); a button gated by one of them is not polled
@@ -49,21 +74,23 @@ local UI = {
 }
 
 local VIS_VISIBLE, VIS_COLLAPSED, VIS_HIDDEN, VIS_HIT_TEST_INVISIBLE, VIS_SELF_HIT_TEST_INVISIBLE = 0, 1, 2, 3, 4
-local HALIGN_FILL = 0
+local HALIGN_FILL, HALIGN_LEFT, HALIGN_CENTER, HALIGN_RIGHT = 0, 1, 2, 3
 local VALIGN_FILL, VALIGN_TOP, VALIGN_CENTER = 0, 1, 2
 local SIZE_FILL = 1
 local JUSTIFY_CENTER = 1
 
-local PANEL_W = 480        -- Slate units (DPI-scaled like the game's own UI): five tabs fit
-local PAD = 18             -- panel side padding
-local TABS = { "steam", "ip", "char", "world", "settings" }
--- Section chevron: "›" (the engine font has no ▸ / ▾), turned 90° when open.
+-- Slate units (DPI-scaled like the game's own UI: 1920 across at 16:9).
+local PAD = 44             -- the sheet's side padding
+local GAP = 44             -- between the columns of a page
+local SHEET_MAX = 0.65     -- the sheet's share of the screen height at most
+local TABS = { "play", "char", "world", "settings" }
+-- Names the tabs had before (ui_test.txt, a notice's action, old habits):
+-- Steam and IP are parts of «Играть вместе», the History a group of the settings.
+local TAB_ALIAS = { steam = "play", ip = "play", log = "settings" }
+-- Fold chevron: "›" (the engine font has no ▸ / ▾), turned 90° when open.
 local CHEVRON = "›"
--- Checkbox labels wrap at a fixed width (Slate units): a CheckBox gives its
--- content its desired width, so wrapping at the arranged width is unstable.
-local CHECK_WRAP = { main = 392, group = 370 }
 
--- Colour tokens (sRGB hex from the spec; Slate colours are linear).
+-- Colour tokens (sRGB hex; Slate colours are linear).
 local function srgb(hex, a)
     local function ch(i)
         local c = tonumber(hex:sub(i, i + 1), 16) / 255
@@ -73,32 +100,48 @@ local function srgb(hex, a)
 end
 
 local C = {
-    night       = srgb("0F1517", 0.94),   -- panel background
-    cover       = srgb("0A0F11"),         -- the join cover (opaque: nothing of the world shows through)
-    surface     = srgb("182022"),         -- inputs
-    btn         = srgb("222C2F"),         -- secondary buttons
-    btn_hover   = srgb("2E3B3F"),
-    ghost_hover = srgb("1C2527"),         -- tabs, section headers
-    line        = srgb("263033"),         -- dividers
-    bone        = srgb("E4E6E0"),         -- text, titles
-    dim         = srgb("8C968F"),         -- captions, help, version
-    amber       = srgb("DB751A"),         -- primary buttons, active tab
-    amber_hover = srgb("F08C2E"),
-    ok          = srgb("7DC46A"),
-    warn        = srgb("E5BF57"),
-    err         = srgb("DD5E4C"),
+    sheet       = srgb("1E2023"),         -- the panel (opaque: the world and the game's notices do not show through its text)
+    card        = srgb("1E2023"),         -- the same, opaque: bands, notices over the game
+    strip       = srgb("16181A"),         -- the tab strip
+    cover       = srgb("101113"),         -- the join cover (opaque: nothing of the world shows through)
+    shade       = srgb("050A0C", 0.62),   -- behind the version warning when there is no cover
+    hud         = srgb("101113", 0.82),   -- the players table over the game
+    well        = srgb("101113"),         -- sunk: fields, the track of a choice or a switch
+    raise       = srgb("34373C"),         -- raised: quiet buttons, plus / minus
+    raise_hover = srgb("42464C"),
+    ghost_hover = srgb("2A2D31"),         -- tabs, links, list rows under the cursor
+    sel         = srgb("565B63"),         -- the chosen one of several, a switch that is on
+    line        = srgb("34373C"),         -- dividers, a step not reached
+    text        = srgb("EDEBE5"),
+    cap         = srgb("B0B3B8"),         -- captions, help
+    off         = srgb("868A91"),         -- a dot with nothing to say, a switch's knob when off
+    mint        = srgb("EDE9DF"),         -- the one main button, the chosen tab's line, the step going on
+    ink         = srgb("101113"),         -- text on the main button
+    green       = srgb("58C777"),         -- in the game
+    amber       = srgb("E2B45A"),         -- not yet
+    orange      = srgb("E08A4A"),         -- a player who does not answer (between "not yet" and "went wrong")
+    coral       = srgb("E5705E"),         -- what went wrong, what has to be read
     clear       = { R = 0, G = 0, B = 0, A = 0 },
     white       = { R = 1, G = 1, B = 1, A = 1 },
 }
-local TOAST_COLOR = { info = C.bone, ok = C.ok, warn = C.warn, err = C.err }
+C.warn = C.amber
+-- A notice's dot by its kind.
+local KIND = { info = C.cap, ok = C.green, warn = C.amber, err = C.coral }
 
 local COL = {
-    primary   = { base = C.amber, hover = C.amber_hover },
-    secondary = { base = C.btn, hover = C.btn_hover },
-    ghost     = { base = C.clear, hover = C.ghost_hover },
+    primary   = { base = C.mint, hover = C.white, text = C.ink },
+    secondary = { base = C.raise, hover = C.raise_hover, text = C.text },
+    ghost     = { base = C.clear, hover = C.ghost_hover, text = C.text },
+    seg       = { base = C.clear, hover = C.ghost_hover, text = C.cap },
+    seg_on    = { base = C.sel, hover = C.sel, text = C.text },
+    bare      = { base = C.clear, hover = C.clear, text = C.text },
 }
-
--- Build context: the tab and the collapsible section new buttons belong to
+-- The colours a chosen / not chosen button of each kind has (set_chosen).
+local PAIR = {
+    button = { on = COL.primary, off = COL.secondary },
+    seg    = { on = COL.seg_on, off = COL.seg },
+}
+-- Build context: the tab and the foldable section new buttons belong to
 -- (a button is polled only while both are shown).
 local CTX = { tab = nil, sec = nil }
 
@@ -163,8 +206,8 @@ local function text(s, size, color, opts)
     opts = opts or {}
     local t = new("TextBlock")
     pcall(function() t:SetText(FText(s or "")) end)
-    set_font(t, size or 14, opts.bold)
-    set_color(t, color or C.bone)
+    set_font(t, size or 15, opts.bold)
+    set_color(t, color or C.text)
     if opts.wrap then
         pcall(function() t.AutoWrapText = true end)
         pcall(function() t:SetAutoWrapText(true) end)
@@ -206,7 +249,7 @@ end
 local function hadd(hb, w, fill, left, valign)
     local slot = hb:AddChildToHorizontalBox(w)
     pcall(function() slot:SetVerticalAlignment(valign or VALIGN_CENTER) end)
-    if fill then pcall(function() slot:SetSize({ Value = 1.0, SizeRule = SIZE_FILL }) end) end
+    if fill then pcall(function() slot:SetSize({ Value = type(fill) == "number" and fill or 1.0, SizeRule = SIZE_FILL }) end) end
     if left then pcall(function() slot:SetPadding(margin(left, 0, 0, 0)) end) end
     return slot
 end
@@ -219,9 +262,29 @@ local function sized(w, width, height)
     return sb
 end
 
--- A filled box around `content`.
-local function box(content, color, l, t, r, b)
+-- Rounded corners for a Border: the engine's RoundedBox brush (as the chat's
+-- plates and the dots; no texture). radius: Slate units, or "pill" (half the
+-- height). Set before the colour, which is what makes the brush be drawn
+-- again. Where the engine refuses, the box stays square.
+local function round(bd, radius)
+    pcall(function()
+        local br = bd.Background
+        br.DrawAs = 4                             -- ESlateBrushDrawType::RoundedBox
+        if radius == "pill" then
+            br.OutlineSettings.RoundingType = 1   -- HalfHeightRadius
+        else
+            br.OutlineSettings.RoundingType = 0   -- FixedRadius
+            local r = br.OutlineSettings.CornerRadii
+            r.X, r.Y, r.Z, r.W = radius, radius, radius, radius
+        end
+    end)
+    return bd
+end
+
+-- A filled box around `content`; `radius`: rounded corners.
+local function box(content, color, l, t, r, b, radius)
     local bd = new("Border")
+    if radius then round(bd, radius) end
     pcall(function() bd:SetBrushColor(color) end)
     pcall(function() bd:SetPadding(margin(l, t, r, b)) end)
     if content then bd:SetContent(content) end
@@ -232,11 +295,19 @@ local function line()
     return sized(box(nil, C.line), nil, 1)
 end
 
+-- A small round dot (status, player rows, notices).
+local function dot(color, size)
+    local d = box(nil, color or C.off, 0, 0, 0, 0, "pill")
+    return d, sized(d, size or 10, size or 10)
+end
+
 -- A clickable area: Border (its colour is the look) > Button (invisible,
 -- not focusable: a click must not take keyboard focus from the game's menu)
--- > content. Returns the border and the polled record.
-local function clickable(content, colors, handler, label)
+-- > content. Returns the border and the polled record. radius: the border's
+-- corners (8; false = square).
+local function clickable(content, colors, handler, label, radius)
     local bg = new("Border")
+    if radius ~= false then round(bg, radius or 8) end
     pcall(function() bg:SetBrushColor(colors.base) end)
     pcall(function() bg:SetPadding(margin()) end)
     local b = new("Button")
@@ -263,42 +334,150 @@ local function gate(rec, ...)
     UI.active_dirty = true
 end
 
+-- A record polled by its owner's own loop (the join cover, the version
+-- warning: the panel's loop runs only while the panel is open).
+local function unpolled(rec)
+    for n = #UI.buttons, 1, -1 do
+        if UI.buttons[n] == rec then table.remove(UI.buttons, n) break end
+    end
+    return rec
+end
+
+local function tip(w, f)
+    pcall(function() w:SetToolTipText(FText(f())) end)
+    bind(w, f, "tip")
+end
+
 -- A full-width button with a label that wraps instead of overflowing.
--- kind: "primary" (amber) | nil (secondary). Returns the border, the polled
--- record and the label.
+-- kind: "primary" (the one main button: off-white, dark text) | nil (quiet).
+-- Returns the border, the polled record and the label.
 local function button(key, kind, handler, min_h)
-    local t = ltext(key, 15, C.bone, { bold = true, wrap = true, justify = JUSTIFY_CENTER })
+    local colors = kind == "primary" and COL.primary or COL.secondary
+    local t = ltext(key, 15, colors.text, { bold = true, wrap = true, justify = JUSTIFY_CENTER })
     game_font(t, 15)
     local sb = new("SizeBox")
-    pcall(function() sb:SetMinDesiredHeight(min_h or 38) end)
+    pcall(function() sb:SetMinDesiredHeight(min_h or 42) end)
     local ss = sb:SetContent(t)
     pcall(function() ss:SetVerticalAlignment(VALIGN_CENTER) end)
     pcall(function() ss:SetHorizontalAlignment(HALIGN_FILL) end)
-    pcall(function() ss:SetPadding(margin(10, 4, 10, 4)) end)
-    local bg, rec = clickable(sb, kind == "primary" and COL.primary or COL.secondary, handler,
-        type(key) == "string" and key or "button")
+    pcall(function() ss:SetPadding(margin(14, 4, 14, 4)) end)
+    local bg, rec = clickable(sb, colors, handler, type(key) == "string" and key or "button")
+    rec.text, rec.pair = t, PAIR.button
     return bg, rec, t
+end
+
+-- A button that is the chosen one of several: a segment of a choice (the
+-- language, who can join), or a button that becomes the main one (the
+-- version warning).
+local function set_chosen(rec, on)
+    local pair = rec.pair or PAIR.button
+    local colors = on and pair.on or pair.off
+    if rec.colors == colors then return end
+    rec.colors, rec.hovered = colors, false
+    if ue.valid(rec.bg) then pcall(function() rec.bg:SetBrushColor(colors.base) end) end
+    if ue.valid(rec.text) then set_color(rec.text, colors.text) end
 end
 
 -- A small button for a row of a list: as wide as its label, one line (an
 -- auto-sized slot gives a wrapping text an unstable width).
-local function small_button(key, handler, min_h)
-    local t = ltext(key, 13, C.bone, { bold = true, justify = JUSTIFY_CENTER })
+local function small_button(key, handler, min_h, kind)
+    local colors = kind == "primary" and COL.primary or COL.secondary
+    local t = ltext(key, 13, colors.text, { bold = true, justify = JUSTIFY_CENTER })
     game_font(t, 13)
     local sb = new("SizeBox")
-    pcall(function() sb:SetMinDesiredHeight(min_h or 28) end)
+    pcall(function() sb:SetMinDesiredHeight(min_h or 32) end)
     local ss = sb:SetContent(t)
     pcall(function() ss:SetVerticalAlignment(VALIGN_CENTER) end)
-    pcall(function() ss:SetPadding(margin(2, 1, 2, 1)) end)
-    return clickable(sb, COL.secondary, handler, type(key) == "string" and key or "button")
+    pcall(function() ss:SetPadding(margin(12, 1, 12, 1)) end)
+    local bg, rec = clickable(sb, colors, handler, type(key) == "string" and key or "button")
+    rec.text, rec.pair = t, PAIR.button
+    return bg, rec
+end
+
+-- A link: underlined by a line of its own colour, no plate until hovered.
+local function link(key, handler, label, size, color)
+    local t = ltext(key, size or 13, color or C.text, { bold = true })
+    local col = new("VerticalBox")
+    vadd(col, t, 0, 1)
+    vadd(col, sized(box(nil, color or C.cap), nil, 1), 0, 0)
+    local sb = new("SizeBox")
+    pcall(function() sb:SetMinDesiredHeight(30) end)
+    local ss = sb:SetContent(col)
+    pcall(function() ss:SetVerticalAlignment(VALIGN_CENTER) end)
+    pcall(function() ss:SetPadding(margin(4, 0, 4, 0)) end)
+    local bg, rec = clickable(sb, COL.ghost, handler, label or (type(key) == "string" and key or "link"), 6)
+    rec.text = t
+    return bg, rec
+end
+
+-- One choice of several: a sunk track with the options in it, the chosen
+-- one raised. Returns the track, the records by value. `vertical`: the
+-- options under each other; `per_row`: that many in a row (the rest wrap).
+-- options: { value, label key }...; pick(value) on a click.
+local function segments(options, pick, opts)
+    opts = opts or {}
+    local recs = {}
+    local outer = new("VerticalBox")
+    local per_row = opts.vertical and 1 or (opts.per_row or #options)
+    local row
+    for i, o in ipairs(options) do
+        if (i - 1) % per_row == 0 then
+            row = new("HorizontalBox")
+            vadd(outer, row, i > 1 and 3 or 0, 0)
+        end
+        local t = ltext(o[2], 14, COL.seg.text, { bold = true, justify = JUSTIFY_CENTER })
+        game_font(t, 14)
+        local sb = new("SizeBox")
+        pcall(function() sb:SetMinDesiredHeight(opts.height or 34) end)
+        local ss = sb:SetContent(t)
+        pcall(function() ss:SetVerticalAlignment(VALIGN_CENTER) end)
+        pcall(function() ss:SetHorizontalAlignment(HALIGN_FILL) end)
+        pcall(function() ss:SetPadding(margin(8, 2, 8, 2)) end)
+        local bg, rec = clickable(sb, COL.seg, function() pick(o[1]) end, o[2], 6)
+        rec.text, rec.pair = t, PAIR.seg
+        if opts.tip then tip(rec.w, opts.tip) end
+        hadd(row, bg, true, (i - 1) % per_row > 0 and 3 or nil, VALIGN_FILL)
+        recs[o[1]] = rec
+    end
+    return box(outer, C.well, 4, 4, 4, 4, 9), recs
 end
 
 local function caption(key)
-    return ltext(key, 12, C.dim, { wrap = true })
+    return ltext(key, 14, C.cap, { wrap = true })
 end
 
+-- A column's heading (the game's menu font).
 local function heading(key)
-    return ltext(key, 15, C.bone, { bold = true })
+    local t = ltext(key, 19, C.text, { bold = true, wrap = true })
+    game_font(t, 19)
+    return t
+end
+
+-- A smaller heading inside a column.
+local function subhead(key)
+    return ltext(key, 15, C.text, { bold = true, wrap = true })
+end
+
+-- A small label: who a setting is for, when it starts to work.
+local function tag(key, color)
+    return ltext(key, 14, color or C.cap)
+end
+
+-- Columns of a page: a HorizontalBox of VerticalBoxes with GAP between
+-- them. weights: the share of each (1 = equal) or a fixed width ({ w = n }).
+local function columns(weights)
+    local hb = new("HorizontalBox")
+    local cols = {}
+    for i, wt in ipairs(weights) do
+        local col = new("VerticalBox")
+        cols[i] = col
+        if type(wt) == "table" then
+            hadd(hb, sized(col, wt.w, nil), false, i > 1 and GAP or nil, VALIGN_TOP)
+        else
+            hadd(hb, col, wt, i > 1 and GAP or nil, VALIGN_TOP)
+        end
+    end
+    return hb, cols
 end
 
 local function input_box(value, hint_f)
@@ -309,47 +488,136 @@ local function input_box(value, hint_f)
         bind(e, hint_f, "hint")
     end
     pcall(function() e.WidgetStyle.TextStyle.Font.Size = 15 end)
-    -- the default style is light text on a light box: make it dark / readable
-    pcall(function() e.WidgetStyle.BackgroundColor = { SpecifiedColor = C.surface, ColorUseRule = 0 } end)
-    pcall(function() e.WidgetStyle.ForegroundColor = { SpecifiedColor = C.bone, ColorUseRule = 0 } end)
+    -- the default style is light text on a light box: a sunk dark field
+    pcall(function() e.WidgetStyle.BackgroundColor = { SpecifiedColor = C.well, ColorUseRule = 0 } end)
+    pcall(function() e.WidgetStyle.ForegroundColor = { SpecifiedColor = C.text, ColorUseRule = 0 } end)
     pcall(function() e.WidgetStyle.FocusedForegroundColor = { SpecifiedColor = C.white, ColorUseRule = 0 } end)
-    pcall(function() e.WidgetStyle.Padding = { Left = 10, Top = 7, Right = 10, Bottom = 7 } end)
-    pcall(function() e:SetForegroundColor(C.bone) end)
+    pcall(function() e.WidgetStyle.Padding = { Left = 12, Top = 9, Right = 12, Bottom = 9 } end)
+    pcall(function() e:SetForegroundColor(C.text) end)
     return e
 end
-
--- An input bound to a config key.
+-- An input bound to a config key (a field: applied when it changes).
 local function input(key, hint_key)
     local e = input_box(tostring(cfg.get(key) or ""), hint_key and lfn(hint_key) or nil)
     UI.inputs[key] = e
+    UI.fields[key] = { kind = "input", w = e, shown = tostring(cfg.get(key) or ""), tab = CTX.tab, sec = CTX.sec }
     return e
 end
 
 -- ---------------------------------------------------------------------------
--- Settings <-> widgets
+-- Settings <-> widgets. There is no Save button: a box or a field of the
+-- shown tab is read at 4 Hz (UMG tells Lua nothing), a change goes to the
+-- config and to disk at once. A field being typed in is taken once it has
+-- stayed the same for a second, or when its tab or the panel goes.
 -- ---------------------------------------------------------------------------
 
-local function check_value(list)
-    for _, cb in ipairs(list) do
-        if ue.valid(cb) then
-            local ok, v = pcall(function() return cb:IsChecked() end)
-            if ok then return v == true end
-        end
+local INPUT_SETTLE_TICKS = 4   -- 4 Hz: one second
+
+local function sec_open(sec)
+    while sec do
+        if not sec.open then return false end
+        sec = sec.parent
     end
+    return true
+end
+
+local function field_value(f)
+    if not ue.valid(f.w) then return nil end
+    -- a switch keeps its own state (set by its click); only a real answer
+    -- counts: a widget that is going must never untick a setting
+    if f.kind == "check" then
+        if type(f.sw.on) == "boolean" then return f.sw.on end
+        return nil
+    end
+    local ok, v = pcall(function() return f.w:GetText() end)
+    -- no text read (a widget that is going): unknown, never "the field is empty"
+    if ok and v ~= nil then return ue.str(v) end
     return nil
 end
 
-local function read_widgets()
-    local bad = {}
-    for key, e in pairs(UI.inputs) do
-        if ue.valid(e) then
-            local ok, v = pcall(function() return e:GetText() end)
-            if ok then
-                local s = ue.str(v)
-                if cfg.set(key, s) == false then bad[#bad + 1] = i18n.label(key) end
-                -- a number box shows the number kept ("30 %" -> 30; no number in it: the value it had)
-                local now = tostring(cfg.get(key))
-                if cfg.kind and cfg.kind(key) == "int" and s ~= now then pcall(function() e:SetText(FText(now)) end) end
+local function field_show(f, v)
+    f.shown, f.wait = v, nil
+    if not ue.valid(f.w) then return end
+    if f.kind == "check" then
+        f.sw.on = v == true
+        UI.paint_switch(f.sw)
+    else
+        pcall(function() f.w:SetText(FText(tostring(v))) end)
+    end
+end
+
+-- What the footer says about the last save: "saved" | "restart" | "failed".
+local function set_save_state(state)
+    if state == UI.save_state then return end
+    UI.save_state = state
+    if not ue.valid(UI.save_note) then return end
+    local key = state == "failed" and "ft_failed" or (state == "restart" and "ft_restart"
+        or (state == "saved" and "ft_saved" or "ft_hint"))
+    pcall(function() UI.save_note:SetText(FText(T(key))) end)
+    set_color(UI.save_note, state == "failed" and C.coral or C.cap)
+end
+
+-- A switch: a pill track with a knob, left = off, right = on.
+function UI.paint_switch(sw)
+    if not ue.valid(sw.track) then return end
+    pcall(function() sw.track:SetBrushColor(sw.on and C.cap or C.raise) end)
+    -- on the slot too: a switch not drawn yet (a group never opened) takes its
+    -- alignment from there, and the slot's own is "fill" (the knob stretched)
+    local al = sw.on and HALIGN_RIGHT or HALIGN_LEFT
+    pcall(function() sw.track:SetHorizontalAlignment(al) end)
+    pcall(function() sw.seat.Slot:SetHorizontalAlignment(al) end)
+    pcall(function() sw.knob:SetBrushColor(sw.on and C.ink or C.off) end)
+end
+
+-- A setting was changed in the panel (already in the config).
+local function on_changed(key, v, f)
+    log.info("ui: setting %s = %s", key, log.ascii(tostring(v)))
+    if f.when == "restart" then UI.restart_pending = true end
+    if f.rule then UI.on_world_check(key, v) end
+    if key == "players_hud" then
+        UI.hud_sig = nil
+        pcall(UI.update_players_hud)
+    end
+end
+
+-- Reads the fields of the shown tab (`final`: every field, and what is
+-- being typed is taken now) and saves what changed. Returns true when
+-- nothing is left unsaved.
+local function apply_fields(final)
+    local dirty, bad = false, {}
+    for key, f in pairs(UI.fields) do
+        if final or (f.tab == UI.tab and sec_open(f.sec)) then
+            local v = field_value(f)
+            if v ~= nil and f.kind == "check" then
+                if v ~= f.shown then
+                    f.shown = v
+                    cfg.set(key, v)
+                    dirty = true
+                    on_changed(key, v, f)
+                end
+            elseif v ~= nil then
+                if v ~= f.shown then
+                    f.shown, f.wait = v, INPUT_SETTLE_TICKS
+                end
+                if f.wait then
+                    f.wait = f.wait - 1
+                    if final or f.wait <= 0 then
+                        local before = tostring(cfg.get(key) or "")
+                        if cfg.set(key, v) == false then bad[#bad + 1] = uitext.label(key) end
+                        local now = tostring(cfg.get(key) or "")
+                        -- a number box shows the number kept ("30 %" -> 30;
+                        -- no number in it: the value it had)
+                        if cfg.kind and cfg.kind(key) == "int" and v ~= now then
+                            field_show(f, now)
+                        else
+                            f.wait = nil
+                        end
+                        if now ~= before then
+                            dirty = true
+                            on_changed(key, now, f)
+                        end
+                    end
+                end
             end
         end
     end
@@ -357,16 +625,88 @@ local function read_widgets()
         table.sort(bad)
         log.say("settings_num_bad", "warn", 8, table.concat(bad, ", "))
     end
-    for key, list in pairs(UI.checks) do
-        local v = check_value(list)
-        if v ~= nil then cfg.set(key, v) end
+    if dirty or UI.unsaved then
+        local ok = cfg.save()
+        UI.unsaved = not ok
+        if not ok and UI.save_state ~= "failed" then log.say("settings_failed", "err") end
+        set_save_state(ok and (UI.restart_pending and "restart" or "saved") or "failed")
     end
+    return not UI.unsaved
+end
+UI.apply_fields = apply_fields
+
+-- A switch bound to a config key (a field: applied and saved at its click).
+-- UI.checks[key] answers IsChecked / SetIsChecked as a check box would (the
+-- test hooks and the tests set a switch through it; the next tick takes it).
+local function switch(key, extra)
+    local sw = { on = cfg.get(key) == true }
+    sw.knob = box(nil, C.off, 0, 0, 0, 0, "pill")
+    sw.seat = sized(sw.knob, 18, 18)
+    sw.track = box(sw.seat, C.raise, 3, 3, 3, 3, "pill")
+    pcall(function() sw.track:SetVerticalAlignment(VALIGN_CENTER) end)
+    pcall(function() sw.seat.Slot:SetVerticalAlignment(VALIGN_CENTER) end)
+    local f = { kind = "check", w = sw.track, sw = sw, shown = sw.on, tab = CTX.tab, sec = CTX.sec }
+    for k, v in pairs(extra or {}) do f[k] = v end
+    local bg, rec = clickable(sized(sw.track, 46, 24), COL.bare, function()
+        sw.on = not sw.on
+        UI.paint_switch(sw)
+        pcall(apply_fields)
+    end, "switch " .. key, "pill")
+    UI.paint_switch(sw)
+    UI.fields[key] = f
+    UI.checks[key] = {
+        w = rec.w,   -- the button: its tooltip
+        IsChecked = function() return sw.on end,
+        SetIsChecked = function(_, v)
+            sw.on = v == true
+            UI.paint_switch(sw)
+        end,
+    }
+    return bg, rec
+end
+
+-- Minus / plus on a number field: one step (bigger for big numbers), taken
+-- at once; the config keeps the number within its limits.
+function UI.step_field(key, dir)
+    local f = UI.fields[key]
+    if not f then return end
+    local cur = tonumber(field_value(f)) or tonumber(cfg.get(key)) or 0
+    local step = cur >= 100 and 10 or (cur >= 30 and 5 or 1)
+    local v = tostring(math.max(0, math.floor(cur + dir * step)))
+    pcall(function() f.w:SetText(FText(v)) end)
+    f.shown, f.wait = v, 1
+    pcall(apply_fields)
+end
+
+-- A number: minus, the field (it can be typed in too), plus.
+local function stepper(key)
+    -- Minus / plus drawn from bars (no glyph the font may lack).
+    local function glyph(plus)
+        local ov = new("Overlay")
+        local function bar(w, h)
+            local s = ov:AddChildToOverlay(sized(box(nil, C.text), w, h))
+            pcall(function() s:SetHorizontalAlignment(HALIGN_CENTER) end)
+            pcall(function() s:SetVerticalAlignment(VALIGN_CENTER) end)
+        end
+        bar(12, 2)
+        if plus then bar(2, 12) end
+        return sized(ov, 34, 34)
+    end
+    local hb = new("HorizontalBox")
+    local e = input(key)
+    pcall(function() e:SetJustification(JUSTIFY_CENTER) end)
+    local mb, mrec = clickable(glyph(false), COL.secondary, function() UI.step_field(key, -1) end, "minus " .. key)
+    local pb, prec = clickable(glyph(true), COL.secondary, function() UI.step_field(key, 1) end, "plus " .. key)
+    hadd(hb, mb, false)
+    hadd(hb, sized(e, 72), false, 6, VALIGN_FILL)
+    hadd(hb, pb, false, 6)
+    return hb, e, mrec, prec
 end
 
 -- The IP tab's password field: the password kept for the address in the
--- settings (sdc_admin.saved_pw). Not in UI.inputs: its own rules (keep_ip_pw
--- on every save of the settings, JC.enter), so a field left as shown is
--- never kept for another address.
+-- settings (sdc_admin.saved_pw). Not a field: its own rules (keep_ip_pw on
+-- Join and when the panel closes, JC.enter), so one left as shown is never
+-- kept for another address.
 local function fill_ip_pw()
     local a = package.loaded["sdc_admin"]
     if not ue.valid(UI.ip_pw) or type(a) ~= "table" or type(a.saved_pw) ~= "function" then return end
@@ -376,10 +716,10 @@ local function fill_ip_pw()
     pcall(function() UI.ip_pw:SetText(FText(v)) end)
 end
 
--- Every save of the settings (the footer's Save, Join, Host; after
--- read_widgets: the address is the one typed now): an edit of the IP tab's
--- password field is kept for that address; one left as shown is not (it was
--- shown for the address before), the password kept for this address shows.
+-- After the address fields were taken (the address is the one typed now):
+-- an edit of the IP tab's password field is kept for that address; one left
+-- as shown is not (it was shown for the address before), the password kept
+-- for this address shows.
 local function keep_ip_pw()
     local a = package.loaded["sdc_admin"]
     if not ue.valid(UI.ip_pw) or type(a) ~= "table" or type(a.save_pw) ~= "function" then return end
@@ -400,65 +740,26 @@ local function fill_world_pw()
     pcall(function() UI.world_pw:SetText(FText(v)) end)
 end
 
+-- Every field shows the config's value (the panel opens; the config was
+-- changed elsewhere).
 local function fill_widgets()
-    for key, e in pairs(UI.inputs) do
-        if ue.valid(e) then pcall(function() e:SetText(FText(tostring(cfg.get(key) or ""))) end) end
-    end
-    for key, list in pairs(UI.checks) do
-        local v = cfg.get(key) == true
-        UI.check_state[key] = v
-        for _, cb in ipairs(list) do
-            if ue.valid(cb) then pcall(function() cb:SetIsChecked(v) end) end
-        end
+    for key, f in pairs(UI.fields) do
+        local v = cfg.get(key)
+        if f.kind == "check" then v = v == true else v = tostring(v or "") end
+        field_show(f, v)
     end
     pcall(fill_ip_pw)
     pcall(fill_world_pw)
 end
 
--- A setting shown more than once («Основное», its group, the World tab): a
--- click on one copy sets the others (4 Hz, settings and World tabs, and
--- before a save). The World tab's copy (UI.world_checks) applies at once, as
--- the rest of that tab (UI.on_world_check), also when it is the setting's
--- only copy (its «Все функции» group is built when opened).
-local function sync_checks()
-    local world = UI.world_checks or {}
-    for key, list in pairs(UI.checks) do
-        local wcb = world[key]
-        if #list > 1 or wcb ~= nil then
-            local last = UI.check_state[key]
-            local new_v, from = nil, nil
-            for _, cb in ipairs(list) do
-                if ue.valid(cb) then
-                    local ok, v = pcall(function() return cb:IsChecked() end)
-                    if ok and (v == true) ~= last then new_v, from = v == true, cb break end
-                end
-            end
-            if new_v ~= nil then
-                UI.check_state[key] = new_v
-                for _, cb in ipairs(list) do
-                    if ue.valid(cb) then pcall(function() cb:SetIsChecked(new_v) end) end
-                end
-                if from ~= nil and from == wcb then UI.on_world_check(key, new_v) end
-            end
-        end
-    end
+-- Everything typed or ticked so far is in the config and on disk (before a
+-- join, before the panel closes).
+local function commit_settings()
+    local ok = apply_fields(true)
+    pcall(keep_ip_pw)    -- not a field: the IP tab's password, its own rules
+    return ok
 end
-
-local function save_settings(quiet, no_reopen)
-    local was_open = cfg.get("listen_on_load") == true
-    pcall(sync_checks)   -- a copy clicked within the last 250 ms
-    read_widgets()
-    pcall(keep_ip_pw)    -- not in UI.inputs: the IP tab's password, its own rules
-    local ok = cfg.save()
-    if not quiet then log.say(ok and "settings_saved" or "settings_failed", ok and "ok" or "err") end
-    -- "open my worlds to friends" switched on while playing a single-player
-    -- world: open this one now (save, reload it open - sdc_session)
-    if not no_reopen and not was_open and cfg.get("listen_on_load") == true and cfg.get("auto_join") ~= true
-        and (session.state or {}).role == "standalone" and not ue.in_main_menu()
-        and type(session.open_world_now) == "function" then
-        if session.open_world_now() then UI.set_open(false) end
-    end
-end
+UI.commit_settings = commit_settings
 
 -- ---------------------------------------------------------------------------
 -- Game font (title, tabs, button labels)
@@ -549,14 +850,6 @@ end
 -- Tabs, sections, relabelling
 -- ---------------------------------------------------------------------------
 
-local function sec_open(sec)
-    while sec do
-        if not sec.open then return false end
-        sec = sec.parent
-    end
-    return true
-end
-
 local function gated_off(b)
     for _, w in ipairs(b.gates or {}) do
         if UI.off[w] then return true end
@@ -591,7 +884,7 @@ local function build_section(sec)
         return
     end
     sec.body = body
-    vadd(sec.holder, body, 2, 6, sec.indent, 0)
+    vadd(sec.holder, body, 2, (sec.right or 0) > 0 and 14 or 6, sec.indent, sec.right or 0)
     if UI.widget_live then
         log.info("ui: section '%s' built", sec.name)
         game_font_new(first_g)
@@ -599,11 +892,17 @@ local function build_section(sec)
 end
 
 local function set_chevron(arrow, open)
+    if arrow == nil then return end
     pcall(function() arrow:SetRenderTransformAngle(open and 90 or 0) end)
 end
 
 function UI.toggle_section(sec, open)
     if open == nil then open = not sec.open end
+    -- a group of the Settings tab: one shows at a time
+    if sec.group then
+        if open then UI.select_group(sec.group) end
+        return
+    end
     sec.open = open
     if open then build_section(sec) end
     if sec.body then show(sec.body, open) end
@@ -611,44 +910,56 @@ function UI.toggle_section(sec, open)
     UI.active_dirty = true
 end
 
--- A collapsible section: a header row (arrow + title) that shows / hides
--- its body. The body is built the first time it opens.
+-- A foldable part of a page: a header row (title + chevron) that shows /
+-- hides its body. The body is built the first time it opens. opts.boxed:
+-- drawn as a sunk rounded box (the IP block); opts.sub: a caption function
+-- shown under the title.
 local function section(title_f, open, build_body, opts)
     opts = opts or {}
     local holder = new("VerticalBox")
     local row = new("HorizontalBox")
     local size = opts.size or 15
-    local arrow = text(CHEVRON, size + 5, C.dim, { bold = true, justify = JUSTIFY_CENTER })
+    local tcol = new("VerticalBox")
+    local title = text(title_f(), size, C.text, { bold = opts.bold ~= false, wrap = true })
+    bind(title, title_f)
+    vadd(tcol, title, 0, 0)
+    if opts.sub then
+        local sub = text(opts.sub(), 13, C.cap, { wrap = true })
+        bind(sub, opts.sub)
+        vadd(tcol, sub, 1, 0)
+    end
+    hadd(row, tcol, true, 0)
+    local arrow = text(CHEVRON, size + 5, C.cap, { bold = true, justify = JUSTIFY_CENTER })
     pcall(function() arrow:SetRenderTransformPivot({ X = 0.5, Y = 0.5 }) end)
     set_chevron(arrow, open)
-    hadd(row, sized(arrow, 14, nil), false, 0)
-    local title = text(title_f(), size, C.bone, { bold = opts.bold ~= false })
-    bind(title, title_f)
-    hadd(row, title, true, 8)
+    hadd(row, sized(arrow, 16, nil), false, 10)
     local sb = new("SizeBox")
-    pcall(function() sb:SetMinDesiredHeight(opts.height or 32) end)
+    pcall(function() sb:SetMinDesiredHeight(opts.height or 38) end)
     local ss = sb:SetContent(row)
     pcall(function() ss:SetVerticalAlignment(VALIGN_CENTER) end)
-    pcall(function() ss:SetPadding(margin(6, 0, 6, 0)) end)
+    pcall(function() ss:SetPadding(margin(opts.boxed and 14 or 8, 4, opts.boxed and 12 or 8, 4)) end)
     local sec = { open = open, arrow = arrow, holder = holder, build = build_body, built = false,
-                  tab = CTX.tab, parent = CTX.sec, indent = opts.indent or 16, name = opts.name or "?" }
+                  tab = CTX.tab, parent = CTX.sec, indent = opts.indent or (opts.boxed and 14 or 8),
+                  right = opts.boxed and 14 or 0, name = opts.name or "?" }
     local bg = clickable(sb, COL.ghost, function() UI.toggle_section(sec) end, "section " .. sec.name)
     vadd(holder, bg, 0, 0)
     UI.sections[#UI.sections + 1] = sec
     if open then build_section(sec) end
+    if opts.boxed then return box(holder, srgb("101113", 0.55), 0, 0, 0, 0, 10), sec end
     return holder, sec
 end
-
 function UI.select_tab(id)
+    local asked = id
+    id = TAB_ALIAS[id] or id
     if not UI.pages[id] then return end
-    -- a box clicked within the last 250 ms (the 4 Hz sync runs only on these
-    -- two tabs): a World-tab click is applied before its tab goes
-    if (UI.tab == "settings" or UI.tab == "world") and id ~= UI.tab then pcall(sync_checks) end
+    if id == "world" and UI.role() == "client" then id = "settings" end   -- the host's tab
+    -- a field typed in within the last second is taken before its tab goes
+    if id ~= UI.tab then pcall(apply_fields, true) end
     UI.tab = id
     for tid, page in pairs(UI.pages) do show(page, tid == id) end
     for tid, tu in pairs(UI.tab_ui or {}) do
-        set_color(tu.text, tid == id and C.bone or C.dim)
-        pcall(function() tu.bar:SetBrushColor(tid == id and C.amber or C.clear) end)
+        set_color(tu.text, tid == id and C.text or C.cap)
+        pcall(function() tu.bar:SetBrushColor(tid == id and C.mint or C.clear) end)
     end
     if ue.valid(UI.scroll) then pcall(function() UI.scroll:ScrollToStart() end) end
     UI.active_dirty = true
@@ -657,15 +968,40 @@ function UI.select_tab(id)
         UI.world_sig = nil
         pcall(UI.refresh_world)
     end
+    -- the parts that were tabs of their own before
+    if asked == "ip" and UI.ip_section then UI.toggle_section(UI.ip_section, true) end
+    if asked == "log" then UI.select_group("log") end
+    if id == "settings" then
+        UI.log_sig = nil
+        pcall(UI.refresh_log)
+    end
 end
 
+-- The Settings tab shows one group at a time (the list on its left).
+function UI.select_group(id, building)
+    local g = UI.groups and UI.groups[id]
+    if not g then return end
+    -- a field typed in within the last second is taken before its group goes
+    if id ~= UI.group and not building then pcall(apply_fields, true) end
+    UI.group = id
+    for gid, o in pairs(UI.groups) do
+        local on = gid == id
+        o.sec.open = on
+        if on then build_section(o.sec) end
+        if o.sec.body then show(o.sec.body, on) end
+        show(o.sec.holder, on)
+        set_chosen(o.rec, on)
+    end
+    if ue.valid(UI.scroll) then pcall(function() UI.scroll:ScrollToStart() end) end
+    UI.active_dirty = true
+    if id == "log" then
+        UI.log_sig = nil
+        pcall(UI.refresh_log)
+    end
+end
 local function update_lang_buttons()
     local cur = i18n.setting()
-    for v, rec in pairs(UI.lang_buttons or {}) do
-        rec.colors = v == cur and COL.primary or COL.secondary
-        rec.hovered = false
-        if ue.valid(rec.bg) then pcall(function() rec.bg:SetBrushColor(rec.colors.base) end) end
-    end
+    for v, rec in pairs(UI.lang_buttons or {}) do set_chosen(rec, v == cur) end
 end
 
 -- Every registered text again, in the current language.
@@ -690,6 +1026,10 @@ function UI.relabel()
     update_lang_buttons()
     UI.hud_sig = nil
     UI.status_shown = nil
+    UI.notice_sig, UI.attn_sig, UI.log_sig, UI.gate_sig, UI.jc_sig = nil, nil, nil, nil, nil
+    local st = UI.save_state
+    UI.save_state = false
+    set_save_state(st)
     UI.char_sig = nil
     pcall(UI.refresh_char)
     UI.world_sig = nil
@@ -716,52 +1056,156 @@ end
 -- Build: pages
 -- ---------------------------------------------------------------------------
 
-local function check_row(key, wrap_at)
-    -- a second copy of a setting starts as the first one shows it (unsaved)
-    if UI.check_state[key] == nil then UI.check_state[key] = cfg.get(key) == true end
-    local cb = new("CheckBox")
-    local v = UI.check_state[key]
-    pcall(function() cb:SetIsChecked(v) end)
-    local lf = function() return i18n.label(key) end
-    local df = function() return i18n.desc(key) end
-    local t = text(lf(), 14, C.bone)
-    pcall(function() t.WrapTextAt = wrap_at or CHECK_WRAP.main end)
-    pcall(function() t:SetWrapTextAt(wrap_at or CHECK_WRAP.main) end)
-    bind(t, lf)
-    pcall(function() cb:SetContent(box(t, C.clear, 8, 3, 0, 3)) end)
-    pcall(function() cb:SetToolTipText(FText(df())) end)
-    bind(cb, df, "tip")
-    local list = UI.checks[key]
-    if not list then
-        list = {}
-        UI.checks[key] = list
+-- What a setting touches, in one small line: whose it is, when it starts
+-- to work (`it`: sdc_uitext S(...)).
+local function tags_row(it)
+    local hb = new("HorizontalBox")
+    local n = 0
+    local function add(key, color)
+        hadd(hb, tag(key, color), false, n > 0 and 14 or nil)
+        n = n + 1
     end
-    list[#list + 1] = cb
-    return cb
+    if it.who then add("tag_" .. it.who, it.who == "host" and C.amber or C.cap) end
+    if it.when then add("tag_" .. it.when, it.when == "restart" and C.coral or C.cap) end
+    return n > 0 and hb or nil
 end
 
--- A number setting (i18n.NUMS_OF, under its switch): its label and a box
--- bound to the key (UI.inputs: filled on opening, kept with the footer's Save).
-local function num_row(key)
+-- A number or a key under / beside its name: minus, the field, plus for a
+-- number; a plain field for anything else.
+local function value_field(key)
+    if cfg.kind and cfg.kind(key) == "int" then return (stepper(key)) end
+    return sized(input(key), 150)
+end
+
+local function num_row(key, it)
     local hb = new("HorizontalBox")
-    local lf = function() return i18n.label(key) end
-    local df = function() return i18n.desc(key) end
-    local t = text(lf(), 13, C.dim)
-    bind(t, lf)
-    local e = input(key)
-    for _, w in ipairs({ t, e }) do
-        pcall(function() w:SetToolTipText(FText(df())) end)
-        bind(w, df, "tip")
-    end
+    local t = text(uitext.label(key), 14, C.cap, { wrap = true })
+    bind(t, function() return uitext.label(key) end)
+    local e = value_field(key)
+    -- the whole story for the curious: the config's own description
+    tip(UI.inputs[key], function() return i18n.desc(key) end)
+    local f = UI.fields[key]
+    f.when, f.rule = it and it.when or nil, it and it.rule or nil
     hadd(hb, t, true)
-    hadd(hb, sized(e, 96), false, 8, VALIGN_FILL)
+    hadd(hb, e, false, 14, VALIGN_CENTER)
     return hb
+end
+
+-- One setting: its name, a plain sentence under it and what it touches on
+-- the left, the switch (or the number) on the right. Registered as a field
+-- (applied when changed).
+local function setting_row(it)
+    local key = it.key
+    local row = new("HorizontalBox")
+    local col = new("VerticalBox")
+    local name = text(uitext.label(key), 15, C.text, { bold = true, wrap = true })
+    bind(name, function() return uitext.label(key) end)
+    vadd(col, name, 0, 2)
+    local bool = not cfg.kind or cfg.kind(key) == "bool"
+    if bool then
+        local short = text(uitext.short(key), 14, C.cap, { wrap = true })
+        bind(short, function() return uitext.short(key) end)
+        vadd(col, short, 0, 3)
+    end
+    local tr = tags_row(it)
+    if tr then
+        local s = vadd(col, tr, 0, 0)
+        pcall(function() s:SetHorizontalAlignment(HALIGN_LEFT) end)
+    end
+    hadd(row, col, true, nil, VALIGN_TOP)
+    local df = function() return i18n.desc(key) end
+    if bool then
+        local sw, rec = switch(key, { when = it.when, rule = it.rule })
+        tip(rec.w, df)
+        hadd(row, sw, false, 18, VALIGN_TOP)
+    else
+        hadd(row, value_field(key), false, 18, VALIGN_TOP)
+        tip(UI.inputs[key], df)
+        local f = UI.fields[key]
+        f.when, f.rule = it.when, it.rule
+    end
+    local vb = new("VerticalBox")
+    vadd(vb, row, 0, 0)
+    for _, nk in ipairs(it.nums or {}) do
+        if i18n.schema_row(nk) then
+            local nr = num_row(nk, it)
+            vadd(vb, nr, 8, 0, 18)
+            if uitext.HOST_NUMS[nk] then 
+                UI.host_nums[#UI.host_nums + 1] = nr
+                show(nr, UI.role() ~= "client")   -- built after apply_role ran
+            end
+        end
+    end
+    return vb
+end
+-- A list of settings, a seam between the rows.
+local function settings_list(items)
+    local b = new("VerticalBox")
+    local rows = {}
+    for _, it in ipairs(items) do
+        if i18n.schema_row(it.key) then
+            local holder, seam = new("VerticalBox"), line()
+            vadd(holder, seam, 0, 0)
+            vadd(holder, setting_row(it), 12, 12)
+            vadd(b, holder, 0, 0)
+            rows[#rows + 1] = { it = it, holder = holder, seam = seam }
+        end
+    end
+    UI.setting_lists[#UI.setting_lists + 1] = rows
+    UI.show_list_for_role(rows)
+    return b
+end
+
+function UI.role() return UI.test_role or (session.state or {}).role end
+
+-- The rows this player's role has, a seam between those that show.
+function UI.show_list_for_role(rows)
+    local role, n = UI.role(), 0
+    for _, r in ipairs(rows) do
+        local on = uitext.for_role(r.it, role)
+        show(r.holder, on)
+        show(r.seam, on and n > 0)
+        if on then n = n + 1 end
+    end
+    return n
+end
+
+local function group_count(items)
+    local n = 0
+    for _, it in ipairs(items) do if uitext.for_role(it, UI.role()) then n = n + 1 end end
+    return n
+end
+
+-- A client sees only its own settings: what the host decides (rows, a group
+-- with nothing else, the World tab) goes while it is in the host's world
+-- and comes back when it leaves. Called by the UI tick; acts on a change.
+function UI.apply_role(force)
+    local client = UI.role() == "client"
+    if client == UI.role_shown and not force then return end
+    UI.role_shown = client
+    for _, rows in ipairs(UI.setting_lists or {}) do UI.show_list_for_role(rows) end
+    for _, w in ipairs(UI.host_nums or {}) do show(w, not client) end
+    -- a group with nothing left for this role leaves the list; when it was
+    -- the one shown, the first that is left shows
+    local first, gone = nil, false
+    for _, g in ipairs(UI.group_secs or {}) do
+        local on = group_count(g.items) > 0
+        show(g.btn, on)
+        if g.sec.note then pcall(function() g.sec.note.w:SetText(FText(g.sec.note.f())) end) end
+        if on and not first then first = g.id end
+        if not on and g.id == UI.group then gone = true end
+    end
+    if gone and first then UI.select_group(first) end
+    local tu = UI.tab_ui and UI.tab_ui.world
+    if tu and tu.col then show(tu.col, not client) end
+    if client and UI.tab == "world" then UI.select_tab(UI.default_tab()) end
+    UI.active_dirty = true
 end
 
 local function on_join()
     -- the password field too (keep_ip_pw): an edit is kept for the address
     -- joined now; one left as shown is not, the one kept for it goes instead
-    save_settings(true)
+    commit_settings()
     session.join(cfg.get("host_ip"), cfg.get("port"), false)
 end
 
@@ -782,23 +1226,12 @@ function UI.real_menu()
 end
 
 local function on_host()
-    save_settings(true, true)
+    commit_settings()
     local in_world = not UI.real_menu()
     session.host_on_next_load()
     fill_widgets()
     -- a single-player world reloads open: let the player see it
     if in_world and type(session.reopen_state) == "function" and session.reopen_state() then UI.set_open(false) end
-end
-
--- A small round dot (status, player rows).
-local function dot(color, size)
-    local d = box(nil, color or C.dim)
-    pcall(function()
-        local br = d.Background
-        br.DrawAs = 4                       -- ESlateBrushDrawType::RoundedBox
-        br.OutlineSettings.RoundingType = 1 -- HalfHeightRadius
-    end)
-    return d, sized(d, size or 8, size or 8)
 end
 
 -- A text cut to `n` characters (names in the lists).
@@ -824,8 +1257,8 @@ local PLAYER_ROWS = 8
 -- The dot (the panel's list and the players table): green = playing,
 -- yellow = not playing for now (joining, loading, its pause menu open),
 -- orange = nothing heard from it for seconds, red = dead.
-local STATE_COLOR = { host = C.ok, game = C.ok, loading = C.warn, connecting = C.warn, menu = C.warn,
-                      lag = C.amber, dead = C.err }
+local STATE_COLOR = { host = C.green, game = C.green, loading = C.warn, connecting = C.warn, menu = C.warn,
+                      lag = C.orange, down = C.coral, dead = C.coral }
 -- A name in the panel's list: its line holds only the dot, the state and
 -- the ping (the host's Kick / Ban / «Ещё» are on a line of their own), so a
 -- name is cut ("…", its tooltip says it whole) only past this many
@@ -860,17 +1293,15 @@ end
 
 -- A small row button whose label can change (Ban -> Sure?).
 local function row_button(key, tip_key, handler, label)
-    local t = ltext(key, 12, C.bone, { bold = true, justify = JUSTIFY_CENTER })
+    local t = ltext(key, 13, C.text, { bold = true, justify = JUSTIFY_CENTER })
     local sb = new("SizeBox")
-    pcall(function() sb:SetMinDesiredHeight(22) end)
-    pcall(function() sb:SetMinDesiredWidth(52) end)
+    pcall(function() sb:SetMinDesiredHeight(28) end)
+    pcall(function() sb:SetMinDesiredWidth(56) end)
     local ss = sb:SetContent(t)
     pcall(function() ss:SetVerticalAlignment(VALIGN_CENTER) end)
-    pcall(function() ss:SetPadding(margin(6, 0, 6, 0)) end)
-    local bg, rec = clickable(sb, COL.secondary, handler, label)
-    local tip = lfn(tip_key)
-    pcall(function() rec.w:SetToolTipText(FText(tip())) end)
-    bind(rec.w, tip, "tip")
+    pcall(function() ss:SetPadding(margin(10, 0, 10, 0)) end)
+    local bg, rec = clickable(sb, COL.secondary, handler, label, 7)
+    tip(rec.w, lfn(tip_key))
     return bg, t, rec
 end
 
@@ -879,24 +1310,22 @@ end
 -- Ban. The arrow is the sections' chevron (the engine font has no ▾),
 -- turned down while the strip is open. Returns the border, the polled
 -- record and the arrow.
-local COL_OPEN = { base = C.btn_hover, hover = C.btn_hover }
+local COL_OPEN = { base = C.raise_hover, hover = C.raise_hover }
 local function more_button(handler)
     local hb = new("HorizontalBox")
-    hadd(hb, ltext("btn_more", 12, C.bone, { bold = true }), false)
-    local arrow = text(CHEVRON, 14, C.dim, { bold = true, justify = JUSTIFY_CENTER })
+    hadd(hb, ltext("btn_more", 13, C.text, { bold = true }), false)
+    local arrow = text(CHEVRON, 15, C.cap, { bold = true, justify = JUSTIFY_CENTER })
     pcall(function() arrow:SetRenderTransformPivot({ X = 0.5, Y = 0.5 }) end)
-    hadd(hb, sized(arrow, 10, nil), false, 3)
+    hadd(hb, sized(arrow, 10, nil), false, 4)
     local sb = new("SizeBox")
-    pcall(function() sb:SetMinDesiredHeight(22) end)
-    pcall(function() sb:SetMinDesiredWidth(52) end)
+    pcall(function() sb:SetMinDesiredHeight(28) end)
+    pcall(function() sb:SetMinDesiredWidth(56) end)
     local ss = sb:SetContent(hb)
     pcall(function() ss:SetVerticalAlignment(VALIGN_CENTER) end)
-    pcall(function() ss:SetHorizontalAlignment(2) end)   -- HAlign_Center
-    pcall(function() ss:SetPadding(margin(6, 0, 4, 0)) end)
-    local bg, rec = clickable(sb, COL.secondary, handler, "more")
-    local tip = lfn("more_tip")
-    pcall(function() rec.w:SetToolTipText(FText(tip())) end)
-    bind(rec.w, tip, "tip")
+    pcall(function() ss:SetHorizontalAlignment(HALIGN_CENTER) end)
+    pcall(function() ss:SetPadding(margin(10, 0, 8, 0)) end)
+    local bg, rec = clickable(sb, COL.secondary, handler, "more", 7)
+    tip(rec.w, lfn("more_tip"))
     return bg, rec, arrow
 end
 
@@ -972,22 +1401,27 @@ local function row_settled(i, rec, what, strip)
     return true
 end
 
+local refresh_players   -- below
 local function build_players()
     local vb = new("VerticalBox")
-    UI.players_title = text(T("pl_title_none"), 14, C.bone, { bold = true })
-    vadd(vb, UI.players_title, 0, 4)
+    UI.players_title = text(T("pl_title_none"), 19, C.text, { bold = true })
+    game_font(UI.players_title, 19)
+    vadd(vb, UI.players_title, 0, 10)
+    -- two columns, filled row by row: 1 2 / 3 4 / ...
+    local grid, gcols = columns({ 1, 1 })
+    vadd(vb, grid, 0, 0)
     UI.player_rows = {}
     for i = 1, PLAYER_ROWS do
-        -- A row (a VerticalBox): line 1 = the dot, the name, the state (dim),
-        -- the ping (right-aligned); the name has the Fill slot: all the room
-        -- the state and the ping leave (Auto slots get their whole width
-        -- first, a Fill slot what is left). Line 2, the host's view: Kick /
-        -- Ban / «Ещё ›» right-aligned under the ping; then the «Ещё» strip.
+        -- A row (a VerticalBox): its line = the dot, the name, the state in
+        -- a word, the ping and, in the host's view, «Ещё ›»; the name has the
+        -- Fill slot: all the room the rest leaves (Auto slots get their whole
+        -- width first, a Fill slot what is left). Under it, while «Ещё» is
+        -- open: the strip with Kick / Ban and the rarer actions.
         local rb = new("VerticalBox")
         local hb = new("HorizontalBox")
-        local d, ds = dot(C.dim, 8)
+        local d, ds = dot(C.off, 10)
         hadd(hb, ds, false, 2, VALIGN_CENTER)
-        local name = text("", 14, C.bone)
+        local name = text("", 15, C.text, { bold = true })
         pcall(function() name.Clipping = 1 end)    -- EWidgetClipping::ClipToBounds
         -- wider than its room after all (wide letters, a long state): "…" at
         -- its end, not a letter cut in half (UTextBlock.TextOverflowPolicy,
@@ -995,64 +1429,71 @@ local function build_players()
         pcall(function() name.TextOverflowPolicy = 1 end)
         -- hit-testable: its tooltip (the whole name when it is long) shows
         pcall(function() name:SetVisibility(VIS_VISIBLE) end)
-        hadd(hb, name, true, 10)
-        local state = text("", 12, C.dim)
-        hadd(hb, state, false, 8)
-        local ping = text("", 12, C.dim, { justify = 2 })
-        hadd(hb, sized(ping, 58), false, 6)
-        vadd(rb, hb, 0, 0)
-        -- host: Kick / Ban for this player, then «Ещё ›» (a wider gap); a
-        -- press the row moved under is no click (row_settled)
-        local acts = new("HorizontalBox")
+        hadd(hb, name, true, 12)
+        local state = text("", 14, C.cap)
+        hadd(hb, state, false, 10)
+        local ping = text("", 14, C.cap, { justify = 2 })
+        hadd(hb, sized(ping, 64), false, 6)
         local recs = {}
-        local kick, _, kick_rec = row_button("btn_kick", "kick_tip", function()
-            if row_settled(i, recs.kick, "kick") then UI.on_kick(i) end
-        end, "kick")
-        hadd(acts, kick, false)
-        local ban, ban_text, ban_rec = row_button("btn_ban", "ban_tip", function()
-            if row_settled(i, recs.ban, "ban") then UI.on_ban(i) end
-        end, "ban")
-        hadd(acts, ban, false, 4)
         local more, more_rec, more_arrow = more_button(function()
             if row_settled(i, recs.more, "more", true) then UI.on_extra(i) end
         end)
-        hadd(acts, more, false, 10)
-        recs.kick, recs.ban, recs.more = kick_rec, ban_rec, more_rec
-        gate(kick_rec, acts, rb, vb)
-        gate(ban_rec, acts, rb, vb)
-        gate(more_rec, acts, rb, vb)
-        local aslot = vadd(rb, acts, 3, 0)
-        pcall(function() aslot:SetHorizontalAlignment(3) end)   -- HAlign_Right
-        show(acts, false)
-        -- the row's bottom gap: 1 under one line, 6 under two (refresh_players)
-        local rslot = vadd(vb, rb, 0, 1)
-        show(rb, false)
-        -- the strip under the row's buttons (right-aligned, under «Ещё»): one
-        -- button per EXTRA_ACTIONS entry, shown while that action is available
+        recs.more = more_rec
+        gate(more_rec, rb, vb)
+        hadd(hb, more, false, 12)
+        show(more, false)
+        vadd(rb, sized(hb, nil, 34), 0, 0)
+        -- the strip (right-aligned, under «Ещё»): one button per
+        -- EXTRA_ACTIONS entry, then Kick, Ban; the former shown while that action is available; a
+        -- press the row moved under is no click (row_settled)
         local strip_hb = new("HorizontalBox")
-        local strip = box(strip_hb, C.surface, 4, 3, 4, 3)
+        local strip = box(strip_hb, C.well, 5, 5, 5, 5, 9)
+        local kick, _, kick_rec = row_button("btn_kick", "kick_tip", function()
+            if row_settled(i, recs.kick, "kick", true) then UI.on_kick(i) end
+        end, "kick")
+        local ban, ban_text, ban_rec = row_button("btn_ban", "ban_tip", function()
+            if row_settled(i, recs.ban, "ban", true) then UI.on_ban(i) end
+        end, "ban")
+        recs.kick, recs.ban = kick_rec, ban_rec
+        gate(kick_rec, strip, rb, vb)
+        gate(ban_rec, strip, rb, vb)
         local extra_btns = {}
-        for j, a in ipairs(EXTRA_ACTIONS) do
+        for _, a in ipairs(EXTRA_ACTIONS) do
             local rk = "x_" .. a.id
             local bg, _, rec = row_button(a.key, a.tip, function()
                 if row_settled(i, recs[rk], a.id, true) then UI.on_extra_action(i, a.id) end
             end, a.id)
             recs[rk] = rec
-            hadd(strip_hb, bg, false, j > 1 and 4 or nil)
+            hadd(strip_hb, bg, false)
             gate(rec, strip, rb, vb)
             extra_btns[a.id] = bg
         end
-        local sslot = vadd(rb, strip, 3, 0)
-        pcall(function() sslot:SetHorizontalAlignment(3) end)   -- HAlign_Right
+        -- apart from the harmless ones: a slip of the mouse must not kick
+        hadd(strip_hb, kick, false, 16)
+        hadd(strip_hb, ban, false, 5)
+        local sslot = vadd(rb, strip, 2, 4)
+        pcall(function() sslot:SetHorizontalAlignment(HALIGN_RIGHT) end)
         show(strip, false)
-        UI.player_rows[i] = { row = rb, line1 = hb, slot = rslot, gap = 1, dot = d, name = name, state = state, ping = ping,
-                              acts = acts, ban_text = ban_text, more = more, more_rec = more_rec, more_arrow = more_arrow,
+        vadd(gcols[(i - 1) % 2 + 1], rb, 0, 2)
+        show(rb, false)
+        UI.player_rows[i] = { row = rb, line1 = hb, dot = d, name = name, state = state, ping = ping,
+                              ban_text = ban_text, more = more, more_rec = more_rec, more_arrow = more_arrow,
                               strip = strip, extra_btns = extra_btns, extra = {} }
     end
-    UI.players_more = text("", 12, C.dim)
-    vadd(vb, UI.players_more, 0, 2)
+    -- more players than rows: this line shows the next ones (a host has to
+    -- reach everyone: Kick / Ban), after the last ones the first again
+    UI.players_more = text("", 14, C.text, { bold = true })
+    local mrec
+    UI.players_next, mrec = clickable(UI.players_more, COL.ghost, function()
+        UI.players_from = UI.players_next_from or 0
+        UI.players_sig = nil
+        refresh_players()
+    end, "players next", 6)
+    gate(mrec, vb)
+    vadd(vb, UI.players_next, 4, 2)
     show(UI.players_more, false)
-    UI.players_empty = text("", 13, C.dim, { wrap = true })
+    show(UI.players_next, false)
+    UI.players_empty = text("", 14, C.cap, { wrap = true })
     vadd(vb, UI.players_empty, 0, 0)
     show(UI.players_empty, false)
     UI.players_sig = nil
@@ -1060,7 +1501,6 @@ local function build_players()
     show(vb, false)
     return vb
 end
-
 -- The player list: sdc_session.roster() (host: live; client: the host's
 -- ROSTER), in the words of the current language.
 function UI.players_model(m)
@@ -1088,11 +1528,16 @@ function UI.players_model(m)
     else
         out.empty = T("pl_loading")
     end
-    for i, e in ipairs(list) do
-        if i > PLAYER_ROWS then
-            out.more = T("pl_more", #list - PLAYER_ROWS)
-            break
-        end
+    local from = UI.players_from or 0
+    if from >= #list then from = 0 end
+    UI.players_from = from
+    if #list > PLAYER_ROWS then
+        local after = #list - from - PLAYER_ROWS
+        out.next_from = after > 0 and from + PLAYER_ROWS or 0
+        out.more = after > 0 and T("pl_more", after) or T("pl_first")
+    end
+    for n = from + 1, math.min(#list, from + PLAYER_ROWS) do
+        local e = list[n]
         local state = e.state or "game"
         -- Kick / Ban: not for a player still connecting (no hello yet: no
         -- SteamID, a placeholder name - a ban would be useless) or already kicked
@@ -1114,29 +1559,30 @@ function UI.players_model(m)
         out.rows[#out.rows + 1] = {
             name = e.me and T("pl_you", shown) or shown,
             tip = long and full or "",
-            state = T("pl_state_" .. state),
-            ping = (e.ping and not e.host) and T("pl_ping", math.floor(e.ping)) or "",
-            color = STATE_COLOR[state] or C.dim,
+            -- the host has no ping: its word stands in that column (as in the F8 table)
+            state = state == "host" and "" or T("pl_state_" .. state),
+            ping = state == "host" and T("pl_state_host") or (e.ping and not e.host) and T("pl_ping", math.floor(e.ping)) or "",
+            color = STATE_COLOR[state] or C.off,
+            -- the state in a word: plain while all is well, in the dot's colour otherwise
+            state_color = (state == "game" or state == "host") and C.cap or (STATE_COLOR[state] or C.cap),
             key = e.key, acts = acts, me = e.me == true,
             full = full,
             ban_sure = acts and UI.ban_confirm ~= nil and UI.ban_confirm.key == e.key
                 and os.clock() - UI.ban_confirm.at <= BAN_CONFIRM_S or false,
             extra = extra,
-            extra_open = #extra > 0 and UI.extra_open ~= nil and UI.extra_open == e.key,
+            extra_open = acts and UI.extra_open ~= nil and UI.extra_open == e.key,
         }
     end
-    -- The host's view: a player's Kick / Ban / «Ещё» on a line under its
-    -- name. A row without them (connecting, kicked) keeps that line's place
-    -- while another row has them, so the rows under it do not move when its
-    -- buttons come or go; the own row (never any buttons) and a client's
-    -- whole list: one line.
+    -- The host's view: «Ещё» at the end of a player's line. A row without
+    -- it (the own one, connecting, kicked) keeps its room while another row
+    -- has it, so the pings stay in one column; a client's whole list: none.
     local any_acts = false
     for _, r in ipairs(out.rows) do if r.acts then any_acts = true end end
-    for _, r in ipairs(out.rows) do r.two_lines = r.acts == true or (any_acts and not r.me) end
+    for _, r in ipairs(out.rows) do r.more_room = any_acts end
     return out
 end
 
-local function refresh_players(m)
+function refresh_players(m)
     if not UI.player_rows then return end
     local pm = UI.players_model(m)
     local sig = { tostring(pm.visible), pm.title, pm.empty or "", pm.more or "" }
@@ -1144,29 +1590,26 @@ local function refresh_players(m)
     for _, r in ipairs(pm.rows) do
         sig[#sig + 1] = r.name .. "|" .. r.state .. "|" .. r.ping .. "|" .. tostring(r.key) .. tostring(r.acts) .. tostring(r.ban_sure)
             .. "|" .. table.concat(r.extra or {}, ",") .. tostring(r.extra_open) .. "|" .. tostring(r.full)
-            .. "|" .. tostring(r.two_lines)
+            .. "|" .. tostring(r.more_room)
         if r.extra_open then open_seen = true end
     end
-    -- the strip's player is gone, or has nothing in it any more: closed
+    -- the strip's player is gone, or can not be acted on any more: closed
     if UI.extra_open ~= nil and not open_seen then UI.extra_open = nil end
     sig = table.concat(sig, "\1")
     if sig == UI.players_sig then return end
     UI.players_sig = sig
     pcall(function() UI.players_title:SetText(FText(pm.title)) end)
-    -- the row whose strip is open: the rows after it sit lower by its height
-    -- (one line of buttons in every strip)
-    local now, open_row, lines_above = os.clock(), nil, 0
+    -- the row whose strip is open: the rows under it in its column (every
+    -- second row) sit lower by the strip's height
+    local now, open_row = os.clock(), nil
     for i, r in ipairs(pm.rows) do if r.extra_open then open_row = i end end
     for i, row in ipairs(UI.player_rows) do
         local r = pm.rows[i]
-        -- for row_settled: the row moved (a strip above it opened / closed, a
-        -- row above got or lost its line of buttons) or holds another player
-        -- now; its own Kick / Ban appeared (its player's hello came, a new
-        -- row with them): where they are, nothing was a moment ago - under
-        -- the list's last row the tabs, which move down; its own strip
-        -- opened / closed
-        local pos = lines_above .. ((open_row ~= nil and open_row < i) and "+strip" or "")
-        if r then lines_above = lines_above + (r.two_lines and 2 or 1) end
+        -- for row_settled: the row moved (a strip above it in its column
+        -- opened / closed) or holds another player now; its own «Ещё»
+        -- appeared (its player's hello came): where it is, nothing was a
+        -- moment ago; its own strip opened / closed
+        local pos = (open_row ~= nil and open_row < i and (i - open_row) % 2 == 0) and "+strip" or ""
         local strip_open = r ~= nil and r.extra_open == true
         if r and r.key ~= nil and row.key ~= nil and (r.key ~= row.key or pos ~= row.pos) then
             row.changed_at = now
@@ -1179,57 +1622,47 @@ local function refresh_players(m)
             pcall(function() row.name:SetText(FText(r.name)) end)
             pcall(function() row.name:SetToolTipText(FText(r.tip or "")) end)
             pcall(function() row.state:SetText(FText(r.state)) end)
+            set_color(row.state, r.state_color)
             pcall(function() row.ping:SetText(FText(r.ping)) end)
             pcall(function() row.dot:SetBrushColor(r.color) end)
             row.key, row.can_act, row.full = r.key, r.acts == true, r.full
-            if r.acts or not r.two_lines then
-                -- line 2: the buttons, or nothing (one line)
-                show(row.acts, r.acts == true)
-            else
-                -- line 2 hidden but keeping its place (the rows under it stay put)
-                pcall(function() row.acts:SetVisibility(VIS_HIDDEN) end)
-                mark_off(row.acts, true)
-            end
-            local gap = r.two_lines and 6 or 1
-            if row.gap ~= gap and row.slot then
-                row.gap = gap
-                pcall(function() row.slot:SetPadding(margin(0, 0, 0, gap)) end)
-            end
             pcall(function() row.ban_text:SetText(FText(T(r.ban_sure and "btn_ban_sure" or "btn_ban"))) end)
+            set_color(row.ban_text, r.ban_sure and C.coral or C.text)
             if r.acts then
                 for _, id in ipairs(r.extra or {}) do row.extra[id] = true end
             end
         else
             row.key, row.can_act, row.full = nil, false, nil
         end
-        -- «Ещё»: only with something in its strip; else hidden, keeping its space
-        if row.more then
-            if next(row.extra) then
-                show(row.more, true)
-            else
-                pcall(function() row.more:SetVisibility(VIS_HIDDEN) end)
-                mark_off(row.more, true)
-            end
-            local open = r ~= nil and r.extra_open == true
-            set_chevron(row.more_arrow, open)
-            local rec = row.more_rec
-            local colors = open and COL_OPEN or COL.secondary
-            if rec and rec.colors ~= colors then
-                rec.colors, rec.hovered = colors, false
-                if ue.valid(rec.bg) then pcall(function() rec.bg:SetBrushColor(colors.base) end) end
-            end
-            for id, bg in pairs(row.extra_btns or {}) do show(bg, row.extra[id] == true) end
-            show(row.strip, open)
+        -- «Ещё»: for a player the host can act on; a row without it keeps
+        -- its room while another row has it (the pings line up)
+        if r and r.acts then
+            show(row.more, true)
+        elseif r and r.more_room then
+            pcall(function() row.more:SetVisibility(VIS_HIDDEN) end)
+            mark_off(row.more, true)
+        else
+            show(row.more, false)
         end
+        set_chevron(row.more_arrow, strip_open)
+        local rec = row.more_rec
+        local colors = strip_open and COL_OPEN or COL.secondary
+        if rec and rec.colors ~= colors then
+            rec.colors, rec.hovered = colors, false
+            if ue.valid(rec.bg) then pcall(function() rec.bg:SetBrushColor(colors.base) end) end
+        end
+        for id, bg in pairs(row.extra_btns or {}) do show(bg, row.extra[id] == true) end
+        show(row.strip, strip_open)
         show(row.row, r ~= nil)
     end
+    UI.players_next_from = pm.next_from
+    show(UI.players_next, pm.more ~= nil)
     if pm.more then pcall(function() UI.players_more:SetText(FText(pm.more)) end) end
     show(UI.players_more, pm.more ~= nil, VIS_HIT_TEST_INVISIBLE)
     if pm.empty then pcall(function() UI.players_empty:SetText(FText(pm.empty)) end) end
     show(UI.players_empty, pm.visible and pm.empty ~= nil, VIS_HIT_TEST_INVISIBLE)
     show(UI.players_box, pm.visible == true)
 end
-
 -- Host: Kick / Ban on a player's row (the row's session key at click time).
 -- The rows are drawn again at once: the Ban button says "Sure?" (or the
 -- kicked player's buttons go) before a second click can come.
@@ -1264,7 +1697,7 @@ end
 -- the row number: the rows can move under it.
 function UI.on_extra(i)
     local row = UI.player_rows and UI.player_rows[i]
-    if not row or not row.key or not row.can_act or not next(row.extra or {}) then return end
+    if not row or not row.key or not row.can_act then return end
     UI.extra_open = UI.extra_open ~= row.key and row.key or nil
     UI.players_sig = nil
     refresh_players()
@@ -1319,8 +1752,8 @@ end
 -- main.lua always loads it; a broken module shows as a Steam link error.
 
 local FRIEND_ROWS = 6
-local STEAM_DOT = { ready = C.ok, hosting = C.ok, connected = C.ok, starting = C.warn, joining = C.warn,
-                    off = C.dim, no_steam = C.warn, error = C.err }
+local STEAM_DOT = { ready = C.green, hosting = C.green, connected = C.green, starting = C.warn, joining = C.warn,
+                    off = C.cap, no_steam = C.warn, error = C.coral }
 
 local function steamlink()
     if package.loaded["sdc_steamlink"] == nil then
@@ -1344,26 +1777,31 @@ local function on_steam_invite()
     if not sl or type(sl.invite) ~= "function" then return end
     local ok, done, why, why_key = pcall(sl.invite)
     if not ok then
-        log.toast(T("steam_invite_failed", tostring(done)), "warn", 8, "steam link invite: " .. tostring(done), "steam_invite")
+        log.toast(function() return T("steam_invite_failed", tostring(done)) end, "warn", 8, "steam link invite: " .. tostring(done), "steam_invite")
     elseif done == false then
         -- `why` is the module's sentence in the player's language
-        log.toast(tostring(why or T("steam_error_plain")), "warn", 8,
+        log.toast(function() return tostring(why or T("steam_error_plain")) end, "warn", 8,
             "steam link invite refused: " .. tostring(why_key), "steam_invite")
     end
 end
 
-local function on_steam_join(i)
-    local f = UI.steam_friends and UI.steam_friends[i]
+local on_steam_join
+on_steam_join = function(i, sure)
+    -- `sure`: the friend asked about (the list may have been sorted anew since)
+    local f = sure or UI.steam_friends and UI.steam_friends[i]
     local sl = steamlink()
     if not f or not sl or type(sl.join) ~= "function" then return end
+    -- the friend hosts another version of the mod: asked before anything is
+    -- joined (UI.gate_ask; its "Join anyway" comes back here with `sure`)
+    if not sure and UI.gate_ask and UI.gate_ask(f, function() on_steam_join(i, f) end) then return end
     log.info("ui: steam: join %s", log.ascii(tostring(f.name)))
     -- a started join: its progress and failures are the module's own
     -- notifications (sl_*); a refusal (ok = false) is shown here
     local ok, done, why, why_key = pcall(sl.join, f.id)
     if not ok then
-        log.toast(T("steam_join_failed", tostring(done)), "err", 8, "steam link join: " .. tostring(done), "steam_join")
+        log.toast(function() return T("steam_join_failed", tostring(done)) end, "err", 8, "steam link join: " .. tostring(done), "steam_join")
     elseif done == false then
-        log.toast(tostring(why or T("steam_error_plain")), "warn", 8,
+        log.toast(function() return tostring(why or T("steam_error_plain")) end, "warn", 8,
             "steam link join refused: " .. tostring(why_key), "steam_join")
     end
 end
@@ -1377,7 +1815,7 @@ local function on_steam_invite_friend(i)
     log.info("ui: steam: invite %s", log.ascii(tostring(f.name)))
     local ok, done, why, why_key = pcall(sl.invite_friend, f.id)
     if not ok or done == false then
-        log.toast(ok and tostring(why or T("steam_error_plain")) or T("steam_invite_failed", tostring(done)), "warn", 8,
+        log.toast(function() return ok and tostring(why or T("steam_error_plain")) or T("steam_invite_failed", tostring(done)) end, "warn", 8,
             "steam link invite of a friend: " .. tostring(ok and why_key or done), "steam_invite")
         return
     end
@@ -1389,68 +1827,81 @@ local function on_steam_invite_friend(i)
     UI.world_sig = nil
 end
 
+-- The friends column: the Steam link's state in a sentence, then the
+-- friends who are in SurrounDead now (Join on a friend whose world is open;
+-- while this player hosts: Invite on every row).
 local function build_steam()
     local vb = new("VerticalBox")
     local hb = new("HorizontalBox")
-    local d, ds = dot(C.dim, 8)
+    local d, ds = dot(C.off, 10)
     UI.steam_dot = d
     local dslot = hadd(hb, ds, false, 2, VALIGN_TOP)
-    pcall(function() dslot:SetPadding(margin(2, 5, 0, 0)) end)
-    UI.steam_status = text("", 14, C.bone, { wrap = true })
+    pcall(function() dslot:SetPadding(margin(2, 6, 0, 0)) end)
+    UI.steam_status = text("", 14, C.cap, { wrap = true })
     hadd(hb, UI.steam_status, true, 10, VALIGN_TOP)
     UI.steam_status_row = hb
     vadd(vb, hb, 0, 2)
-    UI.steam_detail = text("", 12, C.dim, { wrap = true })
-    vadd(vb, UI.steam_detail, 0, 4, 20, 0)
-    UI.steam_note = caption("steam_friends_only")
-    vadd(vb, UI.steam_note, 0, 6)
-    UI.steam_invite = button("btn_steam_invite", nil, on_steam_invite)
-    vadd(vb, UI.steam_invite, 4, 8)
-    UI.steam_friends_title = ltext("steam_friends", 12, C.dim, { bold = true })
-    vadd(vb, UI.steam_friends_title, 2, 4)
+    UI.steam_detail = text("", 14, C.amber, { wrap = true })
+    vadd(vb, UI.steam_detail, 0, 4, 22, 0)
+    UI.steam_friends_title = subhead("steam_friends")
+    vadd(vb, UI.steam_friends_title, 10, 6)
     UI.friend_rows = {}
     for i = 1, FRIEND_ROWS do
         local row = new("HorizontalBox")
-        local name = text("", 14, C.bone)
+        local col = new("VerticalBox")
+        local name = text("", 15, C.text, { bold = true })
         pcall(function() name.Clipping = 1 end)
-        hadd(row, name, true, 2)
-        local status = text("", 12, C.dim)
-        hadd(row, status, false, 8)
-        local jb, jrec = small_button("btn_steam_join", function() on_steam_join(i) end, 28)
+        pcall(function() name.TextOverflowPolicy = 1 end)
+        vadd(col, name, 0, 0)
+        local status = text("", 13, C.cap)
+        pcall(function() status.Clipping = 1 end)
+        pcall(function() status.TextOverflowPolicy = 1 end)
+        vadd(col, status, 0, 0)
+        hadd(row, col, true, 2)
+        -- the list is sorted anew as friends come and go: a click on a row
+        -- that has just got another friend was meant for the one before
+        local jrec, irec
+        local function same_friend(rec)
+            if not moved_under(UI.friend_rows and UI.friend_rows[i], rec) then return true end
+            log.info("ui: steam: a click on row %d not done: another friend is there since right before it", i)
+            return false
+        end
+        local jb, ib
+        jb, jrec = small_button("btn_steam_join", function() if same_friend(jrec) then on_steam_join(i) end end, 34)
         gate(jrec, row)
-        hadd(row, jb, false, 8, VALIGN_CENTER)
+        hadd(row, jb, false, 10, VALIGN_CENTER)
         -- the host: invite this friend (and put them on the allowed list)
-        local ib, irec = small_button("btn_steam_invite_one", function() on_steam_invite_friend(i) end, 28)
+        ib, irec = small_button("btn_steam_invite_one", function()
+            if same_friend(irec) then on_steam_invite_friend(i) end
+        end, 34)
         gate(irec, row)
-        hadd(row, ib, false, 8, VALIGN_CENTER)
+        hadd(row, ib, false, 10, VALIGN_CENTER)
         show(ib, false)
-        vadd(vb, row, 1, 2)
+        vadd(vb, row, 3, 3)
         show(row, false)
         UI.friend_rows[i] = { row = row, name = name, status = status, join = jb, invite = ib }
     end
-    UI.steam_more = text("", 12, C.dim)
-    vadd(vb, UI.steam_more, 0, 2)
-    UI.steam_none = ltext("steam_no_friends", 13, C.dim, { wrap = true })
+    UI.steam_more = text("", 13, C.cap)
+    vadd(vb, UI.steam_more, 2, 2)
+    UI.steam_none = ltext("steam_no_friends", 14, C.cap, { wrap = true })
     vadd(vb, UI.steam_none, 0, 0)
     UI.steam_sig = nil
-    for _, w in ipairs({ UI.steam_detail, UI.steam_note, UI.steam_invite, UI.steam_friends_title,
-                         UI.steam_more, UI.steam_none }) do show(w, false) end
+    for _, w in ipairs({ UI.steam_detail, UI.steam_friends_title, UI.steam_more, UI.steam_none }) do show(w, false) end
     return vb
 end
-
 -- What the Steam block shows now.
 function UI.steam_model()
     local sl = steamlink()
     if not sl or type(sl.status) ~= "function" then
         -- no usable module (a broken install): an error line and the way to the IP tab
-        return { available = false, state = "error", text = T("steam_error_plain"), color = C.err, friends = {} }
+        return { available = false, state = "error", text = T("steam_error_plain"), color = C.coral, friends = {} }
     end
     local ok, s = pcall(sl.status)
     if not ok or type(s) ~= "table" then
-        return { available = true, state = "error", text = T("steam_error_plain"), color = C.err, friends = {} }
+        return { available = true, state = "error", text = T("steam_error_plain"), color = C.coral, friends = {} }
     end
     local state = tostring(s.state or "off")
-    local m = { available = true, state = state, color = STEAM_DOT[state] or C.dim, friends = {} }
+    local m = { available = true, state = state, color = STEAM_DOT[state] or C.cap, friends = {} }
     local detail = type(s.detail) == "string" and s.detail ~= "" and s.detail or nil
     if state == "error" then
         -- missing helper, crashed helper, restart needed: the sentence says what to do
@@ -1479,12 +1930,18 @@ function UI.steam_model()
     return m
 end
 
--- Join through Steam: a friend hosting a co-op world with this mod version
--- (version unknown = allowed).
+-- Join through Steam: a friend hosting a co-op world. Another version of
+-- the mod does not hide Join any more: the version warning asks first
+-- (UI.gate_ask).
 function UI.can_join_friend(f)
-    if type(f) ~= "table" or f.joinable ~= true then return false end
+    return type(f) == "table" and f.joinable == true
+end
+
+-- The friend hosts another version of the mod (known from the friends list).
+function UI.friend_other_version(f)
+    if type(f) ~= "table" then return false end
     local mine = tostring(session.VERSION or UI.VERSION or "")
-    return f.version == nil or f.version == "" or mine == "" or mine == "?" or tostring(f.version) == mine
+    return not (f.version == nil or f.version == "" or mine == "" or mine == "?" or tostring(f.version) == mine)
 end
 
 local function refresh_steam()
@@ -1494,7 +1951,7 @@ local function refresh_steam()
     -- hosting through Steam: Invite on each friend's row (Join is no use then)
     local inviting = m.state == "hosting"
     local sig = { tostring(m.available), tostring(m.state), m.text or "", m.detail or "", tostring(m.friends_only),
-                  UI.lang_built or "" }
+                  UI.lang_built or "", tostring(UI.role()) }
     for _, f in ipairs(m.friends or {}) do
         sig[#sig + 1] = tostring(f.id) .. "|" .. tostring(f.name) .. "|" .. tostring(f.joinable) .. "|" .. tostring(f.status)
     end
@@ -1502,26 +1959,32 @@ local function refresh_steam()
     if sig == UI.steam_sig then return end
     UI.steam_sig = sig
     pcall(function() UI.steam_status:SetText(FText(m.text or "")) end)
-    pcall(function() UI.steam_dot:SetBrushColor(m.color or C.dim) end)
+    pcall(function() UI.steam_dot:SetBrushColor(m.color or C.cap) end)
     if m.detail then pcall(function() UI.steam_detail:SetText(FText(m.detail)) end) end
     show(UI.steam_detail, m.detail ~= nil, VIS_HIT_TEST_INVISIBLE)
     show(UI.steam_note, m.friends_only == true, VIS_HIT_TEST_INVISIBLE)
-    show(UI.steam_invite, m.ready == true)
+    -- (not in a friend's world: whom to call there is its host's to decide)
+    show(UI.steam_invite, m.ready == true and UI.role() ~= "client")
+    -- while hosting, inviting is the thing to do next: the main button
+    if UI.steam_invite_rec then set_chosen(UI.steam_invite_rec, inviting) end
     show(UI.steam_friends_title, m.ready == true, VIS_HIT_TEST_INVISIBLE)
     local friends = m.friends or {}
     UI.steam_friends = {}
     for i, row in ipairs(UI.friend_rows) do
         local f = m.ready and friends[i] or nil
         UI.steam_friends[i] = f
+        local id = f and tostring(f.id) or nil
+        if row.friend ~= nil and id ~= nil and id ~= row.friend then row.changed_at = os.clock() end
+        row.friend = id or row.friend
         if f then
             local can_join = not inviting and UI.can_join_friend(f)
-            -- a row with a button has less room (the Russian labels are long)
-            local btn = can_join or inviting
-            local room = btn and (i18n.language() == "ru" and 12 or 20) or 20
-            pcall(function() row.name:SetText(FText(cut(f.name, room))) end)
+            -- the name has a line of its own, the status the one under it
+            pcall(function() row.name:SetText(FText(cut(f.name, 28))) end)
             local st = f.status ~= nil and tostring(f.status) or ""   -- the module's own words
-            pcall(function() row.status:SetText(FText(cut(st, btn and 16 or 26))) end)
-            set_color(row.status, (f.joinable and not can_join and not inviting) and C.warn or C.dim)
+            -- beside a Join button there is no room for them: the version is what matters
+            if can_join and UI.friend_other_version(f) then st = T("steam_other_ver", tostring(f.version)) end
+            pcall(function() row.status:SetText(FText(cut(st, 40))) end)
+            set_color(row.status, (f.joinable and UI.friend_other_version(f)) and C.warn or C.cap)
             show(row.join, can_join)
             show(row.invite, inviting)
         end
@@ -1534,15 +1997,15 @@ local function refresh_steam()
     -- no usable Steam link: the way to the IP tab; usable: how Steam joining goes
     local blocked = not m.available or m.state == "off" or m.state == "no_steam" or m.state == "error"
     show(UI.steam_to_ip, blocked)
-    show(UI.steam_help, m.ready == true, VIS_HIT_TEST_INVISIBLE)
+    show(UI.steam_help, m.ready == true and not inviting, VIS_HIT_TEST_INVISIBLE)
 end
 
 -- The tab the player picked last (kept while the game runs); before that,
--- Steam when the Steam link is usable, else IP. A host with players waiting
--- for its answer: the World tab (its notice says so).
+-- «Играть вместе». A host with players waiting for its answer: the World
+-- tab (its notice says so).
 UI.user_tab = nil
 function UI.pick_tab(id)
-    UI.user_tab = id
+    UI.user_tab = TAB_ALIAS[id] or id
     UI.select_tab(id)
 end
 
@@ -1552,57 +2015,153 @@ function UI.default_tab()
         local okw, list = pcall(function() return a and type(a.waiting) == "function" and a.waiting() or {} end)
         if okw and type(list) == "table" and #list > 0 then return "world" end
     end
-    if UI.user_tab and UI.pages[UI.user_tab] then return UI.user_tab end
-    local ok, m = pcall(UI.steam_model)
-    return (ok and type(m) == "table" and m.ready) and "steam" or "ip"
+    if UI.user_tab and UI.pages[UI.user_tab] and not (UI.user_tab == "world" and UI.role() == "client") then
+        return UI.user_tab
+    end
+    return "play"
 end
 
--- Steam tab: the Steam link (sdc_steamlink); without it, the way to the IP tab.
-local function build_steam_page()
-    local vb = new("VerticalBox")
-    vadd(vb, build_steam(), 0, 6)
-    UI.steam_to_ip = button("btn_go_ip", nil, function() UI.pick_tab("ip") end)
-    vadd(vb, UI.steam_to_ip, 6, 8)
-    UI.steam_help = caption("help_steam")
-    vadd(vb, UI.steam_help, 8, 0)
-    show(UI.steam_help, false)
-    return vb
+-- Joining by IP, folded under what Steam does by itself: the host's IP and
+-- its password (kept per IP), the how-to (Radmin VPN / ZeroTier / port
+-- forwarding) and a quick connection test on a fresh map.
+local function build_ip_box()
+    local box_, sec = section(lfn("ip_fold"), false, function()
+        local vb = new("VerticalBox")
+        local caps = new("HorizontalBox")
+        hadd(caps, ltext("f_ip", 13, C.cap), true)
+        hadd(caps, sized(ltext("f_port", 13, C.cap), 96), false, 8)
+        vadd(vb, caps, 2, 4)
+        local addr = new("HorizontalBox")
+        hadd(addr, input("host_ip", "f_ip_hint"), true, nil, VALIGN_FILL)
+        hadd(addr, sized(input("port"), 96), false, 8, VALIGN_FILL)
+        vadd(vb, addr, 0, 8)
+        vadd(vb, ltext("f_host_pw", 13, C.cap), 0, 4)
+        UI.ip_pw = input_box("", lfn("f_host_pw_hint"))
+        pcall(function() UI.ip_pw:SetIsPassword(true) end)
+        vadd(vb, UI.ip_pw, 0, 10)
+        fill_ip_pw()
+        vadd(vb, (button("btn_join", nil, on_join)), 0, 10)
+        local help = section(lfn("sec_help"), false, function()
+            local b = new("VerticalBox")
+            vadd(b, ltext("help_text", 14, C.cap, { wrap = true }), 0, 0)
+            return b
+        end, { name = "help", indent = 8 })
+        vadd(vb, help, 0, 0)
+        local test = section(lfn("sec_test"), false, function()
+            local b = new("VerticalBox")
+            vadd(b, (button("btn_fresh", nil, function() session.start_fresh_server() end)), 0, 6)
+            vadd(b, caption("fresh_caption"), 0, 0)
+            return b
+        end, { name = "test", indent = 8 })
+        vadd(vb, test, 0, 0)
+        return vb
+    end, { name = "ip", boxed = true })
+    UI.ip_section = sec
+    -- built at once: the fields exist while folded (the panel's Join, the
+    -- automatic join and the tests read them), and a fold opens instantly
+    UI.toggle_section(sec, true)
+    UI.toggle_section(sec, false)
+    return box_
 end
 
--- IP tab: the address and the host's password (kept per address), the
--- how-to (Radmin VPN / ZeroTier / port forwarding) and a quick connection
--- test on a fresh map.
-local function build_ip_page()
-    local vb = new("VerticalBox")
-    vadd(vb, heading("sec_join"), 0, 8)
-    local caps = new("HorizontalBox")
-    hadd(caps, ltext("f_ip", 12, C.dim), true)
-    hadd(caps, sized(ltext("f_port", 12, C.dim), 90), false, 8)
-    vadd(vb, caps, 0, 3)
-    local addr = new("HorizontalBox")
-    hadd(addr, input("host_ip", "f_ip_hint"), true, nil, VALIGN_FILL)
-    hadd(addr, sized(input("port"), 90), false, 8, VALIGN_FILL)
-    vadd(vb, addr, 0, 6)
-    vadd(vb, ltext("f_host_pw", 12, C.dim), 0, 3)
-    UI.ip_pw = input_box("", lfn("f_host_pw_hint"))
-    pcall(function() UI.ip_pw:SetIsPassword(true) end)
-    vadd(vb, UI.ip_pw, 0, 8)
-    fill_ip_pw()
-    vadd(vb, (button("btn_join", "primary", on_join)), 0, 10)
+-- «Играть вместе»: in columns, by what this player is doing now.
+--   not in a friend's world, nobody in its own: call friends over (open the
+--     world, invite) | join a friend (Steam friends) | joining by IP, folded
+--   hosting: the world is open (invite, how a friend joins by IP) | friends
+--     to invite one by one | who is in the world, in two columns
+--   in a friend's world: whose world, Disconnect | who is in the world
+function UI.paint_disconnect()
+    local sure = UI.leave_at ~= nil and os.clock() - UI.leave_at <= BAN_CONFIRM_S
+    if not sure then UI.leave_at = nil end
+    if sure == UI.leave_shown or not ue.valid(UI.disconnect_text) then return end
+    UI.leave_shown = sure
+    pcall(function() UI.disconnect_text:SetText(FText(T(sure and "btn_leave_sure" or "btn_disconnect"))) end)
+    set_color(UI.disconnect_text, sure and C.coral or C.text)
+end
 
-    local help = section(lfn("sec_help"), true, function()
+function UI.on_disconnect()
+    if UI.role() == "client" and not (UI.leave_at and os.clock() - UI.leave_at <= BAN_CONFIRM_S) then
+        UI.leave_at = os.clock()
+        UI.paint_disconnect()
+        return
+    end
+    UI.leave_at = nil
+    UI.paint_disconnect()
+    session.disconnect()
+end
+
+local function build_play()
+    local hb = new("HorizontalBox")
+    -- column 1: this player's own side
+    local a = new("VerticalBox")
+    UI.play_head = text("", 19, C.text, { bold = true, wrap = true })
+    game_font(UI.play_head, 19)
+    vadd(a, UI.play_head, 0, 6)
+    UI.status_body = text("", 14, C.cap, { wrap = true })
+    vadd(a, UI.status_body, 0, 10)
+    UI.update_btn = button("btn_get_update", "primary", UI.on_get_update)
+    vadd(a, UI.update_btn, 0, 10)
+    show(UI.update_btn, UI.mod_outdated())
+    UI.update_btn_shown = nil
+    UI.host_row = new("VerticalBox")
+    local hbtn, hrec = button("btn_host", "primary", on_host)
+    gate(hrec, UI.host_row)
+    vadd(UI.host_row, hbtn, 0, 6)
+    UI.host_caption_menu = caption("host_caption")
+    vadd(UI.host_row, UI.host_caption_menu, 0, 0)
+    UI.host_caption_world = caption("host_caption_world")
+    vadd(UI.host_row, UI.host_caption_world, 0, 0)
+    show(UI.host_caption_world, false)
+    vadd(a, UI.host_row, 0, 10)
+    show(UI.host_row, false)
+    local irec
+    UI.steam_invite, irec = button("btn_steam_invite", nil, on_steam_invite)
+    UI.steam_invite_rec = irec
+    vadd(a, UI.steam_invite, 0, 8)
+    UI.steam_note = caption("steam_friends_only")
+    vadd(a, UI.steam_note, 0, 8)
+    -- in the host's world a second click confirms (it is a way back through the
+    -- loading screen); while still connecting the first one cancels
+    local lrow, _, ltxt = button("btn_disconnect", nil, function() UI.on_disconnect() end)
+    UI.disconnect_row, UI.disconnect_text = lrow, ltxt
+    vadd(a, UI.disconnect_row, 16, 6)
+    UI.disconnect_cap = caption("disconnect_cap")
+    vadd(a, UI.disconnect_cap, 0, 10)
+    show(UI.disconnect_cap, false)
+    show(UI.disconnect_row, false)
+    -- the host's side of joining by IP: what to tell a friend. The mod does
+    -- not know this machine's IP (it is the VPN's, or the router's), so it
+    -- says where to look instead of showing one
+    UI.ip_host_box = section(lfn("ip_host_fold"), false, function()
         local b = new("VerticalBox")
-        vadd(b, ltext("help_text", 13, C.dim, { wrap = true }), 0, 0)
+        vadd(b, ltext("ip_host_steps", 14, C.cap, { wrap = true }), 0, 0)
         return b
-    end, { name = "help", indent = 6 })
-    vadd(vb, help, 0, 10)
-
-    vadd(vb, heading("sec_test"), 4, 8)
-    vadd(vb, (button("btn_fresh", nil, function() session.start_fresh_server() end)), 0, 4)
-    vadd(vb, caption("fresh_caption"), 0, 0)
-    return vb
+    end, { name = "ip host", boxed = true })
+    vadd(a, UI.ip_host_box, 4, 0)
+    show(UI.ip_host_box, false)
+    for _, w in ipairs({ UI.steam_invite, UI.steam_note }) do show(w, false) end
+    hadd(hb, a, 1, nil, VALIGN_TOP)
+    -- column 2: friends in Steam
+    local b = new("VerticalBox")
+    UI.play_friends = b
+    UI.play_join_head = heading("play_h_join")
+    vadd(b, UI.play_join_head, 0, 8)
+    vadd(b, build_steam(), 0, 6)
+    UI.steam_to_ip = button("btn_go_ip", nil, function()
+        if UI.ip_section then UI.toggle_section(UI.ip_section, true) end
+    end)
+    vadd(b, UI.steam_to_ip, 6, 8)
+    UI.steam_help = caption("help_steam")
+    vadd(b, UI.steam_help, 8, 0)
+    show(UI.steam_help, false)
+    hadd(hb, b, 1, GAP, VALIGN_TOP)
+    -- column 3: joining by IP (not while in a world with others) ...
+    UI.ip_box = build_ip_box()
+    hadd(hb, UI.ip_box, 1, GAP, VALIGN_TOP)
+    -- ... or who is in the world: twice as wide, its rows in two columns
+    hadd(hb, build_players(), 2, GAP, VALIGN_TOP)
+    return hb
 end
-
 -- The co-op character for the «Персонаж» tab (no widgets: tests read it):
 -- { known, made, text, button }. sdc_charcreate (loaded by main.lua) keeps
 -- it in its public field `stored` (Mods/SDCoop/character.txt: sex, first /
@@ -1638,14 +2197,16 @@ function UI.refresh_char()
 end
 
 local function build_char()
-    local vb = new("VerticalBox")
-    vadd(vb, heading("sec_name"), 0, 8)
-    vadd(vb, input("player_name", "f_name_hint"), 0, 14)
+    local hb, cols = columns({ 1, 1, 1 })
+    -- the name
+    vadd(cols[1], heading("sec_name"), 0, 4)
+    vadd(cols[1], caption("char_name_cap"), 0, 10)
+    vadd(cols[1], input("player_name", "f_name_hint"), 0, 0)
 
-    vadd(vb, heading("sec_looks"), 0, 6)
     -- whether a co-op character exists (sdc_charcreate.stored)
-    UI.char_info = text("", 13, C.bone, { wrap = true })
-    vadd(vb, UI.char_info, 0, 8)
+    vadd(cols[2], heading("sec_looks"), 0, 4)
+    UI.char_info = text("", 14, C.cap, { wrap = true })
+    vadd(cols[2], UI.char_info, 0, 8)
     show(UI.char_info, false)
     UI.char_sig = nil
     -- the co-op character in the game's own creator (main menu, sdc_charcreate)
@@ -1658,70 +2219,41 @@ local function build_char()
     lrec.label = "looks"
     UI.looks_text = lt
     gate(lrec, UI.char_row)
-    vadd(UI.char_row, lb, 0, 4)
+    vadd(UI.char_row, lb, 2, 6)
     vadd(UI.char_row, caption("looks_caption"), 0, 0)
-    vadd(vb, UI.char_row, 0, 14)
-    UI.looks_off = ltext("looks_menu_only", 13, C.dim, { wrap = true })
-    vadd(vb, UI.looks_off, 0, 14)
+    vadd(cols[2], UI.char_row, 0, 0)
+    UI.looks_off = ltext("looks_menu_only", 14, C.cap, { wrap = true })
+    vadd(cols[2], UI.looks_off, 0, 0)
     show(UI.looks_off, false)
 
-    UI.rescue_title = heading("sec_rescue")
-    vadd(vb, UI.rescue_title, 0, 8)
     -- Client with a character: stuck in a wall, fell through the world, can't
     -- move -> the host puts the character next to itself or on a game start
     -- point (sdc_players.request_unstuck; alive, not in a vehicle, cooldown).
+    UI.rescue_title = heading("sec_rescue")
+    vadd(cols[3], UI.rescue_title, 0, 4)
     UI.unstuck_row = new("VerticalBox")
-    vadd(UI.unstuck_row, ltext("unstuck_caption", 13, C.dim, { wrap = true }), 0, 6)
-    local hb, hrec = button("btn_unstuck_host", nil, function()
+    vadd(UI.unstuck_row, ltext("unstuck_caption", 14, C.cap, { wrap = true }), 0, 10)
+    local ub, urec = button("btn_unstuck_host", "primary", function()
         UI.set_open(false)
         require("sdc_players").request_unstuck("host")
     end)
-    gate(hrec, UI.unstuck_row)
-    vadd(UI.unstuck_row, hb, 0, 6)
+    gate(urec, UI.unstuck_row)
+    vadd(UI.unstuck_row, ub, 0, 8)
     local sb, srec = button("btn_unstuck_start", nil, function()
         UI.set_open(false)
         require("sdc_players").request_unstuck("start")
     end)
     gate(srec, UI.unstuck_row)
     vadd(UI.unstuck_row, sb, 0, 0)
-    vadd(vb, UI.unstuck_row, 0, 10)
-    UI.char_offline = ltext("char_ingame_only", 13, C.dim, { wrap = true })
-    vadd(vb, UI.char_offline, 0, 0)
+    vadd(cols[3], UI.unstuck_row, 0, 0)
+    UI.char_offline = ltext("char_ingame_only", 14, C.cap, { wrap = true })
+    vadd(cols[3], UI.char_offline, 0, 0)
     show(UI.unstuck_row, false)
     show(UI.rescue_title, false)
     show(UI.char_offline, true)
     UI.char_state = nil
-    return vb
+    return hb
 end
-
-local function build_main_settings()
-    local b = new("VerticalBox")
-    for _, key in ipairs(i18n.MAIN) do
-        if i18n.schema_row(key) then vadd(b, check_row(key, CHECK_WRAP.main), 2, 2) end
-    end
-    return b
-end
-
-local function build_all_settings()
-    local b = new("VerticalBox")
-    vadd(b, caption("all_caption"), 2, 6)
-    for _, g in ipairs(i18n.groups()) do
-        local keys, id = g.keys, g.id
-        local h = section(function() return T("group_count", i18n.group_name(id), #keys) end, false, function()
-            local gb = new("VerticalBox")
-            for _, key in ipairs(keys) do
-                vadd(gb, check_row(key, CHECK_WRAP.group), 2, 2)
-                for _, nk in ipairs((i18n.NUMS_OF or {})[key] or {}) do
-                    if i18n.schema_row(nk) then vadd(gb, num_row(nk), 1, 1, 28) end
-                end
-            end
-            return gb
-        end, { name = "group " .. id, size = 14, height = 30, indent = 22 })
-        vadd(b, h, 0, 1)
-    end
-    return b
-end
-
 -- ---------------------------------------------------------------------------
 -- Bug reports: the GitHub issue form (prefilled) and the UE4SS.log folder
 -- ---------------------------------------------------------------------------
@@ -1794,24 +2326,38 @@ end
 local function on_bug_form()
     local url = UI.issue_url()
     local ok, err = launch(url, "issue form")
-    log.toast(ok and T("bug_opening_web") or T("bug_open_failed", url), ok and "info" or "warn", 8,
+    log.toast(function() return ok and T("bug_opening_web") or T("bug_open_failed", url) end, ok and "info" or "warn", 8,
         "bug report: issue form " .. (ok and "opened" or ("failed: " .. tostring(err))), "bug_open")
 end
 
 local function on_bug_logs()
     local dir = UI.log_dir()
     local ok, err = launch(UI.log_dir_url(), "log folder")
-    log.toast(ok and T("bug_opening_folder") or T("bug_open_failed", dir), ok and "info" or "warn", 8,
+    log.toast(function() return ok and T("bug_opening_folder") or T("bug_open_failed", dir) end, ok and "info" or "warn", 8,
         "bug report: log folder " .. (ok and "opened" or ("failed: " .. tostring(err))), "bug_open")
 end
 UI.on_bug_form, UI.on_bug_logs = on_bug_form, on_bug_logs
 
 -- This player's mod is older than another player's: the download page.
 local RELEASES_URL = "https://github.com/Chepchek/SurrounDead-Coop/releases/latest"
-function UI.on_get_update()
+function UI.open_update_page()
     local ok, err = launch(RELEASES_URL, "download page")
-    log.toast(ok and T("get_update_opening") or T("bug_open_failed", RELEASES_URL), ok and "info" or "warn", 8,
-        "update: download page " .. (ok and "opened" or ("failed: " .. tostring(err))), "get_update")
+    log.info("update: download page %s", ok and "opened" or ("failed: " .. tostring(err)))
+    return ok == true
+end
+
+function UI.on_get_update()
+    local ok = UI.open_update_page()
+    log.toast(function() return ok and T("get_update_opening") or T("bug_open_failed", RELEASES_URL) end, ok and "info" or "warn", 8,
+        "update: download page " .. (ok and "opened" or "failed"), "get_update")
+end
+
+-- The author's line under the footer: the mod's page.
+UI.PAGE_URL = "https://github.com/Chepchek/SurrounDead-Coop"
+function UI.on_mod_page()
+    local ok = launch(UI.PAGE_URL, "mod page")
+    log.toast(function() return ok and T("credit_opening") or T("bug_open_failed", UI.PAGE_URL) end, ok and "info" or "warn", 8,
+        "mod page " .. (ok and "opened" or "failed"), "mod_page")
 end
 
 -- True when someone in this world runs a newer version than this player.
@@ -1832,51 +2378,187 @@ end
 
 local function build_bug()
     local b = new("VerticalBox")
-    vadd(b, ltext(function() return T("bug_text", tostring(UI.VERSION)) end, 13, C.bone, { wrap = true }), 0, 8)
-    vadd(b, ltext("bug_template", 12, C.dim, { wrap = true }), 0, 10)
-    vadd(b, (button("btn_bug_form", "primary", on_bug_form)), 0, 6)
-    vadd(b, (button("btn_bug_logs", nil, on_bug_logs)), 0, 10)
-    vadd(b, caption("bug_path"), 0, 3)
+    vadd(b, ltext(function() return T("bug_text", tostring(UI.VERSION)) end, 15, C.text, { wrap = true }), 0, 8)
+    vadd(b, ltext("bug_template", 14, C.cap, { wrap = true }), 0, 12)
+    local btns = new("HorizontalBox")
+    hadd(btns, (button("btn_bug_form", "primary", on_bug_form)), 1, nil, VALIGN_FILL)
+    hadd(btns, (button("btn_bug_logs", nil, on_bug_logs)), 1, 10, VALIGN_FILL)
+    vadd(b, btns, 0, 12)
+    vadd(b, caption("bug_path"), 0, 4)
     -- the path as selectable text (when Explorer does not open)
     UI.bug_path_box = input_box(UI.log_dir(), nil)
     pcall(function() UI.bug_path_box:SetIsReadOnly(true) end)
-    pcall(function() UI.bug_path_box.WidgetStyle.TextStyle.Font.Size = 12 end)
+    pcall(function() UI.bug_path_box.WidgetStyle.TextStyle.Font.Size = 13 end)
     vadd(b, UI.bug_path_box, 0, 0)
     return b
 end
 
--- Footer link / error toast: the settings tab with this section open.
+-- Footer link / error notice: the Settings tab with this group shown.
 function UI.open_bug()
     UI.select_tab("settings")
-    if UI.bug_section then UI.toggle_section(UI.bug_section, true) end
-    if ue.valid(UI.scroll) then pcall(function() UI.scroll:ScrollToEnd() end) end
+    UI.select_group("bug")
 end
 
-local function build_settings()
+-- The mod's folder (config.ini) in Explorer.
+local function on_open_cfg()
+    local dir = tostring(UI.mod_dir or "")
+    local ok, err = false, "no mod folder"
+    if dir ~= "" then ok, err = launch(dir, "mod folder") end
+    log.toast(function() return ok and T("cfg_opening") or T("bug_open_failed", dir) end, ok and "info" or "warn", 8,
+        "settings: mod folder " .. (ok and "opened" or ("failed: " .. tostring(err))), "cfg_open")
+end
+
+-- ---------------------------------------------------------------------------
+-- The History: what the mod said since the game started (sdc_notice), the
+-- newest first. A group of the Settings tab; a fixed pool of rows, filled
+-- only when something changed.
+-- ---------------------------------------------------------------------------
+
+local LOG_ROWS = 30
+
+local function build_log()
     local vb = new("VerticalBox")
-    vadd(vb, heading("sec_lang"), 0, 8)
-    local row = new("HorizontalBox")
-    UI.lang_buttons = {}
-    local tip = lfn("lang_tip")
-    for i, v in ipairs({ "auto", "ru", "en" }) do
-        local bg, rec = button("lang_" .. v, nil, function() set_language(v) end, 34)
-        pcall(function() rec.w:SetToolTipText(FText(tip())) end)
-        bind(rec.w, tip, "tip")
-        hadd(row, bg, true, i > 1 and 6 or nil, VALIGN_FILL)
-        UI.lang_buttons[v] = rec
+    vadd(vb, caption("lg_caption"), 0, 8)
+    UI.log_empty = ltext("lg_empty", 14, C.cap, { wrap = true })
+    vadd(vb, UI.log_empty, 0, 0)
+    UI.log_rows = {}
+    for n = 1, LOG_ROWS do
+        local col = new("VerticalBox")
+        local t = text("", 14, C.text, { wrap = true })
+        vadd(col, t, 0, 0)
+        local sub = text("", 12, C.cap, { wrap = true })
+        vadd(col, sub, 1, 0)
+        local row = new("HorizontalBox")
+        local time = text("", 13, C.cap)
+        hadd(row, sized(time, 48), false, nil, VALIGN_TOP)
+        -- the dot: the message's kind (coral: an important one)
+        local d, ds = dot(C.line, 8)
+        local dslot = hadd(row, ds, false, 4, VALIGN_TOP)
+        pcall(function() dslot:SetPadding(margin(4, 6, 0, 0)) end)
+        hadd(row, col, true, 12, VALIGN_TOP)
+        local holder = new("VerticalBox")
+        vadd(holder, line(), 0, 8)
+        vadd(holder, row, 0, 8)
+        vadd(vb, holder, 0, 0)
+        show(holder, false)
+        UI.log_rows[n] = { holder = holder, time = time, text = t, sub = sub, edge = d }
     end
-    vadd(vb, row, 0, 4)
-    vadd(vb, caption("lang_caption"), 0, 12)
-    local main = section(lfn("sec_main"), true, build_main_settings, { name = "main", indent = 6 })
-    vadd(vb, main, 0, 4)
-    local all = section(lfn("sec_all"), false, build_all_settings, { name = "all", indent = 6 })
-    vadd(vb, all, 0, 8)
-    vadd(vb, caption("settings_note"), 4, 12)
-    local bug, bug_sec = section(lfn("sec_bug"), false, build_bug, { name = "bug", indent = 6 })
-    UI.bug_section = bug_sec
-    vadd(vb, bug, 0, 0)
-    update_lang_buttons()
+    UI.log_sig = nil
     return vb
+end
+
+-- What the History lists (no widgets; tests read it): { time, text, sub,
+-- kind, major, open }.
+function UI.log_model()
+    local out = {}
+    for _, it in ipairs(notice.history(LOG_ROWS)) do
+        local sub = ""
+        if it.level == "major" then
+            sub = it.acked and T(it.how == "toast" and "lg_toast" or "lg_read") or T("lg_waiting")
+        elseif it.level == "live" then
+            sub = it.acked and T("lg_over") or T("lg_live")
+        end
+        out[#out + 1] = { time = os.date("%H:%M", it.at), text = it.text, sub = sub, kind = it.kind,
+                          major = it.level == "major", open = not it.acked }
+    end
+    return out
+end
+
+function UI.refresh_log()
+    if not UI.log_rows or UI.tab ~= "settings" or UI.group ~= "log" then return end
+    local sig = tostring(notice.rev) .. i18n.language()
+    if sig == UI.log_sig then return end
+    UI.log_sig = sig
+    local m = UI.log_model()
+    show(UI.log_empty, #m == 0, VIS_HIT_TEST_INVISIBLE)
+    for n, row in ipairs(UI.log_rows) do
+        local e = m[n]
+        show(row.holder, e ~= nil)
+        if e then
+            pcall(function() row.time:SetText(FText(e.time)) end)
+            pcall(function() row.text:SetText(FText(e.text)) end)
+            pcall(function() row.sub:SetText(FText(e.sub)) end)
+            show(row.sub, e.sub ~= "", VIS_HIT_TEST_INVISIBLE)
+            local c = e.major and C.coral or (e.kind == "info" and C.line or KIND[e.kind] or C.line)
+            pcall(function() row.edge:SetBrushColor(c) end)
+        end
+    end
+end
+
+-- The Settings tab: on the left the list of groups (sdc_uitext.GROUPS: the
+-- settings a player has a reason to change, by what they are about; then
+-- the History and the bug report), in the middle the chosen group, built
+-- when first shown; on the right the language and where the other switches
+-- (the ones that only undo a fix) are.
+local function build_settings()
+    local hb = new("HorizontalBox")
+    local list, mid, right = new("VerticalBox"), new("VerticalBox"), new("VerticalBox")
+    UI.groups = {}
+    local order = {}
+    local function group(id, title_f, build_body, items)
+        local t = text(title_f(), 15, COL.seg.text, { bold = true })
+        bind(t, title_f)
+        local row = new("HorizontalBox")
+        hadd(row, t, true)
+        local note
+        if items then
+            -- how many settings the group has for this player's role
+            local nf = function() return tostring(group_count(items)) end
+            local nt = text(nf(), 13, C.cap)
+            bind(nt, nf)
+            hadd(row, nt, false, 8)
+            note = { w = nt, f = nf }
+        end
+        local sb = new("SizeBox")
+        pcall(function() sb:SetMinDesiredHeight(38) end)
+        local ss = sb:SetContent(row)
+        pcall(function() ss:SetVerticalAlignment(VALIGN_CENTER) end)
+        pcall(function() ss:SetPadding(margin(14, 2, 12, 2)) end)
+        local bg, rec = clickable(sb, COL.seg, function() UI.select_group(id) end, "group " .. id)
+        rec.text, rec.pair = t, PAIR.seg
+        vadd(list, bg, 0, 3)
+        local holder = new("VerticalBox")
+        vadd(mid, holder, 0, 0)
+        show(holder, false)
+        local sec = { open = false, holder = holder, build = build_body, built = false, tab = CTX.tab,
+                      parent = nil, indent = 0, right = 0, name = "group " .. id, group = id, note = note }
+        UI.sections[#UI.sections + 1] = sec
+        UI.groups[id] = { sec = sec, rec = rec, btn = bg }
+        order[#order + 1] = id
+        if items then UI.group_secs[#UI.group_secs + 1] = { sec = sec, items = items, btn = bg, id = id } end
+        return sec
+    end
+    for _, g in ipairs(uitext.GROUPS) do
+        local items = g.items
+        group(g.id, lfn("set_sec_" .. g.id), function() return settings_list(items) end, items)
+    end
+    vadd(list, line(), 6, 9)
+    local lf = function()
+        local n = #notice.pending()
+        return n > 0 and T("tab_log_n", n) or T("tab_log")
+    end
+    group("log", lf, build_log)
+    UI.log_title, UI.log_title_f = UI.groups.log.rec.text, lf
+    UI.bug_section = group("bug", lfn("sec_bug"), build_bug)
+
+    vadd(right, subhead("sec_lang"), 0, 8)
+    local seg, recs = segments({ { "auto", "lang_auto" }, { "ru", "lang_ru" }, { "en", "lang_en" } }, set_language,
+        { vertical = true, tip = lfn("lang_tip") })
+    UI.lang_buttons = recs
+    vadd(right, seg, 0, 6)
+    vadd(right, caption("lang_caption"), 0, 16)
+    vadd(right, line(), 0, 14)
+    vadd(right, caption("set_cfg_caption"), 0, 10)
+    vadd(right, (button("btn_open_cfg", nil, on_open_cfg)), 0, 0)
+
+    hadd(hb, sized(list, 300, nil), false, nil, VALIGN_TOP)
+    hadd(hb, mid, 1, GAP, VALIGN_TOP)
+    hadd(hb, sized(right, 300, nil), false, GAP, VALIGN_TOP)
+    update_lang_buttons()
+    local first = UI.groups[UI.group or ""] and UI.group or order[1]
+    UI.group = nil
+    UI.select_group(first, true)
+    return hb
 end
 
 -- ---------------------------------------------------------------------------
@@ -1894,22 +2576,17 @@ local ACCESS_MODES = { "open", "password", "approve", "list" }
 local IS_MODE = { open = true, password = true, approve = true, list = true }
 
 local function update_mode_buttons(mode)
-    for v, rec in pairs(UI.mode_buttons or {}) do
-        local colors = v == mode and COL.primary or COL.secondary
-        if rec.colors ~= colors then
-            rec.colors, rec.hovered = colors, false
-            if ue.valid(rec.bg) then pcall(function() rec.bg:SetBrushColor(colors.base) end) end
-        end
-    end
+    for v, rec in pairs(UI.mode_buttons or {}) do set_chosen(rec, v == mode) end
 end
 
 -- Row `i` of a World tab list (into L.box, after the rows built so far).
 local function world_row(L, i)
     local hb = new("HorizontalBox")
-    local name = text("", 14, C.bone)
+    local name = text("", 15, C.text, { bold = true })
     pcall(function() name.Clipping = 1 end)    -- EWidgetClipping::ClipToBounds
+    pcall(function() name.TextOverflowPolicy = 1 end)
     hadd(hb, name, true, 2)
-    local info = text("", 12, C.dim)
+    local info = text("", 13, C.cap)
     hadd(hb, info, false, 8)
     local acts = new("HorizontalBox")
     for j, b in ipairs(L.btns) do
@@ -1927,7 +2604,7 @@ local function world_row(L, i)
     end
     hadd(hb, acts, false, 8)
     show(acts, false)
-    vadd(L.box, hb, 0, 1)
+    vadd(L.box, hb, 2, 2)
     show(hb, false)
     L.rows[i] = { row = hb, name = name, info = info, acts = acts }
 end
@@ -1955,11 +2632,11 @@ local function world_list(vb, n, btns, empty_key, outer)
     L.box = new("VerticalBox")
     vadd(vb, L.box, 0, 0)
     for i = 1, n do world_row(L, i) end
-    L.more = text("", 12, C.dim)
+    L.more = text("", 13, C.cap)
     vadd(vb, L.more, 0, 2)
     show(L.more, false)
     if empty_key then
-        L.empty = ltext(empty_key, 13, C.dim, { wrap = true })
+        L.empty = ltext(empty_key, 14, C.cap, { wrap = true })
         vadd(vb, L.empty, 0, 0)
         show(L.empty, false)
     end
@@ -2011,91 +2688,110 @@ end
 
 local function build_world()
     local vb = new("VerticalBox")
-    UI.world_guest = ltext("wa_guest", 13, C.dim, { wrap = true })
+    UI.world_guest = ltext("wa_guest", 14, C.cap, { wrap = true })
     vadd(vb, UI.world_guest, 0, 0)
-    local host = new("VerticalBox")
+    -- not hosting yet: the rules can be set up beforehand
+    UI.world_note = ltext("wa_edit_note", 14, C.amber, { wrap = true })
+    vadd(vb, UI.world_note, 0, 14)
+    show(UI.world_note, false)
+    -- three columns: who can join | the rules | the rest of them, the lists
+    local host, cols = columns({ 1, 1, 1 })
+    local c1, c2, c3 = cols[1], cols[2], cols[3]
     UI.world_host = host
     UI.world_rows = {}
     -- who can join: four exclusive options, two a row (saved at once), the
     -- mode's caption
-    vadd(host, heading("wa_sec_access"), 0, 8)
-    UI.mode_buttons = {}
-    local tip = lfn("wa_mode_tip")
-    local row
-    for i, v in ipairs(ACCESS_MODES) do
-        if i % 2 == 1 then
-            row = new("HorizontalBox")
-            vadd(host, row, i > 1 and 6 or 0, i + 1 >= #ACCESS_MODES and 4 or 0)
-        end
-        local bg, rec = button("wa_mode_" .. v, nil, function() UI.on_world_mode(v) end, 34)
-        pcall(function() rec.w:SetToolTipText(FText(tip())) end)
-        bind(rec.w, tip, "tip")
-        gate(rec, host)
-        hadd(row, bg, true, i % 2 == 0 and 6 or nil, VALIGN_FILL)
-        UI.mode_buttons[v] = rec
-    end
-    UI.world_caption = text("", 12, C.dim, { wrap = true })
-    vadd(host, UI.world_caption, 0, 2)
-    UI.world_limit = text("", 12, C.dim, { wrap = true })
-    vadd(host, UI.world_limit, 0, 2)
+    vadd(c1, heading("wa_sec_access"), 0, 10)
+    local modes = {}
+    for i, v in ipairs(ACCESS_MODES) do modes[i] = { v, "wa_mode_" .. v } end
+    local seg, recs = segments(modes, function(v) UI.on_world_mode(v) end,
+        { per_row = 2, tip = lfn("wa_mode_tip"), height = 38 })
+    for _, rec in pairs(recs) do gate(rec, host) end
+    UI.mode_buttons = recs
+    vadd(c1, seg, 0, 8)
+    UI.world_caption = text("", 14, C.cap, { wrap = true })
+    vadd(c1, UI.world_caption, 0, 2)
+    UI.world_limit = text("", 14, C.cap, { wrap = true })
+    vadd(c1, UI.world_limit, 0, 2)
     show(UI.world_limit, false)
-    -- the join password (only with «По паролю»): its own Save (the panel's
-    -- footer saves the settings tab, and opening the panel refills fields)
+    -- the join password (only with «По паролю»): its own Save (opening the
+    -- panel refills fields)
     UI.world_pw_box = new("VerticalBox")
-    vadd(UI.world_pw_box, ltext("wa_pw_title", 12, C.dim), 0, 3)
+    vadd(UI.world_pw_box, ltext("wa_pw_title", 13, C.cap), 0, 4)
     local prow = new("HorizontalBox")
     UI.world_pw = input_box("", lfn("wa_pw_hint"))
     hadd(prow, UI.world_pw, true, nil, VALIGN_FILL)
-    local pb, prec = button("wa_pw_save", "primary", function() UI.on_world_pw_save() end, 34)
+    local pb, prec = button("wa_pw_save", "primary", function() UI.on_world_pw_save() end, 38)
     gate(prec, host, UI.world_pw_box)
-    hadd(prow, sized(pb, 130), false, 8, VALIGN_FILL)
+    hadd(prow, sized(pb, 140), false, 8, VALIGN_FILL)
     vadd(UI.world_pw_box, prow, 0, 4)
-    UI.world_pw_state = text("", 12, C.dim, { wrap = true })
+    UI.world_pw_state = text("", 13, C.cap, { wrap = true })
     vadd(UI.world_pw_box, UI.world_pw_state, 0, 2)
     vadd(UI.world_pw_box, caption("wa_pw_cap"), 0, 0)
-    vadd(host, UI.world_pw_box, 8, 2)
+    vadd(c1, UI.world_pw_box, 10, 2)
     show(UI.world_pw_box, false)
     fill_world_pw()
-    -- the world's rules for the players (saved at once): the game's cheats,
-    -- friendly fire (sdc_ffire) with what "off" means
-    vadd(host, heading("wa_sec_rules"), 12, 6)
-    UI.world_cheats = check_row("client_cheats", CHECK_WRAP.main)
-    vadd(host, UI.world_cheats, 0, 4)
-    UI.world_ff = check_row("friendly_fire", CHECK_WRAP.main)
-    vadd(host, UI.world_ff, 0, 2)
-    vadd(host, caption("wa_ff_cap"), 0, 14)
-    -- knockdown and revive by a teammate (sdc_down)
-    UI.world_down = check_row("down_enabled", CHECK_WRAP.main)
-    vadd(host, UI.world_down, 0, 2)
-    vadd(host, caption("wa_down_cap"), 0, 14)
-    UI.world_checks = { client_cheats = UI.world_cheats, friendly_fire = UI.world_ff, down_enabled = UI.world_down }
+    -- how many players, you included (applied at once, as every field)
+    local lim = new("HorizontalBox")
+    local lcol = new("VerticalBox")
+    vadd(lcol, ltext(function() return uitext.label("max_players") end, 15, C.text, { bold = true, wrap = true }), 0, 2)
+    vadd(lcol, ltext(function() return uitext.short("max_players") end, 14, C.cap, { wrap = true }), 0, 0)
+    hadd(lim, lcol, true, nil, VALIGN_TOP)
+    hadd(lim, (stepper("max_players")), false, 14, VALIGN_TOP)
+    UI.fields.max_players.rule = true
+    vadd(c1, line(), 14, 0)
+    vadd(c1, lim, 12, 0)
+    -- the game's own save of this world
+    UI.world_save_row = new("VerticalBox")
+    vadd(UI.world_save_row, line(), 14, 12)
+    local sb, srec = button("wa_btn_save", nil, function() UI.on_world_save() end)
+    gate(srec, host, UI.world_save_row)
+    vadd(UI.world_save_row, sb, 0, 6)
+    vadd(UI.world_save_row, caption("wa_save_cap"), 0, 0)
+    vadd(c1, UI.world_save_row, 0, 0)
+    show(UI.world_save_row, false)
+
+    -- the world's rules for the players (sdc_uitext.RULES; applied at once):
+    -- friendly fire, knockdown, sleep, moving to each other, the game's cheats
+    vadd(c2, heading("wa_sec_rules"), 0, 4)
+    vadd(c2, caption("wa_rules_cap"), 0, 2)
+    -- in two columns: all of them in sight without scrolling
+    local rules, half = { {}, {} }, math.ceil(#uitext.RULES / 2)
+    for n, it in ipairs(uitext.RULES) do
+        local part = rules[n <= half and 1 or 2]
+        part[#part + 1] = { key = it.key, who = nil, when = it.when, nums = it.nums, rule = true }
+    end
+    vadd(c2, settings_list(rules[1]), 0, 0)
+    vadd(c3, settings_list(rules[2]), 0, 20)
+
     -- waiting for the host's answer
     UI.world_wait_box = new("VerticalBox")
-    vadd(UI.world_wait_box, heading("wa_sec_waiting"), 0, 6)
+    vadd(UI.world_wait_box, heading("wa_sec_waiting"), 0, 8)
     UI.world_rows.wait = world_list(UI.world_wait_box, WORLD_ROWS.wait, {
         { "wa_btn_allow", "wa_allow_tip", function(i) UI.on_world_allow(i) end, "allow" },
         { "wa_btn_deny", "wa_deny_tip", function(i) UI.on_world_deny(i) end, "deny" },
     }, "wa_waiting_none", host)
-    vadd(host, UI.world_wait_box, 0, 14)
+    vadd(c3, UI.world_wait_box, 0, 16)
     show(UI.world_wait_box, false)
     -- turned away lately
     UI.world_recent_box = new("VerticalBox")
-    vadd(UI.world_recent_box, heading("wa_sec_recent"), 0, 6)
+    vadd(UI.world_recent_box, heading("wa_sec_recent"), 0, 8)
     UI.world_rows.recent = world_list(UI.world_recent_box, WORLD_ROWS.recent, {
         { "wa_btn_add", "wa_add_tip", function(i) UI.on_world_add(i) end, "add to list" },
     }, nil, host)
-    vadd(host, UI.world_recent_box, 0, 14)
+    vadd(c3, UI.world_recent_box, 0, 16)
     show(UI.world_recent_box, false)
     -- the allowed list
     local ab = new("VerticalBox")
-    vadd(ab, heading("wa_sec_allowed"), 0, 6)
+    vadd(ab, heading("wa_sec_allowed"), 0, 8)
     UI.world_rows.allowed = world_list(ab, WORLD_ROWS.allowed, {
         { "wa_btn_remove", "wa_remove_tip", function(i) UI.on_world_remove(i) end, "remove from list" },
     }, "wa_allowed_none", host)
-    vadd(host, ab, 0, 14)
-    -- bans (moved here from the settings)
+    UI.world_allowed_box = ab
+    vadd(c3, ab, 0, 16)
+    -- bans
     local bb = new("VerticalBox")
-    vadd(bb, heading("sec_bans"), 0, 6)
+    vadd(bb, heading("sec_bans"), 0, 8)
     UI.world_rows.bans = world_list(bb, WORLD_ROWS.bans, {
         { "wa_btn_unban", "wa_unban_tip", function(i) UI.on_world_unban(i) end, "unban" },
     }, "bans_none", host)
@@ -2108,30 +2804,21 @@ local function build_world()
             return
         end
         UI.on_world_unban_all()
-    end, 32)
+    end, 36)
     urec = brec
     gate(urec, host)
     UI.world_unban_all, UI.world_unban_all_text = ub, utext
-    vadd(bb, ub, 4, 0)
+    vadd(bb, ub, 6, 0)
     show(ub, false)
-    vadd(host, bb, 0, 14)
-    -- the game's own save of this world
-    UI.world_save_row = new("VerticalBox")
-    local sb, srec = button("wa_btn_save", nil, function() UI.on_world_save() end)
-    gate(srec, host, UI.world_save_row)
-    vadd(UI.world_save_row, sb, 0, 4)
-    vadd(UI.world_save_row, caption("wa_save_cap"), 0, 0)
-    vadd(host, UI.world_save_row, 0, 0)
-    show(UI.world_save_row, false)
+    UI.world_bans_box = bb
+    vadd(c3, bb, 0, 0)
     vadd(vb, host, 0, 0)
     show(host, false)
     UI.world_sig = nil
     return vb
 end
 
-local PAGES = { steam = build_steam_page, ip = build_ip_page, char = build_char, world = build_world,
-                settings = build_settings }
-
+local PAGES = { play = build_play, char = build_char, world = build_world, settings = build_settings }
 -- What the World tab shows (no widgets; tests read it):
 --   { host, guest (not the host: one line), mode, caption, limit,
 --     show_pw (the password field: mode "password"), pw_set, pw_state,
@@ -2143,7 +2830,10 @@ function UI.world_model()
     local role = UI.test_role or st.role
     local a = admin()
     local m = { host = role == "host" and a ~= nil, waiting = {}, recent = {}, allowed = {}, bans = {} }
-    if not m.host then
+    -- the owner of a world, open or not yet: who can join and the rules are
+    -- its settings (a client sees one line)
+    m.edit = (m.host or role == "standalone") and a ~= nil
+    if not m.edit then
         m.guest = T("wa_guest")
         return m
     end
@@ -2190,7 +2880,7 @@ function UI.world_model()
     end
     m.unban_sure = #m.bans > 0 and UI.unban_all_at ~= nil and os.clock() - UI.unban_all_at <= BAN_CONFIRM_S
     m.saving = call("saving") == true
-    m.can_save = type(a.save_world) == "function" and not UI.real_menu()
+    m.can_save = m.host and type(a.save_world) == "function" and not UI.real_menu()
     return m
 end
 
@@ -2199,7 +2889,7 @@ end
 function UI.refresh_world()
     if not UI.world_rows or not ue.valid(UI.world_host) then return end
     local m = UI.world_model()
-    local parts = { tostring(m.host), m.guest or "", m.mode or "", m.caption or "", m.limit or "",
+    local parts = { tostring(m.host), tostring(m.edit), m.guest or "", m.mode or "", m.caption or "", m.limit or "",
                     tostring(m.show_waiting), tostring(m.show_recent), tostring(m.can_save), tostring(m.saving),
                     tostring(m.unban_sure), tostring(m.show_pw), m.pw_state or "" }
     for _, list in ipairs({ m.waiting, m.recent, m.allowed, m.bans }) do
@@ -2211,9 +2901,10 @@ function UI.refresh_world()
     local sig = table.concat(parts, "\1")
     if sig == UI.world_sig then return end
     UI.world_sig = sig
-    show(UI.world_guest, not m.host, VIS_HIT_TEST_INVISIBLE)
-    show(UI.world_host, m.host)
-    if not m.host then return end
+    show(UI.world_guest, not m.edit, VIS_HIT_TEST_INVISIBLE)
+    show(UI.world_note, m.edit and not m.host, VIS_HIT_TEST_INVISIBLE)
+    show(UI.world_host, m.edit)
+    if not m.edit then return end
     update_mode_buttons(m.mode)
     pcall(function() UI.world_caption:SetText(FText(m.caption)) end)
     pcall(function() UI.world_limit:SetText(FText(m.limit or "")) end)
@@ -2221,7 +2912,7 @@ function UI.refresh_world()
     show(UI.world_pw_box, m.show_pw == true)
     if m.show_pw then
         pcall(function() UI.world_pw_state:SetText(FText(m.pw_state or "")) end)
-        set_color(UI.world_pw_state, m.pw_set and C.ok or C.warn)
+        set_color(UI.world_pw_state, m.pw_set and C.green or C.amber)
     end
     show(UI.world_wait_box, m.show_waiting)
     fill_rows(UI.world_rows.wait, m.waiting)
@@ -2229,6 +2920,9 @@ function UI.refresh_world()
     fill_rows(UI.world_rows.recent, m.recent)
     fill_rows(UI.world_rows.allowed, m.allowed)
     fill_rows(UI.world_rows.bans, m.bans)
+    -- an empty list takes no room; the allowed one stays where the mode uses it
+    show(UI.world_allowed_box, #m.allowed > 0 or m.mode ~= "open")
+    show(UI.world_bans_box, #m.bans > 0)
     show(UI.world_unban_all, #m.bans > 0)
     pcall(function() UI.world_unban_all_text:SetText(FText(T(m.unban_sure and "btn_ban_sure" or "btn_unban"))) end)
     show(UI.world_save_row, m.can_save)
@@ -2304,15 +2998,26 @@ end
 
 function UI.on_world_save() world_act("save_world") end
 
--- The World tab's copy of a setting (client_cheats, friendly_fire) was
--- clicked: applied and saved at once (the players hear of a friendly fire
--- switch from sdc_admin's RULES|ff within a second; the host gets a notice).
+-- A world rule was changed (already in the config and saved, as every
+-- field): the players hear of a friendly fire or knockdown switch from
+-- sdc_admin's RULES within a second; the host gets a notice.
 function UI.on_world_check(key, v)
-    cfg.set(key, v)
-    local ok = cfg.save()
-    log.info("ui: world: %s = %s (saved: %s)", key, tostring(v), tostring(ok))
-    if key == "friendly_fire" then log.say(v and "ff_on_host" or "ff_off_host", "info", 6) end
-    if key == "down_enabled" then log.say(v and "down_on_host" or "down_off_host", "info", 6) end
+    UI.world_sig = nil
+    -- A rule answers at once, so nobody wonders whether the tick counted.
+    -- The host's own sentences where there are some (players are told by
+    -- sdc_ffire / sdc_down); with no world open yet there is nobody to tell.
+    local hosting = session.state.role == "host"
+    if hosting and key == "friendly_fire" then
+        log.say(v and "ff_on_host" or "ff_off_host", "info", 6)
+    elseif hosting and key == "down_enabled" then
+        log.say(v and "down_on_host" or "down_off_host", "info", 6)
+    elseif type(v) == "boolean" then
+        log.toast(function() return T(v and "wa_rule_on" or "wa_rule_off", uitext.label(key)) end, "info", 5,
+            "world rule " .. key .. " = " .. tostring(v), "world_rule")
+    else
+        log.toast(function() return T("wa_rule_num", uitext.label(key), tostring(v)) end, "info", 5,
+            "world rule " .. key .. " = " .. log.ascii(tostring(v)), "world_rule")
+    end
 end
 
 -- ---------------------------------------------------------------------------
@@ -2323,146 +3028,425 @@ local function step(what)
     if UI.builds <= 1 then log.info("ui: build: %s", what) else log.debug("ui: build: %s", what) end
 end
 
-local function build_header()
-    local hb = new("HorizontalBox")
-    local title = ltext("title", 26, C.bone, { bold = true })
-    game_font(title, 26)
-    hadd(hb, title, true, 0, VALIGN_CENTER)
-    hadd(hb, ltext(lfn("version", UI.VERSION), 12, C.dim), false, 10, VALIGN_CENTER)
-    return hb
-end
-
-local function build_status()
-    local hb = new("HorizontalBox")
-    UI.status_dot = box(nil, C.dim)
-    -- a round dot where the engine allows it (rounded brush), else a square
-    pcall(function()
-        local br = UI.status_dot.Background
-        br.DrawAs = 4                       -- ESlateBrushDrawType::RoundedBox
-        br.OutlineSettings.RoundingType = 1 -- HalfHeightRadius
-    end)
-    local ds = hadd(hb, sized(UI.status_dot, 10, 10), false, nil, VALIGN_TOP)
-    pcall(function() ds:SetPadding(margin(0, 5, 0, 0)) end)
-    local col = new("VerticalBox")
-    UI.status_title = text("", 14, C.bone, { bold = true, wrap = true })
-    vadd(col, UI.status_title, 0, 2)
-    UI.status_body = text("", 12, C.dim, { wrap = true })
-    vadd(col, UI.status_body, 0, 0)
-    UI.update_btn = button("btn_get_update", "primary", UI.on_get_update)
-    vadd(col, UI.update_btn, 6, 0)
-    show(UI.update_btn, UI.mod_outdated())
-    UI.update_btn_shown = nil
-    hadd(hb, col, true, 10, VALIGN_TOP)
-    return hb
-end
-
--- Under the status line, on every tab: what this machine can do next (open
--- its world for friends - the host side of both Steam and IP joining - or
--- disconnect), and who is in the world.
-local function build_header_extra()
-    local vb = new("VerticalBox")
-    UI.host_row = new("VerticalBox")
-    local hb, hrec = button("btn_host", "primary", on_host)
-    gate(hrec, UI.host_row)
-    vadd(UI.host_row, hb, 0, 3)
-    UI.host_caption_menu = caption("host_caption")
-    vadd(UI.host_row, UI.host_caption_menu, 0, 0)
-    UI.host_caption_world = caption("host_caption_world")
-    vadd(UI.host_row, UI.host_caption_world, 0, 0)
-    show(UI.host_caption_world, false)
-    vadd(vb, UI.host_row, 10, 0)
-    show(UI.host_row, false)
-    UI.disconnect_row = button("btn_disconnect", nil, function() session.disconnect() end)
-    vadd(vb, UI.disconnect_row, 10, 0)
-    show(UI.disconnect_row, false)
-    vadd(vb, build_players(), 10, 0)
-    return vb
-end
-
-local function build_tabs()
+-- The strip at the sheet's top: the tabs, and at its right end the state in
+-- one sentence with who is in the world (UI.status_model).
+local function build_strip()
     local row = new("HorizontalBox")
     UI.tab_ui = {}
     for i, id in ipairs(TABS) do
         local col = new("VerticalBox")
-        -- 14, not 15: five Russian (and English) labels overflowed the 480 panel
-        local t = ltext("tab_" .. id, 14, C.dim, { bold = true, justify = JUSTIFY_CENTER })
-        game_font(t, 14)
+        local t = ltext("tab_" .. id, 18, C.cap, { bold = true, justify = JUSTIFY_CENTER })
+        game_font(t, 18)
         local sb = new("SizeBox")
-        pcall(function() sb:SetMinDesiredHeight(36) end)
+        pcall(function() sb:SetMinDesiredHeight(49) end)
         local ss = sb:SetContent(t)
         pcall(function() ss:SetVerticalAlignment(VALIGN_CENTER) end)
-        pcall(function() ss:SetPadding(margin(2, 0, 2, 0)) end)
-        local tb, trec = clickable(sb, COL.ghost, function() UI.pick_tab(id) end, "tab " .. id)
-        -- the button's own side padding (12) is what made four tabs too wide
+        pcall(function() ss:SetPadding(margin(6, 0, 6, 0)) end)
+        local tb, trec = clickable(sb, COL.ghost, function() UI.pick_tab(id) end, "tab " .. id, false)
+        -- the button's own side padding (12) is not the tab's
         pcall(function()
             local style = trec.w.WidgetStyle
             style.NormalPadding.Left, style.NormalPadding.Right = 4, 4
             style.PressedPadding.Left, style.PressedPadding.Right = 4, 4
         end)
         vadd(col, tb, 0, 0)
+        -- the chosen tab's line
         local bar = box(nil, C.clear)
-        vadd(col, sized(bar, nil, 3), 0, 0)
-        -- left-aligned, as wide as their labels (+ the button padding): the
-        -- game font is wider than the engine font, equal thirds crowded them
-        hadd(row, col, false, i > 1 and 3 or nil, VALIGN_FILL)
-        UI.tab_ui[id] = { text = t, bar = bar }
+        vadd(col, sized(bar, nil, 3), 0, 0, 10, 10)
+        hadd(row, col, false, i > 1 and 14 or nil, VALIGN_FILL)
+        gate(trec, col)
+        UI.tab_ui[id] = { text = t, bar = bar, col = col }
     end
-    return row
+    local st = new("HorizontalBox")
+    local d, ds = dot(C.off, 10)
+    UI.status_dot = d
+    hadd(st, ds, false)
+    UI.status_title = text("", 15, C.text)
+    pcall(function() UI.status_title.Clipping = 1 end)
+    pcall(function() UI.status_title.TextOverflowPolicy = 1 end)
+    hadd(st, UI.status_title, false, 12)
+    UI.status_players = text("", 15, C.cap)
+    hadd(st, UI.status_players, false, 8)
+    local s = hadd(row, st, true, 24)
+    pcall(function() s:SetHorizontalAlignment(HALIGN_RIGHT) end)
+    return box(row, C.strip, PAD - 10, 0, PAD, 0)
 end
 
-local function build_footer()
+-- ---------------------------------------------------------------------------
+-- Notices (sdc_notice keeps them; here they are drawn).
+--   Over the game, top centre under the compass: an important notice is a
+--   card with a coral dot for notice.CARD_S, then one compact line counts
+--   the ones not yet acknowledged; a wait (a join request) is a line while
+--   it lasts. Ordinary messages are the game's own notifications
+--   (sdc_lobby); only where those are not there (main menu, panel open)
+--   they are short lines here, the dot in the colour of their kind.
+--   In the panel, under the tabs: the newest important notice in full with
+--   "Got it" (and what can be done about it), until none is left.
+-- ---------------------------------------------------------------------------
+
+local NOTICE_W = 620
+local NOTICE_Y = 92        -- under the compass (the game's notifications are on the right)
+local CARDS, LIVES, TOASTS = 2, 2, 4
+
+local function menu_key() return tostring(cfg.get("menu_key") or "F7") end
+
+local function notice_line(size, wrap_at, bold, color)
+    local t = text("", size, color or C.text, { bold = bold })
+    pcall(function() t.WrapTextAt = wrap_at end)
+    return t
+end
+
+local function build_notices()
     local vb = new("VerticalBox")
-    local row = new("HorizontalBox")
-    hadd(row, (button("btn_save", nil, function() save_settings(false) end)), true, nil, VALIGN_FILL)
-    hadd(row, (button("btn_close", nil, function() UI.set_open(false) end)), true, 8, VALIGN_FILL)
-    vadd(vb, row, 0, 4)
-    -- "report a bug" (a link to its section) on the left, the menu key on
-    -- the right (it wraps rather than running into the link)
-    local hints = new("HorizontalBox")
-    local link = ltext("bug_link", 12, C.amber, { bold = true })
-    local lb = new("SizeBox")
-    pcall(function() lb:SetMinDesiredHeight(24) end)
-    local ls = lb:SetContent(link)
-    pcall(function() ls:SetVerticalAlignment(VALIGN_CENTER) end)
-    pcall(function() ls:SetPadding(margin(0, 0, 0, 0)) end)
-    hadd(hints, (clickable(lb, COL.ghost, function() UI.open_bug() end, "bug link")), false, nil)
-    local key = tostring(cfg.get("menu_key") or "F7")
-    hadd(hints, ltext(lfn("hint_key", key), 11, C.dim, { wrap = true, justify = 2 }), true, 8)
-    vadd(vb, hints, 0, 0)
+    local N = { cards = {}, lives = {}, toasts = {} }
+    local function centre(slot) pcall(function() slot:SetHorizontalAlignment(HALIGN_CENTER) end) end
+    -- an important notice: a card with a coral dot, its text, how to answer it
+    for n = 1, CARDS do
+        local col = new("VerticalBox")
+        local t = notice_line(16, NOTICE_W - 84, true)
+        vadd(col, t, 0, 6)
+        local hint = notice_line(13, NOTICE_W - 84, false, C.cap)
+        vadd(col, hint, 0, 0)
+        local hb = new("HorizontalBox")
+        local _, ds = dot(C.coral, 12)
+        local s = hadd(hb, ds, false, nil, VALIGN_TOP)
+        pcall(function() s:SetPadding(margin(0, 5, 0, 0)) end)
+        hadd(hb, col, true, 16, VALIGN_TOP)
+        local card = sized(box(hb, C.card, 22, 16, 22, 18, 12), NOTICE_W)
+        vadd(vb, card, 0, 8)
+        show(card, false)
+        N.cards[n] = { box = card, text = t, hint = hint }
+    end
+    -- one line: a dot, what it says, what to press
+    local function chip(color, wrap_at)
+        local hb = new("HorizontalBox")
+        local d, ds = dot(color, 10)
+        hadd(hb, ds, false)
+        local t = notice_line(15, wrap_at or (NOTICE_W - 60), true)
+        hadd(hb, t, false, 12)
+        local hint = text("", 14, C.cap)
+        hadd(hb, hint, false, 14)
+        local row = box(hb, C.card, 18, 9, 20, 10, 10)
+        local s = vadd(vb, row, 0, 8)
+        centre(s)
+        show(row, false)
+        return { box = row, text = t, hint = hint, edge = d }
+    end
+    N.chip = chip(C.coral)
+    for n = 1, LIVES do N.lives[n] = chip(C.amber) end
+    -- ordinary messages where the game's own notifications are not there
+    for n = 1, TOASTS do N.toasts[n] = chip(C.cap, 700) end
+    -- a mod error: where to report it
+    N.err_hint = text("", 13, C.cap, { justify = JUSTIFY_CENTER })
+    N.err_box = box(N.err_hint, C.card, 14, 6, 14, 7, 8)
+    centre(vadd(vb, N.err_box, 0, 0))
+    show(N.err_box, false)
+    UI.nw = N
+    UI.notice_sig = nil
+    pcall(function() vb:SetVisibility(VIS_HIT_TEST_INVISIBLE) end)
     return vb
 end
 
+-- The same messages while the panel is open: lines inside it, right above
+-- the footer (the page above them does not move when one comes or goes).
+function UI.build_panel_notices()
+    local vb = new("VerticalBox")
+    local N = { lives = {}, toasts = {} }
+    local function row(color)
+        local hb = new("HorizontalBox")
+        local d, ds = dot(color, 10)
+        hadd(hb, ds, false)
+        local t = text("", 15, C.text, { bold = true, wrap = true })
+        hadd(hb, t, true, 12)
+        local r = box(hb, C.well, PAD, 9, PAD, 10)
+        vadd(vb, r, 0, 0)
+        show(r, false)
+        return { box = r, text = t, edge = d }
+    end
+    for n = 1, LIVES do N.lives[n] = row(C.amber) end
+    for n = 1, TOASTS do N.toasts[n] = row(C.cap) end
+    N.err_hint = text("", 13, C.cap, { wrap = true })
+    N.err_box = box(N.err_hint, C.well, PAD, 0, PAD, 10)
+    vadd(vb, N.err_box, 0, 0)
+    show(N.err_box, false)
+    UI.pn = N
+    pcall(function() vb:SetVisibility(VIS_HIT_TEST_INVISIBLE) end)
+    return vb
+end
+-- Called from anywhere (sdc_lobby's fallback, log.mod_sink); drawn on the UI
+-- tick. `class` "mod": the mod's own message; nil: a gameplay message shown
+-- here because the game's HUD is not there (main menu, panel open).
+function UI.toast(msg, kind, seconds, class)
+    UI.toasts[#UI.toasts + 1] = { text = msg, kind = kind or "info", class = class, at = os.clock(),
+                                  expires = os.time() + (seconds or 6) }
+    while #UI.toasts > TOASTS do table.remove(UI.toasts, 1) end
+    UI.notice_sig = nil
+end
+
+-- sdc_log: "mod" notifications (the mod's own errors, sdc_i18n.classify)
+-- come here instead of the game's notification widget. Without a usable
+-- menu they go the game's way after all.
+log.mod_sink = function(text, kind, seconds)
+    if UI.disabled or UI.build_failures >= 3 then
+        if log.toast_sink then log.toast_sink(text, kind, seconds) end
+        return
+    end
+    if kind == "err" or kind == "warn" then seconds = math.max(seconds or 6, 8) end
+    UI.toast(text, kind, seconds, "mod")
+end
+
+-- sdc_notice: major notices need this widget; ordinary toasts wait while the
+-- join cover (or the version warning on it) hides the screen.
+notice.usable = function() return not UI.disabled and UI.build_failures < 3 end
+notice.cover_up = function() return UI.jc_up == true or UI.gate_up == true end
+i18n.listeners.notices = notice.retranslate
+-- A join request (the host) and the wait for the host's answer (a client
+-- that closed the cover) stay on screen while they last.
+notice.LIVE.access_ask = { id = "access_ask", check = function()
+    local a = package.loaded["sdc_admin"]
+    return type(a) == "table" and type(a.waiting) == "function" and #a.waiting() > 0
+end }
+notice.LIVE.access_ask_id = notice.LIVE.access_ask
+notice.LIVE.access_wait_you = { check = function()
+    local st = session.state or {}
+    return st.role == "client" and type(st.client) == "table" and st.client.access == "wait"
+end }
+
+-- What is drawn over the game (no widgets; tests read it):
+--   { cards = { { text, hint } }, chip = { text, hint } | nil,
+--     lives = { { text, hint } }, toasts = { { text, kind } }, err_hint }
+function UI.notice_model(now)
+    now = now or os.clock()
+    local m = { cards = {}, lives = {}, toasts = {} }
+    local key = menu_key()
+    -- `inside`: the open panel shows the messages itself (UI.build_panel_notices),
+    -- the major ones in its attention block
+    m.inside = UI.open == true
+    if not UI.open then
+        local pending = notice.pending()
+        for _, it in ipairs(pending) do
+            if #m.cards < CARDS and now - (it.clock or now) < notice.CARD_S then
+                m.cards[#m.cards + 1] = { text = it.text, hint = T("nt_card_hint", key) }
+            end
+        end
+        local rest = #pending - #m.cards
+        if rest > 0 then m.chip = { text = T("nt_chip", rest), hint = T("nt_chip_hint", key) } end
+    end
+    for _, it in ipairs(notice.open("live")) do
+        if #m.lives < LIVES then
+            m.lives[#m.lives + 1] = { text = it.text, hint = "" }
+        end
+    end
+    local t = os.time()
+    for _, e in ipairs(UI.toasts) do
+        if e.expires > t then
+            m.toasts[#m.toasts + 1] = { text = e.text, kind = e.kind }
+            if e.class == "mod" and e.kind == "err" then m.err_hint = T("nt_err_hint", key) end
+        end
+    end
+    return m
+end
+
+local function render_notices()
+    local t = os.time()
+    for n = #UI.toasts, 1, -1 do
+        if UI.toasts[n].expires <= t then
+            table.remove(UI.toasts, n)
+            UI.notice_sig = nil
+        end
+    end
+    local N = UI.nw
+    if not N or not ue.valid(UI.notice_box) then return end
+    local m = UI.notice_model()
+    local parts = { tostring(notice.rev), tostring(UI.open), tostring(#m.cards), tostring(m.chip and m.chip.text),
+                    tostring(#m.lives), tostring(m.err_hint) }
+    for _, e in ipairs(m.toasts) do parts[#parts + 1] = e.kind .. e.text end
+    local sig = table.concat(parts, "\1")
+    if sig == UI.notice_sig then return end
+    UI.notice_sig = sig
+    local function fill(w, e)
+        show(w.box, e ~= nil, VIS_HIT_TEST_INVISIBLE)
+        if not e then return end
+        pcall(function() w.text:SetText(FText(e.text)) end)
+        if w.hint then
+            pcall(function() w.hint:SetText(FText(e.hint or "")) end)
+            show(w.hint, (e.hint or "") ~= "", VIS_HIT_TEST_INVISIBLE)
+        end
+        if e.kind and w.edge then pcall(function() w.edge:SetBrushColor(KIND[e.kind] or C.cap) end) end
+    end
+    for n, w in ipairs(N.cards) do fill(w, m.cards[n]) end
+    fill(N.chip, m.chip)
+    -- lives, toasts and the hint: in the panel while it is open, else over the game
+    for _, W in ipairs({ N, UI.pn }) do
+        local here = (W == UI.pn) == m.inside
+        for n, w in ipairs(W.lives) do fill(w, here and m.lives[n] or nil) end
+        for n, w in ipairs(W.toasts) do fill(w, here and m.toasts[n] or nil) end
+        if ue.valid(W.err_hint) then
+            local hint = here and m.err_hint or nil
+            if hint then pcall(function() W.err_hint:SetText(FText(hint)) end) end
+            show(W.err_box, hint ~= nil, VIS_HIT_TEST_INVISIBLE)
+        end
+    end
+end
+
+-- The panel is closing: its messages were read there. One that has only just
+-- come (the click that closed the panel) goes on as an ordinary notification.
+function UI.hand_over_toasts()
+    local list = UI.toasts
+    UI.toasts = {}
+    for _, e in ipairs(list) do
+        if e.class == "mod" then
+            UI.toasts[#UI.toasts + 1] = e
+        elseif os.clock() - (e.at or 0) < 1.5 then
+            pcall(log.deliver, e.text, e.kind, math.max(2, e.expires - os.time()), e.class)
+        end
+    end
+end
+
+-- The panel's attention block (no widgets; tests read it):
+--   { visible, text, action ("update" | "world" | "bug" | nil), more }
+function UI.attention_model()
+    local pending = notice.pending()
+    local it = pending[1]
+    if not it then return { visible = false, more = 0 } end
+    return { visible = true, text = it.text, action = it.action, more = #pending - 1, id = it.seq }
+end
+
+function UI.on_ack()
+    local it = notice.pending()[1]
+    if it then
+        log.info("ui: notice acknowledged: %s", log.ascii(tostring(it.key or it.id)))
+        notice.ack(it, "read")
+    end
+    UI.refresh_attention()
+end
+
+function UI.on_ack_all()
+    log.info("ui: %d notices acknowledged at once", notice.ack_all("read"))
+    UI.refresh_attention()
+end
+
+-- The button beside "Got it": what can be done about the notice.
+function UI.on_notice_action()
+    local a = UI.attention_model().action
+    if a == "update" then
+        UI.on_get_update()
+    elseif a == "world" then
+        UI.pick_tab("world")
+    elseif a == "bug" then
+        UI.open_bug()
+    end
+end
+
+-- The attention band, under the tabs on every tab: the newest important
+-- notice in full, "Got it", what can be done about it.
+local function build_attention()
+    local row = new("HorizontalBox")
+    local outer = box(row, C.well, PAD, 12, PAD, 12)
+    local _, ds = dot(C.coral, 12)
+    hadd(row, ds, false)
+    local col = new("VerticalBox")
+    UI.attn_text = text("", 15, C.text, { bold = true, wrap = true })
+    vadd(col, UI.attn_text, 0, 0)
+    UI.attn_more = text("", 13, C.cap, { wrap = true })
+    vadd(col, UI.attn_more, 3, 0)
+    hadd(row, col, true, 16)
+    local xb, xrec = small_button(function() return T("nt_act_" .. (UI.attn_action or "update")) end,
+        function() UI.on_notice_action() end, 36)
+    UI.attn_act, UI.attn_act_text = xb, xrec.text
+    gate(xrec, outer, xb)
+    hadd(row, xb, false, 16)
+    local lb, lrec = small_button(function() return T("nt_ack_all", UI.attn_count or 0) end,
+        function() UI.on_ack_all() end, 36)
+    UI.attn_all, UI.attn_all_text = lb, lrec.text
+    gate(lrec, outer, lb)
+    hadd(row, lb, false, 8)
+    local ab, arec = small_button("nt_ack", function() UI.on_ack() end, 36, "primary")
+    gate(arec, outer)
+    hadd(row, ab, false, 8)
+    UI.attn = outer
+    UI.attn_sig = nil
+    show(outer, false)
+    return outer
+end
+-- The attention block and the History tab's label from sdc_notice: only when
+-- something changed.
+function UI.refresh_attention()
+    if not ue.valid(UI.attn) then return end
+    local sig = tostring(notice.rev) .. i18n.language()
+    if sig == UI.attn_sig then return end
+    UI.attn_sig = sig
+    local m = UI.attention_model()
+    show(UI.attn, m.visible)
+    if m.visible then
+        UI.attn_action, UI.attn_count = m.action, m.more + 1
+        pcall(function() UI.attn_text:SetText(FText(m.text)) end)
+        pcall(function() UI.attn_more:SetText(FText(m.more > 0 and T("nt_more", m.more) or "")) end)
+        show(UI.attn_more, m.more > 0, VIS_HIT_TEST_INVISIBLE)
+        show(UI.attn_act, m.action ~= nil)
+        if m.action then pcall(function() UI.attn_act_text:SetText(FText(T("nt_act_" .. m.action))) end) end
+        show(UI.attn_all, m.more > 0)
+        pcall(function() UI.attn_all_text:SetText(FText(T("nt_ack_all", m.more + 1))) end)
+    end
+    -- the History's name in the Settings tab counts the unread ones
+    if ue.valid(UI.log_title) and UI.log_title_f then
+        pcall(function() UI.log_title:SetText(FText(UI.log_title_f())) end)
+    end
+    UI.active_dirty = true
+    pcall(UI.refresh_log)
+end
+
+-- The footer: what happened to the last change (there is no Save button:
+-- changes are applied and saved as they are made), the mod with its version
+-- and author and the link to its page, the bug report link, Close with the
+-- panel's key.
+local function build_footer()
+    local row = new("HorizontalBox")
+    UI.save_note = text(T("ft_hint"), 14, C.cap, { wrap = true })
+    hadd(row, UI.save_note, true, nil, VALIGN_CENTER)
+    hadd(row, ltext(function() return T("credit") .. ", " .. T("version", UI.VERSION) end, 13, C.cap), false, 24)
+    hadd(row, (link("credit_link", function() UI.on_mod_page() end, "mod page", 13, C.cap)), false, 8)
+    hadd(row, (link("bug_link", function() UI.open_bug() end, "bug link", 14)), false, 24)
+    local cb, crec = small_button(function() return T("btn_close_key", menu_key()) end,
+        function() UI.set_open(false) end, 38)
+    crec.label = "btn_close"
+    hadd(row, cb, false, 28)
+    local st = UI.save_state
+    UI.save_state = false
+    set_save_state(st)
+    return row
+end
+
+-- The sheet: an Overlay over the top SHEET_MAX of the screen with the panel
+-- at its top, as tall as its content; taller than that room, the page
+-- scrolls inside (the strip and the footer stay).
 local function build_panel()
     local root = new("Overlay")
-    local panel = box(nil, C.night)
+    local panel = box(nil, C.sheet)
     local os_ = root:AddChildToOverlay(panel)
-    pcall(function() os_:SetVerticalAlignment(VALIGN_CENTER) end)
+    pcall(function() os_:SetVerticalAlignment(VALIGN_TOP) end)
     pcall(function() os_:SetHorizontalAlignment(HALIGN_FILL) end)
     -- the panel itself blocks clicks (no shots into the world through it)
     pcall(function() panel:SetVisibility(VIS_VISIBLE) end)
     local col = new("VerticalBox")
     panel:SetContent(col)
 
-    step("header")
-    vadd(col, build_header(), 14, 6, PAD, PAD)
-    step("status")
-    vadd(col, build_status(), 2, 0, PAD, PAD)
-    vadd(col, build_header_extra(), 0, 12, PAD, PAD)
-    step("tabs")
-    vadd(col, build_tabs(), 0, 0, PAD - 6, PAD)
-    vadd(col, line(), 0, 0, 0, 0)
+    step("strip")
+    vadd(col, build_strip(), 0, 0)
+    step("attention")
+    vadd(col, build_attention(), 0, 0)
 
     step("scroll box")
     local scroll = new("ScrollBox")
     UI.scroll = scroll
     pcall(function() scroll:SetVisibility(VIS_VISIBLE) end)
-    pcall(function() scroll:SetScrollbarThickness({ X = 6, Y = 6 }) end)
+    pcall(function() scroll:SetScrollbarThickness({ X = 10, Y = 10 }) end)
     pcall(function() scroll:SetAlwaysShowScrollbar(false) end)
     local ss = vadd(col, scroll, 0, 0)
     pcall(function() ss:SetSize({ Value = 1.0, SizeRule = SIZE_FILL }) end)
     local pages = new("VerticalBox")
     local ps = scroll:AddChild(pages)
-    pcall(function() ps:SetPadding(margin(PAD, 14, PAD, 14)) end)
+    pcall(function() ps:SetPadding(margin(PAD, 26, PAD, 24)) end)
     for _, id in ipairs(TABS) do
         step("page " .. id)
         CTX.tab, CTX.sec = id, nil
@@ -2473,40 +3457,13 @@ local function build_panel()
         vadd(pages, page, 0, 0)
     end
 
-    vadd(col, line(), 0, 0, 0, 0)
+    step("messages")
+    vadd(col, UI.build_panel_notices(), 0, 0)
+    vadd(col, line(), 0, 0, PAD, PAD)
     step("footer")
-    vadd(col, build_footer(), 12, 10, PAD, PAD)
+    vadd(col, build_footer(), 10, 12, PAD, PAD)
     UI.select_tab(UI.pages[UI.tab or ""] and UI.tab or UI.default_tab())
     return root
-end
-
--- The mod's toast, in the panel's style: an amber line over the night box,
--- a dot in the colour of the kind, bone text, and for a mod error a dim
--- line saying where to report it.
-local function build_toast()
-    local vb = new("VerticalBox")
-    vadd(vb, sized(box(nil, C.amber), nil, 3), 0, 0)
-    local hb = new("HorizontalBox")
-    UI.toast_dot = box(nil, C.dim)
-    pcall(function()
-        local br = UI.toast_dot.Background
-        br.DrawAs = 4                       -- ESlateBrushDrawType::RoundedBox
-        br.OutlineSettings.RoundingType = 1 -- HalfHeightRadius
-    end)
-    local ds = hadd(hb, sized(UI.toast_dot, 9, 9), false, nil, VALIGN_TOP)
-    pcall(function() ds:SetPadding(margin(0, 7, 0, 0)) end)
-    local col = new("VerticalBox")
-    UI.toast_text = text("", 15, C.bone, { bold = true })
-    pcall(function() UI.toast_text.WrapTextAt = 720 end)
-    vadd(col, UI.toast_text, 0, 0)
-    UI.toast_hint = text("", 12, C.dim)
-    pcall(function() UI.toast_hint.WrapTextAt = 720 end)
-    vadd(col, UI.toast_hint, 4, 0)
-    pcall(function() UI.toast_hint:SetVisibility(VIS_COLLAPSED) end)
-    hadd(hb, col, true, 10, VALIGN_TOP)
-    vadd(vb, box(hb, C.night, 16, 10, 18, 11), 0, 0)
-    pcall(function() vb:SetVisibility(VIS_COLLAPSED) end)
-    return vb
 end
 
 -- ---------------------------------------------------------------------------
@@ -2521,10 +3478,10 @@ end
 -- KEYS.players, the frame loop calls UI.on_players_key).
 -- ---------------------------------------------------------------------------
 
-local HUD_ROWS = 8
+local HUD_ROWS = 12
 local HUD_COLS = { "name", "ping" }
--- Slate units; measured in game at 1280x720 ("112 мс" fits in 62)
-local HUD_W = { name = 150, ping = 62 }
+-- Slate units; "112 мс" fits in 62
+local HUD_W = { name = 176, ping = 62 }
 
 local function hud_key()
     local k = tostring(cfg.get("players_hud_key") or ""):upper()
@@ -2535,60 +3492,45 @@ end
 local function hud_cell(width, size, color, bold, justify)
     local t = text("", size, color, { bold = bold, justify = justify })
     pcall(function() t.Clipping = 1 end)    -- EWidgetClipping::ClipToBounds
+    pcall(function() t.TextOverflowPolicy = 1 end)
     return t, sized(t, width, nil)
 end
 
 local function build_players_hud()
-    local hb = new("HorizontalBox")
-    local bar = hb:AddChildToHorizontalBox(sized(box(nil, C.amber), 3, nil))
-    pcall(function() bar:SetVerticalAlignment(VALIGN_FILL) end)
     local vb = new("VerticalBox")
     -- title + key hint
     local top = new("HorizontalBox")
-    UI.hud_title = text("", 13, C.bone, { bold = true })
+    UI.hud_title = text("", 15, C.text, { bold = true })
     hadd(top, UI.hud_title, true)
-    UI.hud_hint = text("", 11, C.dim)
+    UI.hud_hint = text("", 13, C.cap)
     hadd(top, UI.hud_hint, false, 16)
-    vadd(vb, top, 0, 5)
-    vadd(vb, line(), 0, 4)
-    -- column heads
-    local head = new("HorizontalBox")
-    hadd(head, sized(nil, 8, 8), false)
-    UI.hud_heads = {}
-    for _, col in ipairs(HUD_COLS) do
-        local t, s = hud_cell(HUD_W[col], 11, C.dim, false, col == "ping" and 2 or nil)
-        hadd(head, s, false, 8)
-        UI.hud_heads[col] = t
-    end
-    vadd(vb, head, 0, 3)
-    -- rows
+    vadd(vb, top, 0, 8)
+    -- rows: the dot (its colour: the state), the name, the ping ("host" on the host's row)
     UI.hud_rows = {}
     for i = 1, HUD_ROWS do
         local row = new("HorizontalBox")
-        local d, ds = dot(C.dim, 8)
+        local d, ds = dot(C.off, 9)
         hadd(row, ds, false)
         local r = { row = row, dot = d }
         for _, col in ipairs(HUD_COLS) do
-            local t, s = hud_cell(HUD_W[col], 12, col == "name" and C.bone or C.dim, col == "name",
+            local t, s = hud_cell(HUD_W[col], 14, col == "name" and C.text or C.cap, col == "name",
                 col == "ping" and 2 or nil)
-            hadd(row, s, false, 8)
+            hadd(row, s, false, 10)
             r[col] = t
         end
-        vadd(vb, row, 1, 1)
+        vadd(vb, row, 2, 2)
         show(row, false)
         UI.hud_rows[i] = r
     end
-    UI.hud_more = text("", 11, C.dim)
-    vadd(vb, UI.hud_more, 3, 0)
+    UI.hud_more = text("", 13, C.cap)
+    vadd(vb, UI.hud_more, 4, 0)
     show(UI.hud_more, false)
-    local slot = hb:AddChildToHorizontalBox(box(vb, C.night, 10, 6, 12, 7))
-    pcall(function() slot:SetVerticalAlignment(VALIGN_FILL) end)
     UI.hud_sig = nil
-    return hb
+    return box(vb, C.hud, 18, 12, 18, 14, 12)
 end
 
 -- What the table shows (no widgets; tests read it):
---   { visible, why, title, hint, heads = { name, ping },
+--   { visible, why, title, hint,
 --     rows = { { name, ping, color } }, more }
 -- why: the reason it is hidden ("off" | "menu" | "panel" | "alone").
 function UI.players_hud_model()
@@ -2597,6 +3539,8 @@ function UI.players_hud_model()
     local out = { visible = false, rows = {} }
     if cfg.get("players_hud") == false then out.why = "off" return out end
     if UI.open then out.why = "panel" return out end   -- the panel lists the players itself
+    -- not over the join cover or the version warning (both take the whole screen)
+    if notice.cover_up() then out.why = "cover" return out end
     if role ~= "host" and role ~= "client" then out.why = "alone" return out end
     if role == "host" and not UI.test_roster and #(st.remote_pcs or {}) == 0 then out.why = "alone" return out end
     -- the real main menu (sdc_lobby.live_main_menu): not while dead in a world
@@ -2609,30 +3553,22 @@ function UI.players_hud_model()
     out.visible = true
     out.title = T("hud_title", #list)
     out.hint = T("hud_hint", hud_key())
-    out.heads = { name = T("hud_col_name"), ping = T("hud_col_ping") }
     -- a client: its own ping to the host (its own measure, else the host's)
     local my_ping = role == "client" and st.client and st.client.ping or nil
-    if role == "client" and not my_ping then
-        for _, e in ipairs(list) do
-            if e.me then my_ping = e.ping end
-        end
-    end
     for i, e in ipairs(list) do
         if i > HUD_ROWS then
             out.more = T("hud_more", #list - HUD_ROWS)
             break
         end
         local state = e.state or "game"
-        local ping = nil
-        if role == "host" then
-            if not e.host then ping = e.ping end
-        elseif e.host then
-            ping = my_ping
-        end
+        -- the ping column: every player's delay to the host; the host's row
+        -- says "host" there (it has none)
+        local ping = e.ping
+        if e.me and my_ping then ping = my_ping end
         out.rows[#out.rows + 1] = {
-            name = e.me and T("pl_you", cut(e.name, 16)) or cut(e.name, 21),
-            ping = ping and T("pl_ping", math.floor(ping)) or "",
-            color = STATE_COLOR[state] or C.dim,
+            name = e.me and T("pl_you", cut(e.name, 14)) or cut(e.name, 19),
+            ping = e.host and T("pl_state_host") or (ping and T("pl_ping", math.floor(ping)) or ""),
+            color = STATE_COLOR[state] or C.off,
         }
     end
     return out
@@ -2644,9 +3580,10 @@ function UI.update_players_hud()
     local m = UI.players_hud_model()
     local sig = { tostring(m.visible) }
     if m.visible then
-        sig[#sig + 1] = m.title .. "|" .. m.hint .. "|" .. (m.more or "") .. "|" .. m.heads.name .. m.heads.ping
+        sig[#sig + 1] = m.title .. "|" .. m.hint .. "|" .. (m.more or "")
         for _, r in ipairs(m.rows) do
-            sig[#sig + 1] = r.name .. "|" .. r.ping .. "|" .. string.format("%.3f", r.color.R + r.color.G * 2)
+            sig[#sig + 1] = r.name .. "|" .. r.ping .. "|"
+                .. string.format("%.3f", r.color.R + r.color.G * 2)
         end
     end
     sig = table.concat(sig, "\1")
@@ -2655,10 +3592,6 @@ function UI.update_players_hud()
     if m.visible then
         pcall(function() UI.hud_title:SetText(FText(m.title)) end)
         pcall(function() UI.hud_hint:SetText(FText(m.hint)) end)
-        for _, col in ipairs(HUD_COLS) do
-            local h = UI.hud_heads[col]
-            pcall(function() h:SetText(FText(m.heads[col])) end)
-        end
         for i, row in ipairs(UI.hud_rows) do
             local r = m.rows[i]
             if r then
@@ -2675,21 +3608,17 @@ function UI.update_players_hud()
     end
     pcall(function() UI.players_hud:SetVisibility(m.visible and VIS_HIT_TEST_INVISIBLE or VIS_COLLAPSED) end)
 end
-
 -- The players table key: show / hide it and keep that in config.ini.
 function UI.on_players_key()
     local on = cfg.get("players_hud") == false
     cfg.set("players_hud", on)
-    UI.check_state.players_hud = on
-    for _, cb in ipairs(UI.checks.players_hud or {}) do
-        if ue.valid(cb) then pcall(function() cb:SetIsChecked(on) end) end
-    end
+    if UI.fields.players_hud then field_show(UI.fields.players_hud, on) end
     local saved = cfg.save()
     UI.hud_sig = nil
     pcall(UI.update_players_hud)
     local m = UI.players_hud_model()
     local key = on and ((m.visible or m.why == "panel") and "hud_shown" or "hud_shown_later") or "hud_hidden"
-    log.toast(T(key, hud_key()), "info", 5,
+    log.toast(function() return T(key, hud_key()) end, "info", 5,
         string.format("ui: players table %s by key %s (saved: %s)", on and "shown" or "hidden", hud_key(), tostring(saved)),
         "players_hud")
 end
@@ -2738,7 +3667,6 @@ local JC = {
     VERDICT_MAX_S = 15,   -- no answer from the host's sdc_persist (an older mod): this long after it came
     SETTLE_S = 1.0,       -- done: "Ready" this long (a move to the saved spot settles) ...
     FADE_S = 0.6,         -- ... then a fade
-    NOTE_S = 30,          -- after a timeout: the dim note over the game at most this long
     FAIL_GRACE_S = 3,     -- a failure said this soon after the cover went ("left" / "cancel") still shows on it
     WAIT_HINT_S = 5,      -- connect: no answer from the host this long -> the hint says so
     WAIT_MAX_S = 150,     -- the host's yes awaited at most this long (it refuses after 120 s)
@@ -2770,6 +3698,10 @@ JC.FAIL = {
     access_denied_you    = { prio = 8, text = "jc_err_denied", hint = "jc_err_denied_hint", nosteps = true, door = true },
     access_timeout_you   = { prio = 8, text = "jc_err_no_reply", hint = "jc_err_no_reply_hint", nosteps = true, door = true },
     access_full_you      = { prio = 8, text = "jc_err_full", hint = "jc_err_full_hint", nosteps = true, door = true },
+    -- KICK|7: the host lets in no mod older than its own; both versions
+    -- show, with the way to the download page
+    access_old_you       = { prio = 9, text = "jc_err_old", hint = "jc_err_old_hint", no_retry = true, nosteps = true,
+                             door = true, update = true },
     -- the join password (KICK|6): a field and Join in place of Try again
     -- (shown with join_cover off too: the password has to be typed somewhere)
     access_pw_need_you   = { prio = 8, text = "jc_err_pw_need", hint = "jc_err_pw_hint", nosteps = true, door = true,
@@ -2871,17 +3803,17 @@ function JC.finish(now, how, why)
     if how == "done" then
         log.info("ui: join cover: done at stage %s after %.1f s (%s): Ready, fading out", stage, took, why)
     elseif how == "timeout" then
-        s.note_until = now + JC.NOTE_S
-        log.warn("ui: join cover: timeout at stage %s (%s; %.0f s since the join started): the game is shown, with a note",
+        log.warn("ui: join cover: timeout at stage %s (%s; %.0f s since the join started): the game is shown, with a notice",
             stage, why, took)
+        -- what was not ready, as a notice that stays (sdc_notice: major)
+        local key = (s.stage == "load" or s.stage == "connect") and "jc_timeout_load"
+            or ((s.stage == "pawn" or s.stage == "wait") and "jc_timeout_pawn" or "jc_timeout_items")
+        log.say(key, "warn", 12, tostring(cfg.get("menu_key") or "F7"))
     elseif how == "key" then
         log.info("ui: join cover: hidden by %s at stage %s after %.1f s", why, stage, took)
-        -- hidden while the host's answer is awaited: the usual notice says
-        -- it now (the cover is gone), a dim note until the answer comes
-        if s.stage == "wait" then
-            s.wait_note = true
-            log.say("access_wait_you", "info", 12)
-        end
+        -- hidden while the host's answer is awaited: a notice says it now
+        -- (the cover is gone) and stays until the answer comes (notice.LIVE)
+        if s.stage == "wait" then log.say("access_wait_you", "info", 12) end
     else
         log.info("ui: join cover: %s at stage %s after %.1f s (%s)", how, stage, took, why)
     end
@@ -2918,6 +3850,12 @@ function JC.fail(now, key, text)
     end
     s.finished, s.done_at = "failed", now
     s.err = { key = key, text = text }
+    -- what the message was made of (sdc_log.say keeps the last one's): the versions of a version refusal
+    local said = log.said
+    if type(said) == "table" and said.key == key then s.err.args = said.args end
+    s.updated = nil
+    -- the connection the version warning was about is over
+    UI.gate_close("lost")
     -- the connection it failed on (nil: none yet): a later one takes it down (JC.update)
     s.err_conn = (session.state or {}).client
     JC.esc_was = true   -- an Esc already held does not close it at once
@@ -2979,6 +3917,9 @@ end
 -- sdc_log.join_sink: true = shown on the cover (no toast).
 function JC.on_say(key, text)
     if type(key) ~= "string" then return false end
+    -- the host runs another version of the mod: the warning the player has
+    -- to answer (UI.gate_*), with join_cover off too
+    if UI.gate_keys[key] then return UI.gate_on_say(key, text) end
     -- the error on the cover says why: not "you left" as well
     if key == "disconnected" then return JC.s ~= nil and JC.s.finished == "failed" end
     local e = JC.FAIL[key]
@@ -3066,22 +4007,7 @@ function JC.update(now)
     end
     local s = JC.s
     if not s then return end
-    if s.finished then
-        -- hidden while waiting for the host: the note goes with the wait
-        if s.wait_note and not (i.role == "client" and i.access == "wait") then
-            s.wait_note = nil
-            log.info("ui: join cover: the wait note taken off (%s)", i.access == "ok" and "let in" or "no longer waiting")
-        end
-        -- after a timeout: the note goes once the character is ready
-        if s.finished == "timeout" and s.note_until and now < s.note_until then
-            local ready = i.pawn and (i.ps.done or (i.ps.verdict == "fresh" and i.ps.applied))
-            if i.role ~= "client" or ready then
-                s.note_until = now
-                log.info("ui: join cover: note taken off (%s)", ready and "the character is ready" or "no longer a client")
-            end
-        end
-        return
-    end
+    if s.finished then return end
     if not JC.on() then return JC.finish(now, "off", "join_cover turned off") end
     if type(i.client) == "table" and i.client.host_name then s.host = i.client.host_name end
     local stage
@@ -3134,6 +4060,10 @@ function JC.update(now)
                     stage = "restore"
                     if ps.done then return JC.finish(now, "done", "the host restored the saved character") end
                     if since >= JC.RESTORE_MAX_S then
+                        -- not "Ready" as after a restore that did end: the
+                        -- cover says so and a notice stays
+                        s.unsure = true
+                        log.say("jc_restore_unsure", "warn", 12)
                         return JC.finish(now, "done", string.format("no PSDONE from the host in %d s", JC.RESTORE_MAX_S))
                     end
                 elseif ps.verdict == "fresh" then
@@ -3162,10 +4092,377 @@ function JC.update(now)
     end
 end
 
+-- ---------------------------------------------------------------------------
+-- The version warning. Another version of the mod on the other side is not
+-- a toast: the join stops at a warning the player has to answer.
+--   Whose mod is older, both numbers, what can go wrong, and the buttons:
+--   "Update" (the download page; only when this player's mod is the older
+--   one), "Continue", "Disconnect".
+-- When it comes:
+--   * a Steam friend's version is known before the join (the friends list):
+--     asked first, nothing is joined until "Join anyway" (UI.gate_ask);
+--   * otherwise with the host's first HELLO, a few seconds into the host's
+--     world (sdc_session says ver_you_old_client / ver_host_old /
+--     host_version; JC.on_say hands them here instead of a toast).
+-- Where it shows: on the join cover (the cover keeps its dark background and
+-- stays up, also past "Ready" or its timeout, until the answer); with
+-- join_cover off, or before a join, the same block as a dialog over a shade.
+-- Nothing of the join waits for the answer: the host's world goes on loading
+-- under the cover, the host's handshake is done, the character may already
+-- stand in the world - the warning says which. So the player is never held:
+--   Esc / the menu key   the warning goes with the cover and becomes a major
+--                        notice (stays on screen and in the panel until
+--                        "Got it"), so it is not lost;
+--   own character died   the same (the death screen has to be seen);
+--   connection ended     the warning goes (the cover shows why), history only.
+-- The mouse: the gate asks for the cursor while it is up (the host's world
+-- takes it away when it loads); Enter = Continue works without it.
+-- ---------------------------------------------------------------------------
+
+local VG = {
+    s = nil,            -- the open warning
+    ok = nil,           -- { theirs, at }: "Join anyway" was said for this version (the HELLO does not ask again)
+    OK_S = 300,
+    W = 860,
+}
+UI._vg = VG
+UI.gate_keys = { ver_you_old_client = "you", ver_host_old = "host", host_version = "diff" }
+
+local function gate_log(s, how)
+    log.info("ui: version warning %s (%s: mine %s, the host's %s%s)", how, s.side, tostring(session.VERSION),
+        tostring(s.theirs), s.pre and "; before the join" or "")
+end
+
+-- o: { side ("you" | "host" | "diff"), theirs, host, text (the notice it
+-- becomes when closed unanswered), key, pre, go (pre: the join itself) }
+function UI.gate_open(o)
+    local st = session.state or {}
+    VG.s = { side = o.side, theirs = o.theirs, host = o.host, text = o.text, key = o.key, pre = o.pre == true,
+             go = o.go, again = o.again, conn = not o.pre and st.client or nil, at = os.clock(),
+             enter_was = true, esc_was = true }
+    UI.gate_up = true
+    UI.gate_sig = nil
+    gate_log(VG.s, "shown")
+    -- asked from the panel (the Steam tab): the panel draws above the
+    -- warning, so it steps aside and comes back on "Don't join"
+    if o.pre and UI.open then
+        VG.s.reopen = true
+        pcall(UI.set_open, false)
+    end
+    pcall(UI.gate_render)
+    return true
+end
+
+-- How it ended: "continue" | "leave" | "dismiss" (unanswered: a major
+-- notice) | "lost" (the connection is over).
+function UI.gate_close(how)
+    local s = VG.s
+    if not s then return end
+    VG.s, UI.gate_up = nil, false
+    UI.gate_sig = nil
+    gate_log(s, how)
+    if s.text then
+        if how == "dismiss" then
+            local e = s.key and notice.MAJOR[s.key] or {}
+            notice.post({ text = s.text, kind = "warn", level = "major", key = s.key, action = e.action, again = s.again })
+        end   -- else: the history has it already (sdc_log.toast)
+    end
+    pcall(UI.gate_render)
+    if s.reopen and how ~= "continue" and not UI.open then pcall(UI.set_open, true) end
+end
+
+-- The Steam tab's Join on a friend who hosts another version: asked before
+-- the join. true = a warning is up (`go` joins when the player says so).
+function UI.gate_ask(friend, go)
+    local theirs = type(friend) == "table" and friend.version or nil
+    if type(theirs) ~= "string" or theirs == "" or theirs == session.VERSION then return false end
+    if UI.disabled or not ue.valid(UI.widget) then return false end
+    local c = require("sdc_util").version_cmp(theirs, session.VERSION)
+    return UI.gate_open({ side = c == 1 and "you" or (c == -1 and "host" or "diff"), theirs = theirs,
+                          host = friend.name, pre = true, go = go })
+end
+
+-- sdc_log.join_sink: the session's version message. true = the warning
+-- shows it (no toast).
+function UI.gate_on_say(key, text)
+    local st = session.state or {}
+    if st.role ~= "client" or UI.disabled then return false end
+    local cs = st.client or {}
+    local theirs = tostring(cs.host_version or "?")
+    -- answered a minute ago, before the join (the friends list knew it)
+    if VG.ok and VG.ok.theirs == theirs and os.clock() - VG.ok.at <= VG.OK_S then
+        VG.ok = nil   -- (the history has it: sdc_log.toast)
+        log.info("ui: version warning not repeated: answered before the join (%s)", theirs)
+        return true
+    end
+    return UI.gate_open({ side = UI.gate_keys[key], theirs = theirs, host = cs.host_name, text = text, key = key,
+                          again = log.again })
+end
+
+function UI.gate_continue()
+    local s = VG.s
+    if not s then return end
+    UI.gate_close("continue")
+    if s.pre then
+        VG.ok = { theirs = s.theirs, at = os.clock() }
+        if s.go then
+            local ok, err = pcall(s.go)
+            if not ok then log.err("ui: version warning: join: %s", tostring(err)) end
+        end
+    end
+end
+
+function UI.gate_leave()
+    local s = VG.s
+    if not s then return end
+    UI.gate_close("leave")
+    if not s.pre then session.disconnect() end
+end
+
+-- The download page; the warning stays (the mod is updated with the game
+-- closed: the player still chooses to go on or to leave).
+function UI.gate_update()
+    local s = VG.s
+    if not s then return end
+    s.updated = UI.open_update_page() and "ok" or "failed"
+    UI.gate_sig = nil
+end
+
+-- Esc / the menu key: gone with the cover, kept as a major notice. Before a
+-- join it is simply "don't join".
+function UI.gate_dismiss(why)
+    local s = VG.s
+    if not s then return end
+    if s.pre then return UI.gate_close("leave") end
+    UI.gate_close("dismiss")
+    local js = JC.s
+    if js and not js.finished and js.stage and js.stage ~= "arming" then
+        JC.finish(os.clock(), "key", tostring(why))
+    end
+end
+
+-- The cover keeps up for the warning: this join's cover, not closed by the
+-- player and not showing an error.
+function UI.gate_on_cover(js)
+    local s = VG.s
+    if not s or s.pre or not js or not JC.on() then return false end
+    if js.conn == nil or js.conn ~= s.conn then return false end
+    return not js.finished or js.finished == "done" or js.finished == "timeout"
+end
+
+-- 4 Hz: the warning ends with its connection; the death screen is not hidden.
+function VG.update()
+    local s = VG.s
+    if not s or s.pre then return end
+    local st = session.state or {}
+    if st.role ~= "client" or st.client ~= s.conn then return UI.gate_close("lost") end
+    local js = JC.s
+    if js and js.conn == s.conn and js.finished == "dead" then return UI.gate_dismiss("own character died") end
+end
+
+-- What the warning shows (no widgets; tests read it). nil: none.
+--   { mode ("cover" | "dialog"), pre, side, title, who, world,
+--     mine = { label, version, tag, old }, theirs = { ... }, body,
+--     buttons = { { id ("update" | "continue" | "leave"), text, primary } },
+--     note (after Update), under (what the join does meanwhile), keys,
+--     steps (cover: the join's steps) }
+function UI.version_gate_model(now)
+    local s = VG.s
+    if not s then return nil end
+    local js = JC.s
+    local m = { mode = UI.gate_on_cover(js) and "cover" or "dialog", pre = s.pre, side = s.side,
+                title = T("vg_title"), who = T("vg_who_" .. s.side), buttons = {}, steps = {} }
+    local host_label = s.host and s.host ~= "" and T("vg_host", s.host) or T("vg_host_noname")
+    m.mine = { label = T("vg_you"), version = tostring(session.VERSION), old = s.side == "you",
+               tag = T(s.side == "you" and "vg_tag_old_you" or (s.side == "host" and "vg_tag_new" or "vg_tag_diff")) }
+    m.theirs = { label = host_label, version = tostring(s.theirs), old = s.side == "host",
+                 tag = T(s.side == "host" and "vg_tag_old_host" or (s.side == "you" and "vg_tag_new" or "vg_tag_diff")) }
+    m.body = T("vg_body_" .. s.side)
+    -- "Update" only where this player can: the host's old mod is the host's to update
+    if s.side ~= "host" then
+        m.buttons[#m.buttons + 1] = { id = "update", text = T("vg_btn_update"), primary = s.side == "you" }
+    end
+    m.buttons[#m.buttons + 1] = { id = "continue", text = T(s.pre and "vg_btn_join_anyway" or "vg_btn_continue"),
+                                  primary = s.side ~= "you" }
+    m.buttons[#m.buttons + 1] = { id = "leave", text = T(s.pre and "vg_btn_no_join" or "vg_btn_leave") }
+    if s.updated then m.note = T(s.updated == "ok" and "vg_update_opened" or "vg_update_failed") end
+    if s.pre then
+        m.keys = T("vg_keys_pre")
+    else
+        m.keys = T("vg_keys", menu_key())
+        local i = JC.inputs()
+        local ready = js ~= nil and js.finished == "done"
+        m.under = T(ready and "vg_under_ready" or (i.pawn and "vg_under_pawn" or "vg_under_load"))
+        m.pawn = i.pawn == true
+    end
+    if m.mode == "cover" then
+        m.world = js.host and T("jc_title_host", js.host) or T("jc_title")
+        m.steps = UI.join_cover_model(now).steps
+    end
+    return m
+end
+
+-- The band: one strip of the card colour across the middle of a full-screen
+-- Border (`color`: the opaque cover, a shade over the game, or clear), its
+-- content B.W wide and centred, and one dim line at the screen's bottom
+-- edge. The join cover and the version warning are both drawn in it.
+-- Returns the root, the content row (a HorizontalBox) and the bottom line.
+local B = { W = 1320, LEFT = 430 }
+function B.root(color)
+    local root = box(nil, color)
+    local ov = new("Overlay")
+    root:SetContent(ov)
+    local inner = new("HorizontalBox")
+    local mid = sized(inner, B.W)
+    local band = box(mid, C.card, 24, 62, 24, 62)
+    pcall(function() band:SetHorizontalAlignment(HALIGN_CENTER) end)
+    pcall(function() mid.Slot:SetHorizontalAlignment(HALIGN_CENTER) end)   -- not drawn yet: see UI.paint_switch
+    local bs = ov:AddChildToOverlay(band)
+    pcall(function() bs:SetHorizontalAlignment(HALIGN_FILL) end)
+    pcall(function() bs:SetVerticalAlignment(VALIGN_CENTER) end)
+    local foot = text("", 14, C.cap, { justify = JUSTIFY_CENTER })
+    local fs = ov:AddChildToOverlay(foot)
+    pcall(function() fs:SetHorizontalAlignment(HALIGN_CENTER) end)
+    pcall(function() fs:SetVerticalAlignment(3) end)   -- VAlign_Bottom
+    pcall(function() fs:SetPadding(margin(0, 0, 0, 54)) end)
+    return root, inner, foot, band
+end
+
+-- A band's button: as wide as its label (one line), polled by its owner.
+function B.button(key, kind, fn, label)
+    local colors = kind == "primary" and COL.primary or COL.secondary
+    local t = ltext(key, 15, colors.text, { bold = true, justify = JUSTIFY_CENTER })
+    game_font(t, 15)
+    local sb = new("SizeBox")
+    pcall(function() sb:SetMinDesiredHeight(46) end)
+    local ss = sb:SetContent(t)
+    pcall(function() ss:SetVerticalAlignment(VALIGN_CENTER) end)
+    pcall(function() ss:SetPadding(margin(24, 2, 24, 2)) end)
+    local bg, rec = clickable(sb, colors, fn, label)
+    rec.text, rec.pair = t, PAIR.button
+    return bg, unpolled(rec), t
+end
+
+-- Both versions, one under the other: whose it is, the number, a word
+-- beside it. The outdated one is coral.
+function B.versions()
+    local col = new("VerticalBox")
+    local V = {}
+    for n = 1, 2 do
+        local label = text("", 15, C.cap)
+        vadd(col, label, n > 1 and 20 or 0, 0)
+        local row = new("HorizontalBox")
+        local ver = text("", 40, C.text, { bold = true })
+        game_font(ver, 40)
+        hadd(row, ver, false, nil, 3)
+        local tg = text("", 14, C.cap, { bold = true })
+        local ts = hadd(row, tg, false, nil, 3)
+        pcall(function() ts:SetPadding(margin(14, 0, 0, 9)) end)
+        vadd(col, row, 0, 0)
+        V[n] = { label = label, ver = ver, tag = tg }
+    end
+    return sized(col, B.LEFT), V
+end
+
+-- list: { { label, version, tag, old } x 2 }
+function B.fill(V, list)
+    for n, v in ipairs(list) do
+        local w = V[n]
+        pcall(function() w.label:SetText(FText(v.label or "")) end)
+        pcall(function() w.ver:SetText(FText(v.version or "")) end)
+        pcall(function() w.tag:SetText(FText(v.tag or "")) end)
+        set_color(w.ver, v.old and C.coral or C.text)
+        set_color(w.tag, v.old and C.coral or C.cap)
+    end
+end
+
+-- The warning's widgets: the band with both versions on its left; on its
+-- right what it means, the buttons, what happened to "Download".
+function VG.build()
+    local root, inner, foot = B.root(C.clear)
+    local G = { root = root, btns = {}, foot = foot }
+    local vers
+    vers, G.vers = B.versions()
+    hadd(inner, vers, false, nil, VALIGN_CENTER)
+    local col = new("VerticalBox")
+    G.world = text("", 14, C.cap, { bold = true })
+    vadd(col, G.world, 0, 6)
+    G.title = text("", 28, C.text, { bold = true })
+    game_font(G.title, 28)
+    pcall(function() G.title.WrapTextAt = B.W - B.LEFT end)
+    vadd(col, G.title, 0, 10)
+    G.body = text("", 16, C.text)
+    pcall(function() G.body.WrapTextAt = B.W - B.LEFT - 40 end)
+    vadd(col, G.body, 0, 22)
+    -- polled by VG.frame (the panel's loop runs only while the panel is open)
+    local row = new("HorizontalBox")
+    for n, id in ipairs({ "update", "continue", "leave" }) do
+        local fn = id == "update" and UI.gate_update or (id == "continue" and UI.gate_continue or UI.gate_leave)
+        local bg, rec, t = B.button(function() return "" end, nil, function() fn() end, "gate " .. id)
+        hadd(row, bg, false, n > 1 and 12 or nil, VALIGN_FILL)
+        G.btns[id] = { box = bg, rec = rec, text = t }
+    end
+    local rs = vadd(col, row, 0, 0)
+    pcall(function() rs:SetHorizontalAlignment(HALIGN_LEFT) end)
+    G.note = text("", 14, C.amber)
+    pcall(function() G.note.WrapTextAt = B.W - B.LEFT - 40 end)
+    vadd(col, G.note, 14, 0)
+    G.keys = text("", 13, C.cap)
+    vadd(col, G.keys, 14, 0)
+    hadd(inner, col, true, nil, VALIGN_CENTER)
+    return root, G
+end
+
+function UI.gate_render(now)
+    local G = UI.gw
+    if not G or not ue.valid(G.root) then return end
+    local m = UI.version_gate_model(now)
+    local parts = { tostring(m ~= nil) }
+    if m then
+        parts = { m.mode, m.side, m.who, m.world or "", m.mine.version, m.theirs.version, m.theirs.label, m.body,
+                  m.note or "", m.under or "", m.keys or "", i18n.language() }
+        for _, b in ipairs(m.buttons) do parts[#parts + 1] = b.id .. b.text end
+    end
+    local sig = table.concat(parts, "\1")
+    if sig == UI.gate_sig then return end
+    UI.gate_sig = sig
+    if not m then
+        pcall(function() G.root:SetVisibility(VIS_COLLAPSED) end)
+        UI.gate_input(false)
+        return
+    end
+    local function set(w, s) pcall(function() w:SetText(FText(s or "")) end) end
+    set(G.world, m.world)
+    show(G.world, m.world ~= nil, VIS_HIT_TEST_INVISIBLE)
+    set(G.title, m.who)
+    B.fill(G.vers, { m.mine, m.theirs })
+    set(G.body, m.body)
+    local shown = {}
+    for _, b in ipairs(m.buttons) do
+        local w = G.btns[b.id]
+        shown[b.id] = true
+        set(w.text, b.text)
+        set_chosen(w.rec, b.primary == true)
+    end
+    for id, w in pairs(G.btns) do
+        show(w.box, shown[id] == true)
+        w.rec.on = shown[id] == true
+    end
+    set(G.note, m.note)
+    show(G.note, m.note ~= nil, VIS_HIT_TEST_INVISIBLE)
+    set(G.keys, m.keys)
+    -- at the screen's bottom edge: what goes on under this screen
+    set(G.foot, m.under)
+    set_color(G.foot, m.pawn and C.amber or C.cap)
+    -- over the game it shades it and takes its clicks; on the cover the cover does
+    pcall(function() G.root:SetBrushColor(m.mode == "dialog" and C.shade or C.clear) end)
+    pcall(function() G.root:SetVisibility(VIS_VISIBLE) end)
+    UI.gate_input(true)
+end
 -- What the cover shows (no widgets):
 --   { visible, stage, title, text, hint, key, steps = { { text, state } },
---     alpha (the fade), note (after a timeout, or hidden while the host's
---     answer is awaited: a dim line over the game) }
+--     alpha (the fade), gate (the version warning is up: the cover is only
+--     its dark background, UI.version_gate_model has the rest) }
 -- step state: "done" | "now" | "todo".
 function UI.join_cover_model(now)
     now = now or os.clock()
@@ -3174,6 +4471,17 @@ function UI.join_cover_model(now)
                 key = "", steps = {}, alpha = 1 }
     if not s then return m end
     local key = tostring(cfg.get("menu_key") or "F7")
+    -- the version warning stops the cover where it is: it stays up (also
+    -- past "Ready" or a timeout) until the player has answered
+    if UI.gate_on_cover(s) then
+        m.visible, m.gate = true, true
+        if s.finished then m.stage = s.finished == "done" and "done" or (s.stage or "load") end
+        local cur = JC.STEP[m.stage] or 1
+        for n, k in ipairs(JC.STEPS) do
+            m.steps[n] = { text = T(k), state = n < cur and "done" or (n == cur and "now" or "todo") }
+        end
+        return m
+    end
     if s.finished == "done" then
         local t = now - s.done_at
         if t >= JC.SETTLE_S + JC.FADE_S then return m end
@@ -3182,8 +4490,6 @@ function UI.join_cover_model(now)
     elseif s.finished == "failed" then
         return JC.error_model(m, s, now, key)
     elseif s.finished then
-        if s.finished == "timeout" and s.note_until and now < s.note_until then m.note = T("jc_note", key) end
-        if s.finished == "key" and s.wait_note then m.note = log.tr("access_wait_you") end
         return m
     elseif not s.stage or s.stage == "arming" then
         return m
@@ -3192,7 +4498,7 @@ function UI.join_cover_model(now)
     end
     local stage = m.stage
     m.title = s.host and T("jc_title_host", s.host) or T("jc_title")
-    m.text = T(JC.TEXT[stage] or "jc_load")
+    m.text = T((stage == "done" and s.unsure) and "jc_done_unsure" or JC.TEXT[stage] or "jc_load")
     if stage == "connect" then
         local steam = s.via == "steam" or tostring(s.target or ""):find("^steam") ~= nil
         m.hint = s.detail or (steam and T("jc_hint_steam") or T("jc_hint_ip", tostring(s.target or "?")))
@@ -3239,78 +4545,100 @@ function JC.error_model(m, s, now, key)
     -- a password refusal: the field and Join (the same join with it)
     m.password = e.password == true and m.retry
     m.close = true
+    -- turned away for an older mod: both versions, "Download the update"
+    if e.update then
+        m.update = true
+        local a = s.err.args
+        if type(a) == "table" and a[1] and a[2] then
+            m.versions = { { label = T("vg_you"), version = tostring(a[1]), tag = T("vg_tag_old_you"), old = true },
+                           { label = T("vg_host_noname"), version = tostring(a[2]), tag = T("vg_tag_new") } }
+        end
+        if s.updated then m.hint = T(s.updated == "ok" and "vg_update_opened" or "vg_update_failed") end
+    end
     return m
 end
 
--- The cover's widgets: an opaque full-screen Border, a centred column (amber
--- bar, title, status line, four steps, hint, the error's buttons, elapsed
--- time + key).
+-- The cover's widgets: an opaque full-screen Border with the band: the
+-- title, the four steps as bars, the line of what goes on now and a hint;
+-- for a failed join the reason as the title, the password field, the
+-- buttons; for a refusal over the mod's version both versions on the left.
+-- The elapsed time and the keys are the line at the screen's bottom edge.
 function JC.build()
-    local root = box(nil, C.cover)
-    pcall(function() root:SetHorizontalAlignment(2) end)   -- HAlign_Center
-    pcall(function() root:SetVerticalAlignment(VALIGN_CENTER) end)
+    local root, inner, foot = B.root(C.cover)
+    local vers
+    vers, UI.jc_vers = B.versions()
+    UI.jc_vers_box = vers
+    hadd(inner, vers, false, nil, VALIGN_CENTER)
+    show(vers, false)
     local col = new("VerticalBox")
-    local function centre(slot) pcall(function() slot:SetHorizontalAlignment(2) end) end
-    UI.jc_bar = box(nil, C.amber)
-    centre(vadd(col, sized(UI.jc_bar, 56, 3), 0, 16))
-    UI.jc_title = text("", 14, C.dim, { bold = true, justify = JUSTIFY_CENTER })
-    centre(vadd(col, UI.jc_title, 0, 6))
-    UI.jc_text = text("", 26, C.bone, { bold = true, justify = JUSTIFY_CENTER })
-    pcall(function() UI.jc_text.WrapTextAt = 640 end)   -- engine font: it has "…" and Cyrillic
-    centre(vadd(col, UI.jc_text, 0, 18))
+    UI.jc_over = text("", 14, C.cap, { bold = true })
+    vadd(col, UI.jc_over, 0, 6)
+    UI.jc_title = text("", 32, C.text, { bold = true })
+    game_font(UI.jc_title, 32)
+    pcall(function() UI.jc_title.WrapTextAt = B.W - B.LEFT end)
+    vadd(col, UI.jc_title, 0, 22)
+    -- the steps: a bar and a word each (done: grey, going on: off-white,
+    -- failed: coral, not reached: sunk)
     local steps = new("HorizontalBox")
     UI.jc_steps = {}
     for n = 1, #JC.STEPS do
-        local d, ds = dot(C.line, 9)
-        hadd(steps, ds, false, n > 1 and 22 or nil)
-        local t = text("", 13, C.dim, { bold = true })
-        hadd(steps, t, false, 7)
-        UI.jc_steps[n] = { dot = d, text = t }
+        local cell = new("VerticalBox")
+        local bar = box(nil, C.well, 0, 0, 0, 0, "pill")
+        vadd(cell, sized(bar, nil, 6), 0, 8)
+        local t = text("", 14, C.off, { bold = true })
+        vadd(cell, t, 0, 0)
+        hadd(steps, cell, 1, n > 1 and 14 or nil, VALIGN_TOP)
+        UI.jc_steps[n] = { dot = bar, text = t, cell = cell }
     end
-    centre(vadd(col, steps, 0, 18))
-    UI.jc_hint = text("", 14, C.dim, { justify = JUSTIFY_CENTER })
-    pcall(function() UI.jc_hint.WrapTextAt = 560 end)
-    centre(vadd(col, UI.jc_hint, 0, 10))
-    -- a password refusal: the host's password (masked), as wide as the buttons
+    UI.jc_steps_row = steps
+    vadd(col, steps, 0, 26)
+    UI.jc_text = text("", 17, C.text, { bold = true })
+    pcall(function() UI.jc_text.WrapTextAt = B.W - B.LEFT end)   -- engine font: it has "…" and Cyrillic
+    vadd(col, UI.jc_text, 0, 6)
+    UI.jc_hint = text("", 15, C.cap)
+    pcall(function() UI.jc_hint.WrapTextAt = B.W - B.LEFT end)
+    vadd(col, UI.jc_hint, 0, 0)
+    -- a failed join: the password field (a password refusal; masked) with
+    -- Join, or Try again; Download for an outdated mod; Close. Polled by
+    -- JC.frame (the panel's own button loop runs only while the panel is open).
+    local btns = new("HorizontalBox")
     UI.jc_pw = input_box("", lfn("f_host_pw_hint"))
     pcall(function() UI.jc_pw:SetIsPassword(true) end)
-    UI.jc_pw_row = sized(UI.jc_pw, 352, nil)
-    centre(vadd(col, UI.jc_pw_row, 2, 6))
+    UI.jc_pw_row = sized(UI.jc_pw, 440, nil)
+    local ps = hadd(btns, UI.jc_pw_row, false, nil, VALIGN_FILL)
+    pcall(function() ps:SetPadding(margin(0, 0, 12, 0)) end)
     show(UI.jc_pw_row, false)
-    -- a failed join: Try again (or Join, with the password) / Close. Polled
-    -- by JC.frame (the panel's own button loop runs only while the panel is
-    -- open), so not in UI.buttons.
-    local function own_button(key, kind, fn)
-        local bg, rec = button(key, kind, fn, 36)
-        for n = #UI.buttons, 1, -1 do
-            if UI.buttons[n] == rec then table.remove(UI.buttons, n) break end
-        end
-        return sized(bg, 170, nil), rec
+    local retry_rec, close_rec, enter_rec, update_rec
+    UI.jc_enter, enter_rec = B.button("jc_btn_enter", "primary", function() JC.enter() end, "jc_btn_enter")
+    UI.jc_update, update_rec = B.button("vg_btn_update", "primary", function() JC.get_update() end, "jc_btn_update")
+    UI.jc_retry, retry_rec = B.button("jc_btn_retry", "primary", function() JC.retry() end, "jc_btn_retry")
+    UI.jc_close, close_rec = B.button("jc_btn_close", nil, function() JC.dismiss("Close") end, "jc_btn_close")
+    UI.jc_recs = { enter = enter_rec, retry = retry_rec, close = close_rec, update = update_rec }
+    -- (the gap belongs to the button before Close: a hidden one takes it along,
+    -- so a lone Close stands in line with the text above)
+    for _, w in ipairs({ UI.jc_enter, UI.jc_update, UI.jc_retry }) do
+        local s = hadd(btns, w, false, nil, VALIGN_FILL)
+        pcall(function() s:SetPadding(margin(0, 0, 12, 0)) end)
     end
-    local btns = new("HorizontalBox")
-    local retry_rec, close_rec, enter_rec
-    UI.jc_enter, enter_rec = own_button("jc_btn_enter", "primary", function() JC.enter() end)
-    UI.jc_retry, retry_rec = own_button("jc_btn_retry", "primary", function() JC.retry() end)
-    UI.jc_close, close_rec = own_button("jc_btn_close", nil, function() JC.dismiss("Close") end)
-    UI.jc_recs = { enter = enter_rec, retry = retry_rec, close = close_rec }
-    hadd(btns, UI.jc_enter, false)
     show(UI.jc_enter, false)
-    hadd(btns, UI.jc_retry, false)
-    hadd(btns, UI.jc_close, false, 12)
+    show(UI.jc_update, false)
+    hadd(btns, UI.jc_close, false, nil, VALIGN_FILL)
     UI.jc_btns = btns
-    centre(vadd(col, btns, 6, 14))
+    local bs = vadd(col, btns, 24, 0)
+    pcall(function() bs:SetHorizontalAlignment(HALIGN_LEFT) end)
     show(btns, false)
-    UI.jc_key = text("", 12, C.dim, { justify = JUSTIFY_CENTER })
-    centre(vadd(col, UI.jc_key, 0, 0))
-    root:SetContent(col)
+    hadd(inner, col, true, nil, VALIGN_CENTER)
+    UI.jc_key = foot
+    UI.jc_col = inner
     return root
 end
 
--- After a timeout: one dim line over the game, bottom centre.
-function JC.build_note()
-    UI.jc_note_text = text("", 13, C.dim, { justify = JUSTIFY_CENTER })
-    pcall(function() UI.jc_note_text.WrapTextAt = 640 end)
-    return box(UI.jc_note_text, C.night, 14, 8, 14, 9)
+-- The download page for an outdated mod (the host turned this player away).
+function JC.get_update()
+    local s = JC.s
+    if not s or s.finished ~= "failed" then return end
+    s.updated = UI.open_update_page() and "ok" or "failed"
+    UI.jc_sig = nil
 end
 
 -- Shows the model: texts only when they change, the opacity on every call
@@ -3318,23 +4646,38 @@ end
 function JC.render(now)
     if not ue.valid(UI.jc_root) then return end
     local m = UI.join_cover_model(now)
+    -- a join asked from the panel: the panel draws above the cover and would
+    -- hide its steps and the reason of a failure
+    if m.visible and not JC.was_visible and UI.open then pcall(UI.set_open, false) end
+    JC.was_visible = m.visible == true
     -- while up it takes the clicks (none reach the game's hidden menu
     -- buttons under it; the panel above it still gets them); not while it
     -- fades; collapsed when off
-    local vis = not m.visible and VIS_COLLAPSED or (m.stage == "done" and VIS_HIT_TEST_INVISIBLE or VIS_VISIBLE)
-    local parts = { tostring(vis), m.title, m.text, m.hint, m.key, tostring(m.note), tostring(m.error),
-                    tostring(m.retry), tostring(m.close), tostring(m.password) }
+    local vis = not m.visible and VIS_COLLAPSED
+        or ((m.stage == "done" and not m.gate) and VIS_HIT_TEST_INVISIBLE or VIS_VISIBLE)
+    local parts = { tostring(vis), m.title, m.text, m.hint, m.key, tostring(m.gate), tostring(m.error),
+                    tostring(m.retry), tostring(m.close), tostring(m.password), tostring(m.update),
+                    tostring(m.versions ~= nil), i18n.language() }
     for _, st in ipairs(m.steps) do parts[#parts + 1] = st.text .. st.state end
     local sig = table.concat(parts, "\1")
     if sig ~= UI.jc_sig then
         UI.jc_sig = sig
-        if m.visible then
-            pcall(function() UI.jc_title:SetText(FText(m.title)) end)
-            pcall(function() UI.jc_text:SetText(FText(m.text)) end)
+        -- the version warning is up: only the dark background is the cover's
+        show(UI.jc_col, not m.gate)
+        if m.visible and not m.gate then
+            -- a join going on: the world's name is the title, under the
+            -- steps the line of what happens now. A failed one: the reason
+            -- is the title, over it whether it was a join or a connection
+            local big, over, now_line = m.title, "", m.text
+            if m.error then big, over, now_line = m.text, m.title, "" end
+            pcall(function() UI.jc_title:SetText(FText(big)) end)
+            pcall(function() UI.jc_over:SetText(FText(over)) end)
+            show(UI.jc_over, over ~= "", VIS_HIT_TEST_INVISIBLE)
+            pcall(function() UI.jc_text:SetText(FText(now_line)) end)
+            show(UI.jc_text, now_line ~= "", VIS_HIT_TEST_INVISIBLE)
             pcall(function() UI.jc_hint:SetText(FText(m.hint)) end)
             pcall(function() UI.jc_key:SetText(FText(m.key)) end)
             show(UI.jc_hint, m.hint ~= "", VIS_HIT_TEST_INVISIBLE)
-            show(UI.jc_key, m.key ~= "", VIS_HIT_TEST_INVISIBLE)
             show(UI.jc_btns, m.close == true, VIS_SELF_HIT_TEST_INVISIBLE)
             -- a password refusal: the field and Join in place of Try again
             local pw = m.password == true
@@ -3343,27 +4686,26 @@ function JC.render(now)
             JC.enter_shown = pw
             show(UI.jc_retry, m.retry == true and not pw, VIS_VISIBLE)
             JC.retry_shown = m.retry == true and not pw
+            show(UI.jc_update, m.update == true, VIS_VISIBLE)
+            JC.update_shown = m.update == true
             show(UI.jc_close, m.close == true, VIS_VISIBLE)
-            pcall(function() UI.jc_bar:SetBrushColor(m.error and C.err or C.amber) end)
+            show(UI.jc_vers_box, m.versions ~= nil, VIS_HIT_TEST_INVISIBLE)
+            if m.versions then B.fill(UI.jc_vers, m.versions) end
+            show(UI.jc_steps_row, #m.steps > 0, VIS_HIT_TEST_INVISIBLE)
             for n, row in ipairs(UI.jc_steps or {}) do
                 local st = m.steps[n]
-                show(row.text, st ~= nil, VIS_HIT_TEST_INVISIBLE)
-                show(row.dot, st ~= nil, VIS_HIT_TEST_INVISIBLE)
                 if st then
                     pcall(function() row.text:SetText(FText(st.text)) end)
-                    set_color(row.text, st.state == "todo" and C.dim or C.bone)
-                    local c = st.state == "done" and C.ok or (st.state == "now" and C.amber
-                        or (st.state == "fail" and C.err or C.line))
+                    set_color(row.text, st.state == "fail" and C.coral or (st.state == "todo" and C.off or C.text))
+                    local c = st.state == "done" and C.sel or (st.state == "now" and C.mint
+                        or (st.state == "fail" and C.coral or C.well))
                     pcall(function() row.dot:SetBrushColor(c) end)
                 end
             end
         end
         pcall(function() UI.jc_root:SetVisibility(vis) end)
-        if ue.valid(UI.jc_note) then
-            if m.note then pcall(function() UI.jc_note_text:SetText(FText(m.note)) end) end
-            pcall(function() UI.jc_note:SetVisibility(m.note and VIS_HIT_TEST_INVISIBLE or VIS_COLLAPSED) end)
-        end
     end
+    UI.jc_up = m.visible
     -- each new password refusal: an empty field (not the password just refused)
     local err = m.password and JC.s and JC.s.err or nil
     if err and err ~= UI.jc_pw_err then
@@ -3376,12 +4718,13 @@ function JC.render(now)
         pcall(function() UI.jc_root:SetRenderOpacity(a) end)
     end
 end
-
 -- 4 Hz (UI.slow_tick); tests pass `now` (os.clock seconds).
 function UI.join_cover_tick(now)
     now = now or os.clock()
     JC.update(now)
+    VG.update()
     JC.render(now)
+    UI.gate_render(now)
 end
 
 -- Every frame while a cover is up: the fade, Esc, and a widget the level
@@ -3404,7 +4747,7 @@ function JC.frame()
         if pc then
             JC.esc_key = JC.esc_key or { KeyName = FName("Escape") }
             local down = ue.try(function() return pc:IsInputKeyDown(JC.esc_key) end) == true
-            if down and not JC.esc_was then
+            if down and not JC.esc_was and not UI.gate_up then
                 if failed then JC.dismiss("Esc") else JC.finish(now, "key", "Esc") end
                 JC.render(now)
             end
@@ -3423,8 +4766,13 @@ local function drop_refs()
     UI.widget, UI.tree, UI.canvas, UI.panel = nil, nil, nil, nil
     UI.players_hud, UI.hud_title, UI.hud_hint, UI.hud_heads, UI.hud_rows, UI.hud_more, UI.hud_sig =
         nil, nil, nil, nil, nil, nil, nil
-    UI.toast_box, UI.toast_text, UI.status_title, UI.status_body, UI.status_dot = nil, nil, nil, nil, nil
-    UI.toast_dot, UI.toast_hint, UI.bug_section, UI.bug_path_box, UI.dot_color = nil, nil, nil, nil, nil
+    UI.status_title, UI.status_body, UI.status_dot = nil, nil, nil
+    UI.bug_section, UI.bug_path_box, UI.dot_color = nil, nil, nil
+    -- the notices, the attention block, the History tab, the version warning (their state outlives them)
+    UI.notice_box, UI.nw, UI.notice_sig, UI.gw, UI.gate_sig = nil, nil, nil, nil, nil
+    UI.attn, UI.attn_text, UI.attn_more, UI.attn_act, UI.attn_act_text = nil, nil, nil, nil, nil
+    UI.attn_all, UI.attn_all_text, UI.attn_sig, UI.log_rows, UI.log_empty, UI.log_sig = nil, nil, nil, nil, nil, nil
+    UI.save_note, UI.update_btn, UI.update_btn_shown = nil, nil, nil
     UI.unstuck_row, UI.char_row, UI.looks_off, UI.rescue_title, UI.char_offline = nil, nil, nil, nil, nil
     UI.char_info, UI.looks_text, UI.char_sig = nil, nil, nil
     UI.players_title, UI.player_rows, UI.players_more, UI.players_empty, UI.players_sig = nil, nil, nil, nil, nil
@@ -3433,24 +4781,30 @@ local function drop_refs()
     UI.steam_invite, UI.steam_friends_title, UI.friend_rows, UI.steam_more, UI.steam_none = nil, nil, nil, nil, nil
     UI.steam_sig, UI.steam_friends, UI.steam_ready, UI.steam_detail = nil, nil, nil, nil
     UI.disconnect_row, UI.disconnect_shown, UI.char_state = nil, nil, nil
+    UI.disconnect_text, UI.disconnect_cap, UI.leave_at, UI.leave_shown = nil, nil, nil, nil
+    UI.players_next, UI.players_next_from, UI.players_from, UI.pn = nil, nil, nil, nil
     UI.host_row, UI.host_shown, UI.players_box, UI.steam_to_ip, UI.steam_help = nil, nil, nil, nil, nil
     UI.host_caption_menu, UI.host_caption_world = nil, nil
     UI.world_guest, UI.world_host, UI.world_rows, UI.world_sig, UI.mode_buttons = nil, nil, nil, nil, nil
-    UI.world_caption, UI.world_limit, UI.world_cheats, UI.world_wait_box, UI.world_recent_box = nil, nil, nil, nil, nil
+    UI.world_caption, UI.world_limit, UI.world_note, UI.world_wait_box, UI.world_recent_box = nil, nil, nil, nil, nil
     UI.world_unban_all, UI.world_unban_all_text, UI.world_save_row = nil, nil, nil
-    UI.world_ff, UI.world_checks, UI.world_down = nil, nil, nil
     -- the join cover's widgets (its state, JC.s, outlives them)
     UI.jc_root, UI.jc_title, UI.jc_text, UI.jc_steps, UI.jc_hint, UI.jc_key = nil, nil, nil, nil, nil, nil
-    UI.jc_note, UI.jc_note_text, UI.jc_sig, UI.jc_alpha = nil, nil, nil, nil
-    UI.jc_bar, UI.jc_btns, UI.jc_retry, UI.jc_close, UI.jc_recs = nil, nil, nil, nil, nil
+    UI.jc_col, UI.jc_sig, UI.jc_alpha, UI.jc_up = nil, nil, nil, nil
+    UI.jc_btns, UI.jc_retry, UI.jc_close, UI.jc_recs, UI.jc_update = nil, nil, nil, nil, nil
+    UI.jc_over, UI.jc_vers, UI.jc_vers_box, UI.jc_steps_row = nil, nil, nil, nil
+    UI.play_head, UI.play_friends, UI.play_join_head, UI.ip_box, UI.ip_host_box, UI.ip_section = nil, nil, nil, nil, nil, nil
+    UI.steam_invite_rec, UI.status_players, UI.play_shown = nil, nil, nil
+    UI.groups, UI.log_title, UI.log_title_f = nil, nil, nil
     UI.jc_pw, UI.jc_pw_row, UI.jc_enter, UI.jc_pw_err = nil, nil, nil, nil
     UI.ip_pw, UI.ip_pw_shown, UI.world_pw, UI.world_pw_box, UI.world_pw_state = nil, nil, nil, nil, nil
     UI.scroll, UI.tab_ui, UI.lang_buttons = nil, nil, nil
     UI.buttons, UI.active, UI.active_dirty = {}, {}, true
     UI.off = setmetatable({}, { __mode = "k" })
     UI.menu_at, UI.menu_v = nil, nil
-    UI.inputs, UI.checks, UI.check_state = {}, {}, {}
+    UI.inputs, UI.checks, UI.fields = {}, {}, {}
     UI.ltexts, UI.gtexts, UI.sections, UI.pages = {}, {}, {}, {}
+    UI.setting_lists, UI.host_nums, UI.group_secs, UI.role_shown = {}, {}, {}, nil
     UI.gfont_done, UI.gfont_next, UI.gfont_tries = false, nil, 0
     UI.widget_live = false
     UI.status_shown = nil
@@ -3483,44 +4837,53 @@ function UI.build()
             js:SetOffsets({ Left = 0, Top = 0, Right = 0, Bottom = 0 })
         end)
         pcall(function() root:SetVisibility(VIS_COLLAPSED) end)
-        local note = JC.build_note()
-        local ns = canvas:AddChildToCanvas(note)
-        pcall(function()
-            ns:SetAnchors({ Minimum = { X = 0.5, Y = 1.0 }, Maximum = { X = 0.5, Y = 1.0 } })
-            ns:SetAlignment({ X = 0.5, Y = 1.0 })
-            ns:SetPosition({ X = 0, Y = -90 })
-            ns:SetAutoSize(true)
-        end)
-        pcall(function() note:SetVisibility(VIS_COLLAPSED) end)
-        UI.jc_root, UI.jc_note = root, note
+        UI.jc_root = root
     end)
     if not okj then
-        UI.jc_root, UI.jc_note = nil, nil
+        UI.jc_root = nil
         log.err("ui: join cover not built: %s", tostring(errj))
     end
 
-    step("toast")
-    UI.toast_box = build_toast()
-    local ts = canvas:AddChildToCanvas(UI.toast_box)
+    -- the version warning: above the cover, under the notices and the panel
+    step("version warning")
+    local okg, errg = pcall(function()
+        local root, G = VG.build()
+        local gs = canvas:AddChildToCanvas(root)
+        pcall(function()
+            gs:SetAnchors({ Minimum = { X = 0.0, Y = 0.0 }, Maximum = { X = 1.0, Y = 1.0 } })
+            gs:SetOffsets({ Left = 0, Top = 0, Right = 0, Bottom = 0 })
+        end)
+        pcall(function() root:SetVisibility(VIS_COLLAPSED) end)
+        UI.gw = G
+    end)
+    if not okg then
+        UI.gw = nil
+        log.err("ui: version warning not built: %s", tostring(errg))
+    end
+
+    step("notices")
+    UI.notice_box = build_notices()
+    local ts = canvas:AddChildToCanvas(UI.notice_box)
     pcall(function()
         ts:SetAnchors({ Minimum = { X = 0.5, Y = 0.0 }, Maximum = { X = 0.5, Y = 0.0 } })
         ts:SetAlignment({ X = 0.5, Y = 0.0 })
-        ts:SetPosition({ X = 0, Y = 70 })
+        ts:SetPosition({ X = 0, Y = NOTICE_Y })
         ts:SetAutoSize(true)
     end)
 
     UI.panel = build_panel()
     step("panel slot")
     local ps = canvas:AddChildToCanvas(UI.panel)
-    -- a right-side column from 9% to 91% of the screen height: the panel
-    -- (centred in it) can never be taller than the screen, at any DPI
-    pcall(function() ps:SetAnchors({ Minimum = { X = 1.0, Y = 0.09 }, Maximum = { X = 1.0, Y = 0.91 } }) end)
+    -- the whole width, from the top edge down to SHEET_MAX of the screen
+    -- height: the sheet (at the top of this room) can never be taller than
+    -- that, at any resolution or DPI scale; the health bars and the hotbar
+    -- stay in sight under it
+    pcall(function() ps:SetAnchors({ Minimum = { X = 0.0, Y = 0.0 }, Maximum = { X = 1.0, Y = SHEET_MAX } }) end)
     pcall(function() ps:SetAlignment({ X = 0.0, Y = 0.0 }) end)
-    pcall(function() ps:SetOffsets({ Left = -(PANEL_W + 28), Top = 0, Right = PANEL_W, Bottom = 0 }) end)
+    pcall(function() ps:SetOffsets({ Left = 0, Top = 0, Right = 0, Bottom = 0 }) end)
     pcall(function() ps:SetAutoSize(false) end)
 
     pcall(function() canvas:SetVisibility(VIS_SELF_HIT_TEST_INVISIBLE) end)
-    pcall(function() UI.toast_box:SetVisibility(VIS_COLLAPSED) end)
     pcall(function() UI.panel:SetVisibility(VIS_COLLAPSED) end)
 
     step("players table")
@@ -3530,7 +4893,7 @@ function UI.build()
     pcall(function()
         cs:SetAnchors({ Minimum = { X = 1.0, Y = 0.0 }, Maximum = { X = 1.0, Y = 0.0 } })
         cs:SetAlignment({ X = 1.0, Y = 0.0 })
-        cs:SetPosition({ X = -16, Y = 12 })
+        cs:SetPosition({ X = -20, Y = 16 })
         cs:SetAutoSize(true)
     end)
     pcall(function() UI.players_hud:SetVisibility(VIS_COLLAPSED) end)
@@ -3542,12 +4905,14 @@ function UI.build()
     UI.built_epoch = UI.world_epoch
     UI.built_pc = ue.name(ue.local_pc())
     UI.shown = nil
-    UI.toasts_dirty = true
+    UI.notice_sig = nil
     UI.lang_built = i18n.language()
     log.info("ui: menu built (%d buttons, %d texts, language %s)", #UI.buttons, #UI.ltexts, UI.lang_built)
     -- a join in progress: the new widget shows the cover in its first frame
     local okr, errr = pcall(JC.render, os.clock())
     if not okr then log.err_throttled("ui-cover", "ui: join cover: %s", tostring(errr)) end
+    pcall(UI.gate_render)
+    pcall(UI.refresh_attention)
 end
 
 -- Level change (sdc_session.reset_world). The engine takes the widget off
@@ -3576,7 +4941,7 @@ function UI.forget_world(why, pc_key)
     drop_refs()
     UI.built_pc = nil
     UI.shown = nil
-    UI.toasts_dirty = true
+    UI.notice_sig = nil
     UI.last_map = nil
 end
 session.world_reset_hooks.ui = function(why, pc_key) UI.forget_world(why, pc_key) end
@@ -3606,6 +4971,8 @@ function UI.check_crash_marker(dir)
         UI.marker_hits = 0
         log.err("ui: %d starts in a row crashed while building the menu; menu disabled for this session. "
             .. "Console still works: sdcoop_help", hits)
+        -- told on screen too (sdc_notice hands it to the game's own toast: no widget of ours)
+        log.say("ui_disabled", "warn", 20)
     else
         UI.marker_hits = hits
         log.warn("ui: the previous start crashed while building the menu (%d/2); the menu stays on", hits)
@@ -3632,7 +4999,7 @@ function UI.ensure()
         if ok and inv then return end
         if pcall(function() UI.widget:AddToViewport(900) end) then
             UI.shown = nil
-            UI.toasts_dirty = true
+            UI.notice_sig = nil
             log.debug("ui: re-added to viewport")
             return
         end
@@ -3653,6 +5020,7 @@ function UI.ensure()
         log.err("ui: build failed (%d/3): %s", UI.build_failures, tostring(err))
         if UI.build_failures >= 3 then
             log.err("ui: menu disabled; use console commands sdcoop_join / sdcoop_host / sdcoop_status")
+            log.say("ui_disabled", "warn", 20)
         end
     end
 end
@@ -3662,6 +5030,7 @@ end
 -- ---------------------------------------------------------------------------
 
 local function set_game_input(menu_open)
+    UI.input_wanted = menu_open
     if ue.in_main_menu() then return end
     -- the pause menu owns input (UI only, focus on it for its Esc handling)
     if UI.pause_menu_shown and UI.pause_menu_shown() then return end
@@ -3684,6 +5053,8 @@ local function set_game_input(menu_open)
     end
 end
 
+UI.set_game_input = set_game_input
+
 function UI.apply_visibility()
     if not ue.valid(UI.panel) then return end
     if UI.shown == UI.open then return end
@@ -3699,10 +5070,11 @@ function UI.set_open(open)
         local chat = package.loaded["sdc_chat"]
         if type(chat) == "table" and type(chat.close) == "function" then pcall(chat.close, "panel") end
     end
-    -- closing: a box clicked within the last 250 ms is synced first (a
-    -- World-tab click applied and saved; the next open refills from cfg)
-    if not open then pcall(sync_checks) end
+    -- closing: what was ticked or typed within the last second is taken and
+    -- saved first (the next open refills the fields from the config)
+    if not open then pcall(commit_settings) end
     UI.open = open
+    if not open then UI.hand_over_toasts() end
     log.info("ui: menu %s", open and "opened" or "closed")
     -- a player's «Ещё» strip does not outlive the panel
     if not open and UI.extra_open ~= nil then
@@ -3713,16 +5085,24 @@ function UI.set_open(open)
         pcall(i18n.detect)
         if ue.valid(UI.widget) and UI.lang_built ~= i18n.language() then UI.relabel() end
         fill_widgets()
-        if UI.pages.steam then
+        if UI.pages.play then
             local okt, tab = pcall(UI.default_tab)
             if okt and tab and tab ~= UI.tab then UI.select_tab(tab) end
+            -- no usable Steam link: joining by IP is the way, so it is unfolded
+            local oks, sm = pcall(UI.steam_model)
+            if UI.ip_section and not (oks and type(sm) == "table" and sm.ready) then
+                UI.toggle_section(UI.ip_section, true)
+            end
         end
     end
     for _, b in ipairs(UI.buttons) do b.was = false end
     UI.apply_visibility()
     pcall(UI.update_players_hud)   -- the open panel lists the players: no table beside it
-    set_game_input(open)
+    set_game_input(open or UI.gate_up == true)
+    UI.notice_sig = nil
     if open then
+        UI.attn_sig = nil
+        pcall(UI.refresh_attention)
         UI.refresh_status()
         pcall(UI.apply_game_font)
     end
@@ -3739,6 +5119,8 @@ end
 function UI.on_menu_key()
     -- the join cover goes first (never traps the player), then the panel as always
     local s = JC.s
+    -- the version warning goes with the cover, to a notice that stays
+    if UI.gate_up then UI.gate_dismiss(tostring(cfg.get("menu_key") or "F7")) end
     if s and not s.finished and s.stage and s.stage ~= "arming" then
         local now = os.clock()
         JC.finish(now, "key", tostring(cfg.get("menu_key") or "F7"))
@@ -3755,7 +5137,7 @@ function UI.on_menu_key()
 end
 
 -- ---------------------------------------------------------------------------
--- Status, toasts, polling
+-- Status, polling
 -- ---------------------------------------------------------------------------
 
 -- { color, title, body } for the status line.
@@ -3763,9 +5145,21 @@ function UI.status_model()
     local st = session.state or {}
     local role = st.role
     local in_menu = ue.in_main_menu()
-    local m = { color = C.dim, title = "", body = "" }
+    local m = { color = C.off, title = "", body = "" }
+    -- the first column's heading on «Играть вместе»
+    m.head = T(role == "host" and "play_h_open" or (role == "client" and "play_h_client" or "play_h_host"))
+    -- how many are in the world, at the strip's right end (the names: «Играть вместе», F8)
+    if role == "host" or role == "client" then
+        local okl, list = pcall(function()
+            if UI.test_roster then return UI.test_roster end
+            return type(session.roster) == "function" and session.roster() or {}
+        end)
+        if okl and type(list) == "table" and #list > 1 then
+            m.players = T("st_players", #list)
+        end
+    end
     if role == "host" then
-        m.color = C.ok
+        m.color = C.green
         m.title = T("st_host", #(st.remote_pcs or {}))
         -- who is there: the «Игроки» section; here only what to do next
         if in_menu then
@@ -3775,7 +5169,7 @@ function UI.status_model()
         end
     elseif role == "client" then
         local cs = st.client or {}
-        m.color = C.ok
+        m.color = C.green
         m.title = cs.host_name and T("st_client", cs.host_name) or T("st_client_noname")
         local parts = {}
         if cs.ping then parts[#parts + 1] = T("st_ping", math.floor(cs.ping)) end
@@ -3822,15 +5216,30 @@ local function refresh_rows(m)
     -- the real main menu, not "no own character" (dead in a world: opening
     -- the menu as a server there would drop the unsaved world)
     local in_menu = UI.real_menu()
+    local okr, errr = pcall(UI.apply_role)
+    if not okr then log.err_throttled("ui-role", "ui: role: %s", tostring(errr)) end
     local okp, errp = pcall(refresh_players, m)
     if not okp then log.err_throttled("ui-players", "ui: players: %s", tostring(errp)) end
     local oks, errs = pcall(refresh_steam)
     if not oks then log.err_throttled("ui-steam", "ui: steam: %s", tostring(errs)) end
+    -- «Играть вместе» by what this player is doing: in a friend's world no
+    -- friends list and no joining by IP; hosting: how a friend joins by IP
+    -- in place of joining by IP
+    local play = tostring(role)
+    if play ~= UI.play_shown then
+        UI.play_shown = play
+        show(UI.play_friends, role ~= "client")
+        show(UI.play_join_head, role ~= "host", VIS_HIT_TEST_INVISIBLE)
+        show(UI.ip_box, role ~= "client" and role ~= "host")
+        show(UI.ip_host_box, role == "host")
+    end
     local disc = role == "client" or m.pending == true
     if disc ~= UI.disconnect_shown then
         UI.disconnect_shown = disc
         show(UI.disconnect_row, disc)
     end
+    show(UI.disconnect_cap, role == "client", VIS_HIT_TEST_INVISIBLE)
+    UI.paint_disconnect()
     -- in the menu (it reopens as a server) or in a single-player world (saved
     -- and loaded again open, sdc_session.open_world_now)
     local reopening = type(session.reopen_state) == "function" and session.reopen_state() ~= nil
@@ -3868,12 +5277,17 @@ function UI.refresh_status()
     local m = UI.status_model()
     local okr, err = pcall(refresh_rows, m)
     if not okr then log.err_throttled("ui-rows", "ui: rows: %s", tostring(err)) end
-    local sig = m.title .. "\1" .. m.body
+    local sig = m.title .. "\1" .. m.body .. "\1" .. (m.players or "") .. "\1" .. (m.head or "")
     if sig ~= UI.status_shown then
         UI.status_shown = sig
         pcall(function() UI.status_title:SetText(FText(m.title)) end)
         pcall(function() UI.status_body:SetText(FText(m.body)) end)
         show(UI.status_body, m.body ~= "", VIS_HIT_TEST_INVISIBLE)
+        if ue.valid(UI.status_players) then
+            pcall(function() UI.status_players:SetText(FText(m.players or "")) end)
+            show(UI.status_players, (m.players or "") ~= "", VIS_HIT_TEST_INVISIBLE)
+        end
+        if ue.valid(UI.play_head) then pcall(function() UI.play_head:SetText(FText(m.head or "")) end) end
     end
     if m.color ~= UI.dot_color then
         UI.dot_color = m.color
@@ -3881,69 +5295,15 @@ function UI.refresh_status()
     end
 end
 
--- Called from anywhere; rendering happens on the UI tick. `class` "mod":
--- the mod's own message (sdc_log.mod_sink); nil: a gameplay message shown
--- here because the game's HUD is not there (main menu, panel open).
-function UI.toast(msg, kind, seconds, class)
-    UI.toasts[#UI.toasts + 1] = { text = msg, kind = kind or "info", class = class,
-                                  expires = os.time() + (seconds or 6) }
-    while #UI.toasts > 4 do table.remove(UI.toasts, 1) end
-    UI.toasts_dirty = true
-end
-
--- sdc_log: "mod" notifications (the mod's own errors, sdc_i18n.classify)
--- come here instead of the game's notification widget. Without a usable
--- menu they go the game's way after all.
-log.mod_sink = function(text, kind, seconds)
-    if UI.disabled or UI.build_failures >= 3 then
-        if log.toast_sink then log.toast_sink(text, kind, seconds) end
-        return
-    end
-    if kind == "err" or kind == "warn" then seconds = math.max(seconds or 6, 8) end
-    UI.toast(text, kind, seconds, "mod")
-end
-
-local function render_toasts()
-    local now = os.time()
-    local live = {}
-    for _, t in ipairs(UI.toasts) do
-        if t.expires > now then live[#live + 1] = t end
-    end
-    if #live ~= #UI.toasts then UI.toasts, UI.toasts_dirty = live, true end
-    if not UI.toasts_dirty or not ue.valid(UI.toast_box) then return end
-    UI.toasts_dirty = false
-    if #live == 0 then
-        pcall(function() UI.toast_box:SetVisibility(VIS_COLLAPSED) end)
-        return
-    end
-    local lines, mod_error = {}, false
-    for _, t in ipairs(live) do
-        lines[#lines + 1] = t.text
-        if t.class == "mod" and t.kind == "err" then mod_error = true end
-    end
-    if ue.valid(UI.toast_text) then
-        pcall(function() UI.toast_text:SetText(FText(table.concat(lines, "\n"))) end)
-    end
-    if ue.valid(UI.toast_dot) then
-        local c = live[#live].kind == "info" and C.bone or TOAST_COLOR[live[#live].kind] or C.bone
-        pcall(function() UI.toast_dot:SetBrushColor(c) end)
-    end
-    if ue.valid(UI.toast_hint) then
-        if mod_error then
-            local key = tostring(cfg.get("menu_key") or "F7")
-            pcall(function() UI.toast_hint:SetText(FText(T("toast_err_hint", key))) end)
-        end
-        pcall(function() UI.toast_hint:SetVisibility(mod_error and VIS_HIT_TEST_INVISIBLE or VIS_COLLAPSED) end)
-    end
-    pcall(function() UI.toast_box:SetVisibility(VIS_HIT_TEST_INVISIBLE) end)
-end
-
 -- ---------------------------------------------------------------------------
 -- Test mode (config ui_open_at_menu): the panel opens by itself in the main
 -- menu, and Mods/SDCoop/ui_test.txt (key=value lines, re-read when changed)
--- drives it for screenshots: tab=steam|ip|char|world|settings, lang=auto|ru|en,
--- expand=<section>[,<section>...] / collapse=... (main, all, help, groups,
--- group <id>), scroll=start|end|<px>, open=1|0,
+-- drives it for screenshots: tab=play|char|world|settings (steam, ip, log: the parts
+-- that were tabs before), group=<settings group>|log|bug, lang=auto|ru|en,
+-- expand=<section>[,<section>...] / collapse=... (help, bug, groups,
+-- group <id>: screen, connect, together, map, zombies, saves, quests, keys,
+-- debug), scroll=start|end|<px>, open=1|0, gate=you|host|diff|off (the
+-- version warning; say=ver_peer_old,warn etc. for the notices),
 -- steammock=<steamlink state>|none, roster=host|client|off, hud=key (the
 -- players table key), anykey=1 (past PRESS ANY KEY: MainMenu_C.Event_KeyDown),
 -- continue=1 (the menu's Continue), host=1 (the panel's Open my world),
@@ -3951,22 +5311,24 @@ end
 -- kick / ban / more / pull=<players row> (more: its «Ещё» strip).
 -- ---------------------------------------------------------------------------
 
-local function sections_named(name)
-    local out = {}
-    for _, sec in ipairs(UI.sections) do
-        if sec.name == name or (name == "groups" and sec.name:find("^group ")) or name == "*" then
-            out[#out + 1] = sec
-        end
-    end
-    return out
-end
-
 local function apply_test(k, v)
+    local function sections_named(name)
+        local out = {}
+        for _, sec in ipairs(UI.sections) do
+            if sec.name == name or (name == "groups" and sec.name:find("^group ")) or name == "*" then
+                out[#out + 1] = sec
+            end
+        end
+        return out
+    end
     log.info("ui: test: %s=%s", k, log.ascii(v))
     if k == "open" then
         UI.set_open(v == "1")
     elseif k == "tab" then
         UI.select_tab(v)
+    elseif k == "group" then
+        UI.select_tab("settings")
+        UI.select_group(v)
     elseif k == "lang" then
         i18n.set(v)
         update_lang_buttons()
@@ -4039,6 +5401,15 @@ local function apply_test(k, v)
         -- a catalog notification: say=<key>,<kind>
         local key, kind = v:match("^([%w_]+),?(%a*)$")
         if key then log.say(key, kind ~= "" and kind or "info", 12, "Bob", "0.6.1", "0.6.2") end
+    elseif k == "gate" then
+        -- the version warning as a dialog, for a look at it: gate=you|host|diff
+        -- (as before a Steam join: "Join anyway" joins nothing), gate=off
+        if v == "off" then
+            UI.gate_close("leave")
+        elseif v == "you" or v == "host" or v == "diff" then
+            UI.gate_open({ side = v, theirs = v == "you" and "9.9.9" or (v == "host" and "0.1.0" or "dev"),
+                           host = "Alice", pre = true })
+        end
     elseif k == "anykey" then
         local mm = nil
         for _, o in ipairs(ue.find_all("MainMenu_C")) do
@@ -4106,7 +5477,7 @@ end
 
 local function test_tick()
     if cfg.get("ui_open_at_menu") ~= true or not ue.valid(UI.widget) then return end
-    if not UI.test_opened and ue.in_main_menu() then
+    if not UI.test_opened and UI.real_menu() then
         UI.test_opened = true
         UI.set_open(true)
         log.info("ui: test: panel opened in the main menu (ui_open_at_menu)")
@@ -4133,7 +5504,18 @@ function UI.slow_tick()
     UI.ensure()
     local okc, errc = pcall(UI.join_cover_tick)
     if not okc then log.err_throttled("ui-cover", "ui: join cover: %s", tostring(errc)) end
+    -- toasts held under the cover come out, waits end (sdc_notice); with the
+    -- widget disabled, what it would have kept on screen goes out as toasts
+    pcall(notice.tick)
+    if UI.disabled or UI.build_failures >= 3 then pcall(notice.fallback) end
     if not ue.valid(UI.widget) then return end
+    -- the version warning needs the mouse: a level that finished loading
+    -- under it took the cursor away again (4 Hz, one property read); the open
+    -- panel too (Esc on the pause menu it was opened from hides the cursor)
+    if (UI.gate_up or UI.open) and not ue.in_main_menu() then
+        local pc = ue.local_pc()
+        if pc and ue.try(function() return pc.bShowMouseCursor end) ~= true then set_game_input(true) end
+    end
     -- Menu and game share one world here, so follow "main menu vs in game"
     -- (and world reloads), not just the level name.
     local map = ue.map_name()
@@ -4145,18 +5527,25 @@ function UI.slow_tick()
             UI.test_opened = false
             if in_menu then
                 UI.input_mode_changed = false
-                UI.set_open(cfg.get("menu_in_main_menu") == true and not UI.lobby_active)
+                -- (a dead player has no character either: the panel closes then,
+                -- it would cover the death screen's respawn buttons)
+                UI.set_open(cfg.get("menu_in_main_menu") == true and not UI.lobby_active and not JC.was_visible
+                    and UI.real_menu())
             else
                 UI.set_open(false)
             end
         end
     end
     UI.apply_visibility()
-    render_toasts()
+    local okn, errn = pcall(render_notices)
+    if not okn then log.err_throttled("ui-notices", "ui: notices: %s", tostring(errn)) end
     UI.status_ticks = (UI.status_ticks or 0) + 1
     if UI.open then
         if UI.status_ticks % 4 == 0 then UI.refresh_status() end
-        if UI.tab == "settings" or UI.tab == "world" then pcall(sync_checks) end
+        local okf, errf = pcall(apply_fields)
+        if not okf then log.err_throttled("ui-fields", "ui: settings: %s", tostring(errf)) end
+        pcall(UI.refresh_attention)
+        if UI.tab == "settings" then pcall(UI.refresh_log) end
         if UI.tab == "world" then pcall(UI.refresh_world) end
         if not UI.gfont_done and (UI.gfont_tries or 0) < 12 then pcall(UI.apply_game_font) end
     end
@@ -4170,13 +5559,13 @@ end
 local function m_hovered(w) return w:IsHovered() end
 local function m_pressed(w) return w:IsPressed() end
 
--- The join cover's error buttons (JC.frame, every frame while it shows one).
-function JC.poll_buttons()
-    local recs = UI.jc_recs
-    if not recs then return end
-    for _, name in ipairs({ "enter", "retry", "close" }) do
-        local b = recs[name]
-        if b and ue.valid(b.w) and (name ~= "retry" or JC.retry_shown) and (name ~= "enter" or JC.enter_shown) then
+-- Buttons outside the panel's own loop (the cover's error buttons, the
+-- version warning's): hover colours and clicks of `recs`, the ones with
+-- on == false skipped. true = one was clicked (its handler may have taken
+-- the others down: stop).
+local function poll_recs(recs, what)
+    for _, b in ipairs(recs) do
+        if b and b.on ~= false and ue.valid(b.w) then
             local okh, hov = pcall(m_hovered, b.w)
             hov = okh and hov == true
             if hov ~= b.hovered then
@@ -4187,18 +5576,70 @@ function JC.poll_buttons()
             pressed = ok and pressed == true
             if b.was and not pressed and hov then
                 b.was = false
-                log.debug("ui: click '%s' (join cover)", b.label)
+                log.debug("ui: click '%s' (%s)", b.label, what)
                 local okc, err = pcall(b.fn)
-                if not okc then log.err("ui: join cover button '%s': %s", b.label, tostring(err)) end
-                return
+                if not okc then log.err("ui: %s button '%s': %s", what, b.label, tostring(err)) end
+                return true
             end
             b.was = pressed
         end
+    end
+    return false
+end
+
+-- The join cover's error buttons (JC.frame, every frame while it shows one).
+function JC.poll_buttons()
+    local recs = UI.jc_recs
+    if not recs then return end
+    recs.retry.on, recs.enter.on, recs.update.on = JC.retry_shown == true, JC.enter_shown == true, JC.update_shown == true
+    poll_recs({ recs.enter, recs.update, recs.retry, recs.close }, "join cover")
+end
+
+-- The version warning asks for the mouse while it is up (in a world the
+-- game hides the cursor); given back when it goes, unless the panel is open.
+function UI.gate_input(on)
+    if on == (UI.gate_cursor == true) then return end
+    UI.gate_cursor = on
+    UI.set_game_input(on or UI.open)
+end
+
+-- Every frame while the version warning is up: its buttons, Enter
+-- (Continue) and Esc (close; the warning is kept as a notice). Keys held
+-- when it came up do not count.
+function VG.frame()
+    local s, G = VG.s, UI.gw
+    if not s then return end
+    if G and ue.valid(G.root) then
+        G.poll = G.poll or { G.btns.update.rec, G.btns.continue.rec, G.btns.leave.rec }
+        if poll_recs(G.poll, "version warning") then return end
+    end
+    local pc = ue.local_pc()
+    if not pc then return end
+    VG.enter_key = VG.enter_key or { KeyName = FName("Enter") }
+    JC.esc_key = JC.esc_key or { KeyName = FName("Escape") }
+    local enter = ue.try(function() return pc:IsInputKeyDown(VG.enter_key) end) == true
+    local esc = ue.try(function() return pc:IsInputKeyDown(JC.esc_key) end) == true
+    local enter_hit, esc_hit = enter and not s.enter_was, esc and not s.esc_was
+    s.enter_was, s.esc_was = enter, esc
+    if esc_hit then
+        JC.esc_was = true   -- not the cover's Esc as well
+        UI.gate_dismiss("Esc")
+    elseif enter_hit and not s.pre then
+        UI.gate_continue()
+    end
+    if VG.s ~= s then
+        local now = os.clock()
+        pcall(JC.render, now)
+        pcall(UI.gate_render, now)
     end
 end
 
 -- Every frame while open: hover colours and clicks of the shown buttons.
 function UI.frame_tick()
+    if VG.s then
+        local okg, errg = pcall(VG.frame)
+        if not okg then log.err_throttled("ui-gate-frame", "ui: version warning (frame): %s", tostring(errg)) end
+    end
     if JC.s then
         local okc, errc = pcall(JC.frame)
         if not okc then log.err_throttled("ui-cover-frame", "ui: join cover (frame): %s", tostring(errc)) end

@@ -313,7 +313,7 @@ local TEXT = {
     down_you          = { "You are badly wounded. Wait for help: %d s left. Hold [%s] for 3 s to give up.",
                           "Вы тяжело ранены. Ждите помощи — осталось %d с. Держите [%s] 3 с, чтобы сдаться." },
     down_left         = { "%d s left: wait for help.", "Осталось %d с — ждите помощи." },
-    down_up_by        = { "%s got you back on your feet.", "Вас поднял %s." },
+    down_up_by        = { "%s got you back on your feet.", "Вас поднял игрок %s." },
     down_up           = { "You're back on your feet.", "Вы снова на ногах." },
     down_up_off       = { "The host turned knockdown off: you're back on your feet.",
                           "Хост выключил нокдаун — вы снова на ногах." },

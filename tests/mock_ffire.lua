@@ -174,19 +174,18 @@ check(row and row[4]:find("Хост: огонь по своим", 1, true) ~= ni
     and i18n.DESC_EN.friendly_fire:find("Host: friendly fire", 1, true) ~= nil, "Russian description + DESC_EN")
 check(i18n.LABEL.friendly_fire and i18n.LABEL.friendly_fire[1] == "Огонь по своим"
     and i18n.LABEL.friendly_fire[2] == "Friendly fire", "label «Огонь по своим» / Friendly fire")
-check(i18n.group_of("friendly_fire") == "combat", "Settings -> all features: group combat")
-local in_group = false
-for _, g in ipairs(i18n.groups()) do
-    if g.id == "combat" then for _, k in ipairs(g.keys) do if k == "friendly_fire" then in_group = true end end end
-end
-check(in_group, "listed in the combat group")
+local uitext = require("sdc_uitext")
+check(uitext.where("friendly_fire") == "world", "a world rule: shown on the World tab")
+local in_rules = false
+for _, it in ipairs(uitext.RULES) do if it.key == "friendly_fire" then in_rules = true end end
+check(in_rules and uitext.short("friendly_fire") ~= nil, "listed with the world rules, with a short explanation")
 local bad = {}
 for _, k in ipairs({ "ff_on_host", "ff_off_host", "ff_join_on", "ff_turned_on", "ff_turned_off" }) do
     local t = log.TEXT[k]
     if not (t and t[1] and t[2] and not t[1]:find("[\208\209]") and t[2]:find("[\208\209]")) then bad[#bad + 1] = k end
 end
 check(#bad == 0, "notices: English log, Russian screen " .. table.concat(bad, ","))
-check(i18n.STR.ru.wa_sec_rules and i18n.STR.en.wa_sec_rules and i18n.STR.ru.wa_ff_cap and i18n.STR.en.wa_ff_cap,
+check(i18n.STR.ru.wa_sec_rules and i18n.STR.en.wa_sec_rules and uitext.SHORT.friendly_fire ~= nil,
     "World tab: the rules heading and the caption in RU / EN")
 
 -- ---------------------------------------------------------------- 2. hooks

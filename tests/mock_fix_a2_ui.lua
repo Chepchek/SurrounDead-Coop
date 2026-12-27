@@ -161,10 +161,11 @@ local row = i18n.schema_row("persist_early_id")
 ok(row and row[2] == "bool" and row[3] == true and row[4]:find("без ожидания", 1, true) ~= nil,
     "persist_early_id: bool, default on, Russian description")
 ok(i18n.DESC_EN.persist_early_id and i18n.DESC_EN.persist_early_id:find("saved place", 1, true) ~= nil, "persist_early_id: English description")
-ok(i18n.LABEL.persist_early_id and i18n.group_of("persist_early_id") == "saves", "persist_early_id: label, group saves")
+local uitext = require("sdc_uitext")
+ok(i18n.LABEL.persist_early_id and uitext.where("persist_early_id") == nil, "persist_early_id: label; a switch for config.ini only")
 for _, k in ipairs({ "ui_show_steam", "host_by_ip", "steam_p2p" }) do
     ok(i18n.schema_row(k) == nil and cfg.get(k) == nil and i18n.DESC_EN[k] == nil and i18n.LABEL[k] == nil
-        and i18n.GROUP_OF[k] == nil, "removed setting " .. k)
+        and uitext.where(k) == nil, "removed setting " .. k)
 end
 ok(i18n.HIDDEN == nil, "no hidden-settings list left")
 ok(i18n.schema() == cfg.SCHEMA, "i18n.schema() is sdc_config.SCHEMA")
@@ -173,8 +174,9 @@ ok(not pen:find("волк", 1, true) and not i18n.DESC_EN.player_event_notes:fin
     "player_event_notes no longer promises a cause (RU / EN)")
 ok(i18n.schema_row("menu_in_main_menu")[4]:find("lobby = false", 1, true) ~= nil
     and i18n.DESC_EN.menu_in_main_menu:find("lobby = false", 1, true) ~= nil, "menu_in_main_menu: works only with lobby = false")
-ok(i18n.LABEL.infestation_xp_radius_m == nil and i18n.GROUP_OF.banned_players == nil
-    and i18n.GROUP_OF.steam_link_allow == nil and i18n.GROUP_OF.infestation_xp_radius_m == nil, "no labels / groups for non-bool settings")
+ok(uitext.where("banned_players") == nil and uitext.where("steam_link_allow") == nil, "no rows for the list settings")
+ok(uitext.where("infestation_xp_radius_m") == "zombies" and uitext.LABEL.infestation_xp_radius_m ~= nil,
+    "the nest XP radius: a number under its switch")
 for _, k in ipairs({ "f_name", "steam_later", "steam_off", "steam_no_steam", "steam_starting", "steam_ready", "steam_hosting",
                      "steam_joining", "steam_connected", "steam_error", "steam_friend_hosting", "steam_friend_playing",
                      "btn_respawn", "pe_died_zombie", "pe_died_wolf", "pe_died_bear", "pe_died_animal", "pe_died_human",
@@ -278,8 +280,8 @@ ok(pm.rows[5].acts == false and pm.rows[4].acts == true, "A5: sdc_admin.is_kicke
 admin.is_kicked = nil
 UI.players_sig = nil
 UI.refresh_status()
-ok(vis(UI.player_rows[2].acts) and UI.player_rows[3].acts._vis == 2 and UI.off[UI.player_rows[3].acts] == true,
-    "A5: the rows show it (the connecting row's buttons hidden, keeping their space)")
+ok(vis(UI.player_rows[2].more) and UI.player_rows[3].more._vis == 2 and UI.off[UI.player_rows[3].more] == true,
+    "A5: the rows show it («Ещё» with Kick / Ban behind it; the connecting row's hidden, keeping its space)")
 UI.on_kick(3)
 ok(#kicks == 0, "A5: a click on a connecting player's row does nothing")
 -- A6: the polled list
@@ -288,12 +290,15 @@ local function polled(label, row_i)
     for _, b in ipairs(UI.active) do
         if b.label == label then
             if not row_i then return true end
-            for _, g in ipairs(b.gates) do if g == UI.player_rows[row_i].acts then return true end end
+            for _, g in ipairs(b.gates) do if g == UI.player_rows[row_i].strip then return true end end
         end
     end
     return false
 end
-ok(polled("kick", 2) and polled("ban", 2), "A6: Kick / Ban of a row with buttons are polled")
+ok(not polled("kick", 2) and not polled("ban", 2), "A6: Kick / Ban behind a closed «Ещё» are not polled")
+UI.on_extra(2)
+UI.frame_tick()
+ok(polled("kick", 2) and polled("ban", 2), "A6: «Ещё» open: its Kick / Ban are polled")
 ok(not polled("kick", 3) and not polled("ban", 3) and not polled("kick", 7), "A6: hidden / unused rows' buttons are not polled")
 ok(not polled("btn_host") and not polled("btn_disconnect"), "A6: the host's hidden header buttons are not polled")
 -- A4: Ban -> "Sure?" at once
@@ -307,7 +312,8 @@ ok(#kicks == 2 and kicks[2].key == "k_vasya" and kicks[2].ban == false, "kick")
 session.state.remote.k_vasya.kicked = os.time()
 UI.players_sig = nil
 UI.refresh_status()
-ok(not vis(UI.player_rows[2].acts) and not vis(UI.player_rows[5].acts), "kicked players lose their buttons")
+ok(not vis(UI.player_rows[2].more) and not vis(UI.player_rows[5].more) and not vis(UI.player_rows[2].strip),
+    "kicked players lose their buttons")
 UI.frame_tick()
 ok(not polled("kick", 2) and not polled("ban", 5), "A6: and they are not polled any more")
 session.roster = saved_roster

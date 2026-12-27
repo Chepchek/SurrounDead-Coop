@@ -3,14 +3,19 @@
 //
 // Commands from the mod (Ipc.cs):
 //   host 1 <game port> | host 0      publish / stop hosting (listen socket, rich presence)
-//   join <SteamID64> <request id>    build a tunnel to that host
+//   join <SteamID64> <request id> [ver=<mod version> name=<hex> pw=<hex>]
+//                                    build a tunnel to that host; first asks it
+//                                    whether this player may come in (Door.cs)
+//   answer <id> ok|wait|no [refusal] the host's answer to a question of door.txt
 //   leave                            close the tunnel
 //   config friends_only=<0|1> allow=<id,id,...> version=<mod version>
 //   invite <SteamID64>               Steam invite + allow that player
 //   friends                          refresh the friends list now
+//   latest                           ask GitHub for the newest release number (Latest.cs)
 //   quit
 // status.txt (rewritten every second and on every change) and friends.txt
-// carry everything back; see WriteStatus.
+// carry everything back; see WriteStatus. door.txt: the players asking to come
+// in, only while there are any (DoorHost.FileText).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -24,7 +29,7 @@ namespace SDCoopSteamLink
 {
     class App
     {
-        public const string Version = "1.0";
+        public const string Version = "1.1";
         const uint DefaultAppId = 1645820;
         const int VirtualPort = 0;
         const int MaxPeers = 8;
@@ -56,6 +61,11 @@ namespace SDCoopSteamLink
         ulong joinHost;
         uint joinConn;
         int joinPort, joinCode;
+        string joinDoor = "";  // the host's refusal (join_reason "door")
+        DoorHost doorHost;
+        readonly Latest latest = new Latest();
+        DoorClient doorClient;
+        long doorAt;
         long joinAt;
         bool joinPending;   // waiting for Steam to come up
 
@@ -122,8 +132,12 @@ namespace SDCoopSteamLink
                 ipc = new Ipc(ipcDir, session);
                 ipc.Delete("status.txt");
                 ipc.Delete("friends.txt");
+                ipc.Delete("door.txt");
                 link = new SteamLink(steam);
                 relay = new Relay(link, Now);
+                relay.OnDoor = OnDoor;
+                doorHost = new DoorHost(link.SendReliable, S(Win.GetCurrentProcessId()));
+                doorClient = new DoorClient(link.SendReliable);
                 string dll = SteamSession.FindDll(exeDir, args.Get("--steam-dll", null), args.Get("--game-root", null));
                 if (steam.LoadDll(dll, appId)) TryInitSteam();
                 else Log.Warn("Steam: {0}", steam.Error);
@@ -240,6 +254,14 @@ namespace SDCoopSteamLink
                 else Thread.Sleep(steam.Ok ? 10 : 50);
                 if (steam.Ok) relay.PumpLink();
                 long t = Now();
+                DoorStep(t);
+                if (latest.Result != null)
+                {
+                    Log.Info("update check: {0}", latest.Result);
+                    latest.Result = null;
+                    statusDirty = true;
+                }
+                if (doorHost.Dirty && t - doorAt >= 50) WriteDoor(t);
                 if (t >= nextCb)
                 {
                     nextCb = t + (active ? 5 : 25);
@@ -304,7 +326,7 @@ namespace SDCoopSteamLink
                     gone.Add(p);
                     continue;
                 }
-                bool idle = t - p.LastFromGame > 120000 && t - p.LastFromLink > 120000;
+                bool idle = t - p.LastFromGame > 120000 && t - p.LastFromLink > 120000 && !doorHost.Pending(p.Conn);
                 if (idle && p.LinkUp)
                 {
                     Log.Info("{0} {1}: no traffic for 2 minutes, closing", p.IsTunnel ? "tunnel to" : "peer", S(p.SteamId));
@@ -416,7 +438,7 @@ namespace SDCoopSteamLink
             if (conn == 0) return;
             if (conn == joinConn)
             {
-                if (state == Steam.StateConnected) OnTunnelUp();
+                if (state == Steam.StateConnected) OnLinkUp();
                 else if (state == Steam.StateClosedByPeer || state == Steam.StateProblemLocally) OnTunnelClosed(state);
                 return;
             }
@@ -427,6 +449,7 @@ namespace SDCoopSteamLink
                 {
                     p.LinkUp = true;
                     statusDirty = true;
+                    doorHost.Greet(conn);
                     Log.Info("peer {0} connected: relaying 127.0.0.1:{1} <-> game port {2}", S(p.SteamId), p.LocalPort, gamePort);
                 }
                 else if (state == Steam.StateClosedByPeer || state == Steam.StateProblemLocally)
@@ -503,6 +526,7 @@ namespace SDCoopSteamLink
             LogStats(p, "gone (" + why + ")");
             steam.Close(p.Conn, 0, "");
             relay.Remove(p.Conn);
+            doorHost.Gone(p.Conn);
             statusDirty = true;
         }
 
@@ -543,6 +567,7 @@ namespace SDCoopSteamLink
                         steam.Close(p.Conn, Steam.EndNotHosting, "host closed the world");
                         LogStats(p, "closed (hosting off)");
                         relay.Remove(p.Conn);
+                        doorHost.Gone(p.Conn);
                     }
                     Steam.SteamAPI_ISteamNetworkingSockets_CloseListenSocket(steam.Sockets, listen);
                     listen = 0;
@@ -596,6 +621,8 @@ namespace SDCoopSteamLink
             joinReq = req ?? "";
             joinHost = host;
             joinCode = 0;
+            joinDoor = "";
+            doorClient.Reset();
             joinReason = "";
             joinPort = 0;
             statusDirty = true;
@@ -641,6 +668,68 @@ namespace SDCoopSteamLink
             joinCode = code;
             statusDirty = true;
             Log.Info("join {0}: failed ({1}{2})", joinReq, reason, code != 0 ? ", Steam end reason " + code : "");
+        }
+
+        // ------------------------------------------------------------------
+        // The door (Door.cs)
+        // ------------------------------------------------------------------
+
+        void OnDoor(uint conn, string[] f)
+        {
+            if (conn == joinConn)
+            {
+                doorClient.OnMessage(f, Now());
+                return;
+            }
+            Peer p = relay.Get(conn);
+            if (p != null && !p.IsTunnel && doorHost.OnMessage(conn, p.SteamId, f))
+                Log.Info("{0} asks to come in", S(p.SteamId));
+        }
+
+        // Connected: the question first, the game's tunnel after the answer.
+        void OnLinkUp()
+        {
+            if (joinState != "connecting") return;
+            joinState = "asking";
+            statusDirty = true;
+            doorClient.Up(joinConn, Now());
+        }
+
+        void DoorStep(long t)
+        {
+            if (joinConn == 0 || (joinState != "asking" && joinState != "wait")) return;
+            doorClient.Tick(t);
+            if (doorClient.State == DoorClient.Is.Ok)
+            {
+                Log.Info("join {0}: at the door: {1}", joinReq, doorClient.Why);
+                OnTunnelUp();
+            }
+            else if (doorClient.State == DoorClient.Is.No)
+            {
+                steam.Close(joinConn, Steam.EndLeave, "not let in");
+                joinConn = 0;
+                joinDoor = doorClient.Refusal;
+                Log.Info("join {0}: the host does not let this player in ({1})", joinReq, joinDoor);
+                FailJoin("door", 0);
+            }
+            else if (doorClient.State == DoorClient.Is.Wait && joinState != "wait")
+            {
+                joinState = "wait";
+                statusDirty = true;
+                Log.Info("join {0}: waiting for the host to let this player in", joinReq);
+            }
+        }
+
+        void WriteDoor(long t)
+        {
+            doorAt = t;
+            string text = doorHost.FileText();
+            if (text != "") doorHost.Dirty = !ipc.Write("door.txt", text);
+            else
+            {
+                ipc.Delete("door.txt");
+                doorHost.Dirty = ipc.Exists("door.txt");   // the mod was reading it: again
+            }
         }
 
         void OnTunnelUp()
@@ -745,8 +834,19 @@ namespace SDCoopSteamLink
                     if (t.Length > 1 && ulong.TryParse(t[1], NumberStyles.Integer, Inv, out id))
                     {
                         Log.Info("mod: join request {0} to host {1}", t.Length > 2 ? t[2] : "", S(id));
+                        Dictionary<string, string> kv = Ipc.Pairs(t, 3);
+                        string ver, name, pw;
+                        kv.TryGetValue("ver", out ver);
+                        kv.TryGetValue("name", out name);
+                        kv.TryGetValue("pw", out pw);
+                        doorClient.Start(ver, name, pw);
                         StartJoin(id, t.Length > 2 ? t[2] : "");
                     }
+                    break;
+                case "answer":
+                    if (t.Length > 2)
+                        Log.Info("mod: answer {0}: {1} {2} (sent {3})", t[1], t[2], t.Length > 3 ? t[3] : "",
+                            doorHost.Answer(t[1], t[2], t.Length > 3 ? t[3] : ""));
                     break;
                 case "leave":
                     Leave("asked by the mod");
@@ -774,6 +874,9 @@ namespace SDCoopSteamLink
                 case "friends":
                     friendsDirty = true;
                     friendsAt = -100000;
+                    break;
+                case "latest":
+                    latest.Ask();
                     break;
                 case "quit":
                     quit = true;
@@ -878,11 +981,13 @@ namespace SDCoopSteamLink
             b.Append("join_host=").Append(joinHost != 0 ? S(joinHost) : "").Append('\n');
             b.Append("join_port=").Append(S(joinPort)).Append('\n');
             b.Append("join_reason=").Append(joinReason).Append('\n');
+            b.Append("join_door=").Append(joinDoor).Append('\n');
             b.Append("join_code=").Append(S(joinCode)).Append('\n');
             Peer tun = joinConn != 0 ? relay.Get(joinConn) : null;
             b.Append("join_ping=").Append(S(tun != null ? tun.Ping : -1)).Append('\n');
             b.Append("invite_seq=").Append(S(inviteSeq)).Append('\n');
             b.Append("invite_host=").Append(inviteHost != 0 ? S(inviteHost) : "").Append('\n');
+            b.Append("latest=").Append(latest.Version).Append('\n');
             b.Append("friends_seq=").Append(S(friendsSeq)).Append('\n');
             b.Append("friends_total=").Append(S(friendsTotal)).Append('\n');
             b.Append("friends_ingame=").Append(S(friendsInGame)).Append('\n');
@@ -930,6 +1035,7 @@ namespace SDCoopSteamLink
             {
                 ipc.Delete("status.txt");
                 ipc.Delete("friends.txt");
+                ipc.Delete("door.txt");
             }
             Log.Info("bye");
             Log.Close();

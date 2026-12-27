@@ -27,6 +27,7 @@ end
 local T = 1700000000
 os.time = function() return T end
 local real_getenv = os.getenv
+local n0
 local ENV = { LOCALAPPDATA = TMP .. "/appdata" }
 os.getenv = function(k) if ENV[k] ~= nil then return ENV[k] or nil end return real_getenv(k) end
 local executed = {}
@@ -110,13 +111,13 @@ local function take_cmds(L)
     return out
 end
 local H = { steam = "ok", relay = 100, hosting = 0, listen = 0, peers = 0, join_req = "", join_state = "idle",
-    join_port = 0, join_reason = "", invite_seq = 0, invite_host = "", friends_seq = 0, pid = 4242, steamid = "76561190000000100" }
+    join_port = 0, join_reason = "", join_door = "", latest = "", invite_seq = 0, invite_host = "", friends_seq = 0, pid = 4242, steamid = "76561190000000100" }
 local function helper_status()
     local lines = { "sdcoop_steamlink=1", "version=1.0", "pid=" .. H.pid, "game_pid=1", "session=" .. SESSION,
         "time=" .. T, "steam=" .. H.steam, "steamid=" .. H.steamid, "relay=" .. H.relay,
         "hosting=" .. H.hosting, "listen=" .. H.listen, "friends_only=1", "peers=" .. H.peers }
     if H.peers > 0 then lines[#lines + 1] = "peer=76561190000000201 up 1000 2000 35" end
-    for _, k in ipairs({ "join_req", "join_state", "join_port", "join_reason", "invite_seq", "invite_host", "friends_seq" }) do
+    for _, k in ipairs({ "join_req", "join_state", "join_port", "join_reason", "join_door", "latest", "invite_seq", "invite_host", "friends_seq" }) do
         lines[#lines + 1] = k .. "=" .. tostring(H[k])
     end
     lines[#lines + 1] = "join_ping=42"
@@ -151,6 +152,18 @@ helper_status()
 sl.tick()
 local cmds = take_cmds(L)
 check(cmds[1] == "config friends_only=1 allow= version=0.7.0", "config sent to the helper: " .. tostring(cmds[1]))
+check(#cmds == 2 and cmds[2] == "latest", "the newest release is asked for once")
+do
+    local n = #toasts
+    H.latest = "0.7.0"
+    helper_status(); sl.tick()
+    check(#toasts == n and L.latest_done == true, "the same version: nothing said")
+    L.latest_done, H.latest = nil, "0.10.1"
+    T = T + 1; helper_status(); sl.tick(); sl.tick()
+    check(#toasts == n + 1 and last_toast().text:find("0.10.1", 1, true) ~= nil and last_toast().text:find("0.7.0", 1, true) ~= nil,
+        "a newer one: said once, with both versions")
+    check(#take_cmds(L) == 0, "... not asked again")
+end
 check(sl.status().state == "ready" and sl.status().helper == true, "status: ready")
 check(sl.status().steamid == "76561190000000100", "own SteamID from the helper")
 local leftovers = 0
@@ -237,7 +250,7 @@ check(ok and L.join and L.join.sid == "76561190000000300", "join started")
 check(S.join.target == "steam:76561190000000300", "sdc_session.join routed the Steam code to the tunnel")
 cmds = take_cmds(L)
 local req = L.join.req
-check(cmds[1] == "join 76561190000000300 " .. req, "join command with a request id")
+check(cmds[1]:find("join 76561190000000300 " .. req .. " ver=0.7.0 name=", 1, true) == 1, "join command with a request id")
 check(last_toast().text:find("Аня", 1, true) ~= nil and last_toast().class == "game", "connecting notification with the friend's name")
 check(logged_has("76561190000000300") and not logged_has("Аня"), "the log line has the SteamID, not the name")
 check(sl.status().state == "joining", "status: joining")
@@ -272,7 +285,7 @@ cmds = take_cmds(L)
 req = L.join.req
 H.join_req, H.join_state, H.join_reason = req, "failed", "not_hosting"
 T = T + 1; helper_status(); sl.tick()
-check(last_toast().text:find("ещё не открыл мир", 1, true) ~= nil, "host not hosting yet: waiting notification")
+check(last_toast().text:find("ещё не открыт", 1, true) ~= nil, "host not hosting yet: waiting notification")
 check(sl.status().detail_key == "sl_st_waiting", "status: waiting for the host")
 for _ = 1, 6 do T = T + 1; helper_status(); sl.tick() end
 cmds = take_cmds(L)
@@ -469,7 +482,7 @@ fail_current("timeout")
 T = T + 1; helper_status(); sl.tick()
 check(toasted_since(nt0, "не отвечает через Steam") and not toasted_since(nt0, "закрыта или вылетела"),
     "M1 timeout: 'does not answer through Steam - still trying' (" .. tostring(last_toast().text) .. ")")
-check(not toasted_since(nt0, "ещё не открыл мир"), "M1 ... and not 'has not opened a world yet'")
+check(not toasted_since(nt0, "ещё не открыт"), "M1 ... and not 'has not opened a world yet'")
 check(sl.status().detail_key == "sl_st_no_answer" and sl.status().silent ~= true
     and sl.status().detail:find("не отвечает", 1, true) ~= nil, "M1 status line (join screen): the host does not answer yet")
 check(logged_has("does not answer through Steam"), "M1 English text in the log")
@@ -479,7 +492,7 @@ check(#toasts == n1 and L.join ~= nil and (L.join.attempt or 0) >= 2, "M1 still 
 -- the host's game is back, its world still loading: the other notice
 local n2 = #toasts
 for _ = 1, 8 do fail_current("not_hosting"); T = T + 1; helper_status(); sl.tick(); take_cmds(L) end
-check(toasted_since(n2, "ещё не открыл мир") and sl.status().detail_key == "sl_st_waiting",
+check(toasted_since(n2, "ещё не открыт") and sl.status().detail_key == "sl_st_waiting",
     "M1 then 'not_hosting': 'has not opened a world yet' and the waiting status")
 -- Cancel (join screen / console)
 local replies = {}
@@ -549,6 +562,12 @@ H.join_state, H.join_reason = "idle", ""
 
 -- ------------------------------------------------------------ N. status.txt reads in a world (item 18)
 io.write("N. status reads in a world\n")
+-- (the clock stands still but where a read is to be slow: on a busy disk the
+-- real one made fast reads look slow now and then)
+local real_clock = os.clock
+local still_at = os.clock()
+local function still_clock() return still_at end
+os.clock = still_clock
 ROLE, S.role, MENU, S.in_menu = "standalone", "standalone", false, false   -- a single-player world
 L.join, L.sent_t = nil, nil
 T = T + 5; helper_status(); sl.tick()
@@ -560,11 +579,10 @@ check(L.reads == rw + 1, "N1 in a world: one read every 3 s (" .. (L.reads - rw)
 check(sl._helper_alive(T + 9) == true and sl._helper_alive(T + 10) == false,
     "N1 the helper counts as running between reads (6 s + the 3 s gap after the last read), not longer")
 -- a slow read (a virus scanner): logged, the next one 6 s later
-local real_clock = os.clock
 local fake_c = 0
 os.clock = function() fake_c = fake_c + 0.05; return fake_c end
 T = T + 3; helper_status(); sl.tick()
-os.clock = real_clock
+os.clock = still_clock
 check(L.read_slow == true and logged_has("status.txt is read at most every 6 s"), "N2 a slow read (50 ms) is logged")
 local rs = L.reads
 for _ = 1, 5 do T = T + 1; helper_status(); sl.tick() end
@@ -575,7 +593,7 @@ check(L.down_logged == false and sl.status().helper == true, "N2 the helper neve
 local nlog = #logged
 os.clock = function() fake_c = fake_c + 0.05; return fake_c end
 T = T + 3; helper_status(); sl.tick()
-os.clock = real_clock
+os.clock = still_clock
 local again = false
 for i = nlog + 1, #logged do if logged[i]:find("status.txt is read at most", 1, true) then again = true end end
 check(L.read_slow == true and not again, "N2 a second slow read soon after: not logged again")
@@ -636,12 +654,91 @@ os.clock = real_clock
 MENU, S.in_menu = true, true
 L.read_slow = false
 
+-- ------------------------------------------------------------ O. the door
+io.write("O. the door\n")
+local function hexed(s) return (s:gsub(".", function(c) return string.format("%02x", c:byte()) end)) end
+local kept_admin = package.loaded["sdc_admin"]
+local asked, gone, refused, verdict = {}, {}, nil, "wait"
+package.loaded["sdc_admin"] = {
+    door = function(e) asked[#asked + 1] = e if verdict == "no" then return "no", "7|0.12.6" end return verdict end,
+    door_gone = function(id) gone[#gone + 1] = id end,
+    on_refused = function(f) refused = table.concat(f, ",") end,
+    saved_pw = function(t) return t == "steam:76561190000000300" and "сезам 1" or "" end,
+}
+-- the joining side
+L.join, L.left = nil, nil
+opened, toasts = {}, {}
+take_cmds(L)
+T = T + 1; helper_status(); sl.tick()
+take_cmds(L)
+n0 = #logged
+sl.join("76561190000000300")
+cmds = take_cmds(L)
+check(cmds[1] and cmds[1]:find(" pw=" .. hexed("сезам 1") .. "$") ~= nil, "the kept password goes with the join")
+local leaked = false
+for i = n0 + 1, #logged do if logged[i]:find(hexed("сезам 1"), 1, true) or logged[i]:find("сезам", 1, true) then leaked = true end end
+check(not leaked, "the password is not in the log")
+H.join_req, H.join_state, H.join_reason = L.join.req, "asking", ""
+T = T + 1; helper_status(); sl.tick()
+check(sl.status().detail_key == "sl_joining" and #opened == 0, "asking: still joining, no world loaded")
+H.join_state = "wait"
+for _ = 1, 119 do T = T + 1; helper_status(); sl.tick() end
+check(L.join ~= nil and sl.status().state == "joining" and sl.status().detail_key == "sl_st_approve", "the host is being asked: said so, no time-out for 2 minutes")
+H.join_state, H.join_reason, H.join_door = "failed", "door", "7|0.12.6"
+T = T + 1; helper_status(); sl.tick()
+check(refused == "7,0.12.6" and L.join == nil and #opened == 0, "refused at the door: said as a KICK is, the world never loaded (" .. tostring(refused) .. ")")
+for _ = 1, 10 do T = T + 1; helper_status(); sl.tick() end
+check(#take_cmds(L) == 0, "... and not retried")
+H.join_state, H.join_reason = "idle", ""
+-- the host's side
+ROLE, S.role, MENU, S.in_menu = "host", "host", false, false
+H.hosting, H.listen = 1, 1
+T = T + 1; helper_status(); sl.tick()
+take_cmds(L)
+local DOOR = DIR .. "/door.txt"
+local function q(id, name, pw) return "ask=" .. id .. "\t76561190000000301\t0.12.5\t" .. hexed(name) .. "\t" .. hexed(pw) .. "\n" end
+wr(DOOR, q("5-1", "Вася|x", "pw 1"))
+T = T + 1; sl.tick()
+cmds = take_cmds(L)
+check(#asked == 1 and asked[1].name == "Вася x" and asked[1].pw == "pw 1" and asked[1].version == "0.12.5"
+    and asked[1].sid == "76561190000000301", "the question reaches sdc_admin")
+check(#cmds == 1 and cmds[1] == "answer 5-1 wait", "wait: told once")
+sl.tick()
+check(#take_cmds(L) == 0 and #asked == 2, "... asked again each tick, not told again")
+verdict = "no"
+sl.tick()
+cmds = take_cmds(L)
+check(cmds[1] == "answer 5-1 no 7|0.12.6", "the refusal goes back")
+T = T + 3; sl.tick(); sl.tick()
+check(#take_cmds(L) == 0 and #asked == 3, "one answer per question")
+verdict = "ok"
+wr(DOOR, q("5-2", "", ""))
+T = T + 3; sl.tick()
+cmds = take_cmds(L)
+check(cmds[1] == "answer 5-2 ok" and gone[1] == "5-1", "the next one: yes; the first is forgotten")
+os.remove(DOOR)
+T = T + 1; sl.tick()
+check(next(L.door) == nil, "no door.txt: nobody asks")
+ROLE, S.role, MENU, S.in_menu = "standalone", "standalone", true, true
+L.host_sent = nil
+package.loaded["sdc_admin"] = kept_admin
+
+-- ------------------------------------------------------------ P. a host without a name
+io.write("P. no SteamID on the screen\n")
+for k, t in pairs(sl.TEXT) do
+    if t[1]:find("%s", 1, true) and sl.TEXT[k .. "_n"] then
+        local s = sl.tr(k, "76561190000000999", (t[1]:find("%d s", 1, true)) and 5 or "x")
+        check(not s:find("76561190000000999", 1, true) and not s:find("%", 1, true), k .. ": " .. s)
+    end
+end
+check(sl.tr("sl_joining", "Аня"):find("Аня", 1, true) ~= nil, "a known name is still said")
+
 -- ------------------------------------------------------------ K. off by config / missing exe
 io.write("K. off\n")
 package.loaded["sdc_steamlink"] = nil
 local sl2 = require("sdc_steamlink")
 os.remove(DIR .. "/SDCoopSteamLink.exe")
-local n0 = #executed
+n0 = #executed
 sl2.install(S, MOD, "0.7.0")
 check(#executed == n0, "missing exe: nothing started")
 check(sl2.status().state == "error" and sl2.status().detail_key == "sl_no_helper", "status: helper missing")

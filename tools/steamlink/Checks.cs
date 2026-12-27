@@ -155,6 +155,8 @@ namespace SDCoopSteamLink
             g1.Close();
             g2.Close();
 
+            DoorChecks(now);
+
             // --- file channel
             string dir = Path.Combine(Path.GetTempPath(), "SDCoopSteamLink_selftest_" + Win.GetCurrentProcessId());
             Directory.CreateDirectory(dir);
@@ -191,11 +193,79 @@ namespace SDCoopSteamLink
             }
 
             // --- misc
+            Check(Latest.Parse("https://github.com/a/b/releases/tag/v0.13.1") == "0.13.1" && Latest.Parse("https://github.com/a/b/releases/tag/0.13.1") == "0.13.1"
+                && Latest.Parse("https://github.com/a/b/releases") == "" && Latest.Parse(null) == "" && Latest.Parse("https://x/releases/tag/v1.2.3-beta") == "",
+                "the release number from GitHub's redirect");
             Check(GameWatch.MutexName(@"C:\A\b.exe") == GameWatch.MutexName(@"c:\a\B.EXE")
                 && GameWatch.MutexName(@"C:\A\b.exe") != GameWatch.MutexName(@"D:\A\b.exe"), "one mutex per game install");
             Check(GameWatch.FindWin64(Path.GetTempPath()) == null, "no game folder above %TEMP%");
             Check(GameWatch.Snapshot().ContainsKey(Win.GetCurrentProcessId()), "process list sees this process");
             return Summary("selftest");
+        }
+
+        // The door over the real relay and the in-memory link; `clock` is moved by hand.
+        static void DoorChecks(Func<long> now)
+        {
+            MemoryLink hl = new MemoryLink(), cl = new MemoryLink();
+            hl.Routes[5] = cl;
+            cl.Routes[5] = hl;
+            Relay hr = new Relay(hl, now), cr = new Relay(cl, now);
+            Socket server = Udp();
+            Peer hp = hr.AddHostPeer(5, 76561198000000050UL, Port(server));
+            DoorHost host = new DoorHost(hl.SendReliable, "77");
+            DoorClient client = new DoorClient(cl.SendReliable);
+            long clock = 1000;
+            hr.OnDoor = delegate(uint c, string[] f) { host.OnMessage(c, hp.SteamId, f); };
+            cr.OnDoor = delegate(uint c, string[] f) { client.OnMessage(f, clock); };
+
+            client.Start("0.12.5", "416e6e", "7365637265742031");
+            client.Up(5, clock);
+            Check(client.State == DoorClient.Is.Greet && cl.Sent == 0, "door: nothing is sent before the host says hi");
+            host.Greet(5);
+            cr.PumpLink();
+            hr.PumpLink();
+            Check(client.State == DoorClient.Is.Asked && host.Dirty && host.Pending(5), "door: hi, then the question");
+            Check(host.FileText() == "ask=77-1\t76561198000000050\t0.12.5\t416e6e\t7365637265742031\n", "door: door.txt has Steam's id, the version, name and password");
+            Check(hp.ToGamePkts == 0, "door: its messages do not reach the game");
+            host.Answer("77-1", "wait", "");
+            cr.PumpLink();
+            clock += 119000;
+            client.Tick(clock);
+            Check(client.State == DoorClient.Is.Wait && host.Pending(5), "door: waits two minutes for the host's own answer");
+            host.Answer("77-1", "no", "7|0.12.6");
+            cr.PumpLink();
+            Check(client.State == DoorClient.Is.No && client.Refusal == "7|0.12.6" && host.FileText() == "", "door: the refusal arrives, door.txt is empty");
+            Check(!host.Answer("77-1", "ok", ""), "door: one answer per question");
+
+            // a hi that comes before this end is connected; yes
+            host.Gone(5);
+            client.Start("0.12.6", "", "");
+            host.Greet(5);
+            cr.PumpLink();
+            client.Up(5, clock);
+            hr.PumpLink();
+            host.Answer("77-2", "ok", "");
+            cr.PumpLink();
+            Check(client.State == DoorClient.Is.Ok, "door: an early hi counts; the host says yes");
+            hl.Send(5, new byte[] { 1, 2, 3 }, 3);
+            Check(DoorWire.Unpack(new byte[] { 1, 2, 3 }, 3) == null && DoorWire.Unpack(Payload(1, 1, 1200), 1200) == null, "door: game datagrams are not door messages");
+
+            // an older host; a host whose game is busy; bad input
+            client.Start("0.12.6", "", "");
+            client.Up(5, clock);
+            clock += DoorClient.GreetMs + 1;
+            client.Tick(clock);
+            Check(client.State == DoorClient.Is.Ok, "door: an older host (no hi): the join goes on");
+            client.Start("0.12.6", "", "");
+            client.Up(5, clock);
+            client.OnMessage(new string[] { "hi" }, clock);
+            clock += DoorClient.AnswerMs + 1;
+            client.Tick(clock);
+            Check(client.State == DoorClient.Is.Ok, "door: no answer: the join goes on, the world checks");
+            host.Gone(5);
+            Check(!host.OnMessage(5, 1, new string[] { "ask", "1", "zz", "" }) && !host.OnMessage(5, 1, new string[] { "ask" }), "door: a malformed question is ignored");
+            hr.Clear();
+            server.Close();
         }
 
         static void WriteCmd(string dir, string name, string text)
@@ -330,6 +400,22 @@ namespace SDCoopSteamLink
                         Thread.Sleep(10);
                     }
                     Check(viaGroup == 1 && groupConn == c2, "ReceiveMessagesOnPollGroup: message with its connection handle");
+
+                    // the door's messages: reliable, in order
+                    link.SendReliable(c1, DoorWire.Pack("hi"));
+                    link.SendReliable(c1, DoorWire.Pack("no\t7|0.12.6"));
+                    string doorGot = "";
+                    sw.Restart();
+                    while (doorGot != "hi;no,7|0.12.6;" && sw.ElapsedMilliseconds < 3000)
+                    {
+                        link.Pump(delegate(uint conn, byte[] data, int len)
+                        {
+                            string[] f = DoorWire.Unpack(data, len);
+                            doorGot += (f == null ? "?" : string.Join(",", f)) + ";";
+                        });
+                        Thread.Sleep(10);
+                    }
+                    Check(doorGot == "hi;no,7|0.12.6;", "the door's messages over Steam (reliable): " + doorGot);
 
                     Steam.SteamAPI_ISteamNetworkingSockets_CloseConnection(s.Sockets, c1, 0, Steam.Z("check done"), false);
                     Steam.SteamAPI_ISteamNetworkingSockets_CloseConnection(s.Sockets, c2, 0, Steam.Z("check done"), false);

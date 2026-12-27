@@ -175,7 +175,7 @@ function M.ensure_server_api(cfg)
     M.server_api_pending = true
     log.info("steam: Engine.ini updated (%s), read-only; takes effect at the next game start", table.concat(names, ", "))
     log.toast("Мод обновил сетевые настройки игры. Перезапустите игру один раз, чтобы открыть мир для друзей или подключиться.",
-        "warn", 12, "steam: Engine.ini updated, restart needed")
+        "warn", 12, "steam: Engine.ini updated, restart needed", "startup_restart")
 end
 
 -- ---------------------------------------------------------------------------
@@ -199,7 +199,7 @@ function M.set_presence(on)
         local cs = M.connect_string()
         if not cs or M.presence then return end
         local ok1 = pcall(function() fr:SetRichPresence("connect", cs) end)
-        pcall(function() fr:SetRichPresence("status", "SurrounDead — кооператив (SDCoop)") end)
+        pcall(function() fr:SetRichPresence("status", "Co-op with SDCoop") end)
         M.presence = ok1
         log.info("steam: rich presence on (%s, ok=%s)", cs, tostring(ok1))
     elseif M.presence then

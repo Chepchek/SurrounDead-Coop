@@ -176,14 +176,16 @@ UI.pick_tab("world")
 UI.refresh_world()
 check(UI.open and UI.tab == "world" and vis(UI.world_host), "the host's World tab")
 check(find_text("Правила мира") ~= nil, "a «Правила мира» heading")
-check(UI.world_cheats ~= nil and UI.world_ff ~= nil and UI.world_checks.client_cheats == UI.world_cheats
-    and UI.world_checks.friendly_fire == UI.world_ff, "client_cheats and friendly_fire boxes on the World tab")
-check(UI.world_ff._checked == false and (find_text("Огонь по своим") ~= nil), "«Огонь по своим», off by default")
-check(find_text("Выкл.: игроки не ранят друг друга. Зомби, падение, ловушки и своя граната ранят как обычно.") ~= nil,
-    "its caption says what off means")
-check(UI.world_ff._tip and UI.world_ff._tip:find("Хост: огонь по своим", 1, true) ~= nil, "its tooltip: the full description")
-check(#UI.checks.friendly_fire == 1 and #UI.checks.client_cheats >= 2,
-    "friendly_fire: its only copy so far (its group not built); client_cheats: a copy of «Основное»")
+check(UI.checks.client_cheats ~= nil and UI.checks.friendly_fire ~= nil and UI.fields.client_cheats.tab == "world"
+    and UI.fields.friendly_fire.tab == "world" and UI.fields.friendly_fire.rule == true,
+    "client_cheats and friendly_fire boxes on the World tab")
+check(UI.checks.friendly_fire:IsChecked() == false and (find_text("Огонь по своим") ~= nil), "«Огонь по своим», off by default")
+check(find_text("Игроки могут ранить друг друга пулями, ударами и взрывами. Выключено: не ранят, а зомби, падение, ловушки и своя граната ранят как обычно.") ~= nil
+    and find_text("Решает хост. Действуют сразу для всех игроков.") ~= nil, "its caption says what on and off mean; the heading's note says who decides")
+check(UI.checks.friendly_fire.w._tip and UI.checks.friendly_fire.w._tip:find("Хост: огонь по своим", 1, true) ~= nil, "its tooltip: the full description")
+local in_settings = false
+for key, f in pairs(UI.fields) do if f.tab == "settings" and (key == "friendly_fire" or key == "client_cheats") then in_settings = true end end
+check(not in_settings, "the world's rules have one box each: none among the settings")
 
 -- ---------------------------------------------------------------- 2. a click
 UI.slow_tick()          -- its first run follows the world (in a world: the panel closes)
@@ -191,14 +193,14 @@ UI.set_open(true)
 UI.pick_tab("world")
 saves = 0
 local n_got = #game_got
-UI.world_ff._checked = true
+UI.checks.friendly_fire:SetIsChecked(true)
 UI.slow_tick()
 check(cfg.get("friendly_fire") == true and saves >= 1, "a click: friendly_fire on, saved at once")
-check(logged("ui: world: friendly_fire = true (saved: true)") ~= nil, "log line")
+check(logged("ui: setting friendly_fire = true") ~= nil, "log line")
 check(#game_got > n_got and game_got[#game_got] == "Огонь по своим включён: игроки могут ранить друг друга.",
     "the host's notice: " .. tostring(game_got[#game_got]))
 saves = 0
-UI.world_ff._checked = false
+UI.checks.friendly_fire:SetIsChecked(false)
 UI.slow_tick()
 check(cfg.get("friendly_fire") == false and saves >= 1 and game_got[#game_got] == "Огонь по своим выключен: игроки не ранят друг друга.",
     "and off again: saved, «Огонь по своим выключен»")
@@ -209,11 +211,9 @@ check(saves == 0, "no click: nothing saved")
 cfg.set("client_cheats", true)
 UI.set_open(true)
 UI.pick_tab("world")
-UI.world_cheats._checked = false
+UI.checks.client_cheats:SetIsChecked(false)
 UI.slow_tick()
-local all_off = true
-for _, cb in ipairs(UI.checks.client_cheats) do if cb._checked then all_off = false end end
-check(cfg.get("client_cheats") == false and all_off, "client_cheats: set, saved, its other copies follow")
+check(cfg.get("client_cheats") == false, "client_cheats: set, saved")
 cfg.set("client_cheats", true)
 
 -- ---------------------------------------------------------------- 2b. a click right before F7 / another tab
@@ -222,23 +222,23 @@ UI.pick_tab("world")
 UI.slow_tick()
 saves = 0
 n_got = #game_got
-UI.world_ff._checked = true           -- ticked, then F7 within 250 ms: no poll in between
+UI.checks.friendly_fire:SetIsChecked(true)           -- ticked, then F7 within 250 ms: no poll in between
 UI.set_open(false)
 check(cfg.get("friendly_fire") == true and saves >= 1, "a click then F7 at once: friendly_fire on, saved")
 check(#game_got == n_got + 1 and game_got[#game_got] == "Огонь по своим включён: игроки могут ранить друг друга.",
     "  the host's notice (RULES|ff follows the saved value)")
 UI.set_open(true)
-check(UI.world_ff._checked == true, "  opened again: the box shows it (not reset from an old cfg)")
+check(UI.checks.friendly_fire:IsChecked() == true, "  opened again: the box shows it (not reset from an old cfg)")
 saves = 0
-UI.world_ff._checked = false          -- unticked, then another tab within 250 ms, later F7
+UI.checks.friendly_fire:SetIsChecked(false)          -- unticked, then another tab within 250 ms, later F7
 UI.pick_tab("ip")
 check(cfg.get("friendly_fire") == false and saves >= 1, "a click then another tab at once: friendly_fire off, saved")
 UI.set_open(false)
 UI.set_open(true)
-check(UI.world_ff._checked == false, "  closed and opened again: still off")
+check(UI.checks.friendly_fire:IsChecked() == false, "  closed and opened again: still off")
 cfg.set("client_cheats", true)
 UI.pick_tab("world")
-UI.world_cheats._checked = false      -- client_cheats shares the path
+UI.checks.client_cheats:SetIsChecked(false)      -- client_cheats shares the path
 UI.set_open(false)
 check(cfg.get("client_cheats") == false, "client_cheats: a click then F7 at once, applied")
 cfg.set("client_cheats", true)
@@ -248,32 +248,28 @@ UI.pick_tab("char")
 UI.set_open(false)
 check(saves == 0, "no click: closing / another tab saves nothing")
 
--- ---------------------------------------------------------------- 3. the «Бой» group
+-- ---------------------------------------------------------------- 3. a rule set before the world is open
+session.state.role = "standalone"
 UI.set_open(true)
--- «Все функции мода», then its «Бой» group (each built when opened)
-for _, name in ipairs({ "all", "group combat" }) do
-    for _, sec in ipairs(UI.sections) do
-        if sec.name == name then pcall(UI.toggle_section, sec, true) end
-    end
-end
-check(#UI.checks.friendly_fire == 2, "the «Бой» group opened: a second copy (" .. #UI.checks.friendly_fire .. ")")
-UI.pick_tab("settings")
-saves = 0
-local grp = UI.checks.friendly_fire[2]
-grp._checked = true
+UI.pick_tab("world")
+UI.refresh_world()
+n_got = #game_got
+UI.checks.friendly_fire:SetIsChecked(true)
 UI.slow_tick()
-check(UI.world_ff._checked == true and saves == 0, "a click on the group's copy: the World tab's box follows (saved with Save)")
-grp._checked = false
+check(cfg.get("friendly_fire") == true and #game_got == n_got + 1 and game_got[#game_got] == "Включено: Огонь по своим.",
+    "single player: the rule is set for the world to come and says so: " .. tostring(game_got[#game_got]))
+UI.checks.friendly_fire:SetIsChecked(false)
 UI.slow_tick()
-check(UI.world_ff._checked == false, "and back")
+session.state.role = "host"
+UI.refresh_world()
 
 -- ---------------------------------------------------------------- 4. English
 i18n.set("en")
 UI.pick_tab("world")
 check(find_text("World rules") ~= nil and find_text("Friendly fire") ~= nil
-    and find_text("Off: players can't hurt each other. Zombies, falls, traps and your own grenade hurt as usual.") ~= nil,
+    and find_text("Players can hurt each other with bullets, hits and explosions. Off: they can't; zombies, falls, traps and your own grenade hurt as usual.") ~= nil,
     "English: the heading, the box and the caption")
-UI.world_ff._checked = true
+UI.checks.friendly_fire:SetIsChecked(true)
 UI.slow_tick()
 check(game_got[#game_got] == "Friendly fire is on: players can hurt each other.", "English notice: " .. tostring(game_got[#game_got]))
 cfg.set("friendly_fire", false)

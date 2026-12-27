@@ -262,10 +262,10 @@ refused("wait", "Игрока Вася Пупкин можно будет пер
 check(#sent == n_sent, "a refusal sends nothing to the player")
 SKIP = SKIP + 20
 r.dead = true
-refused("dead", "Игрок Вася Пупкин погиб — пусть возродится кнопкой «Возрождение — рядом с хостом».", key)
+refused("dead", "Игрок Вася Пупкин погиб — пусть сначала возродится.", key)
 r.dead = false
 vpawn._p["PlayerDead?"] = true
-refused("dead", "Игрок Вася Пупкин погиб — пусть возродится кнопкой «Возрождение — рядом с хостом».", key)
+refused("dead", "Игрок Вася Пупкин погиб — пусть сначала возродится.", key)
 vpawn._p["PlayerDead?"] = false
 r.access = "wait"
 refused("waiting", "Игрок Вася Пупкин ещё ждёт вашего разрешения войти (вкладка «Мир»).", key)

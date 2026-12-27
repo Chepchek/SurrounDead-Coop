@@ -69,6 +69,7 @@ widget_mt = {
         if STRUCT_PROPS[k] then local s = autostruct(); rawset(t, k, s); return s end
         if k == "IsValid" then return function() return true end end
         if k == "SetText" then return function(self, s) self._text = s end end
+        if k == "GetText" then return function(self) return self._text end end
         if k == "SetVisibility" then return function(self, v) self._vis = v end end
         if k == "SetBrushColor" then return function(self, c) self._color = c end end
         if k == "SetToolTipText" then return function(self, s) self._tip = s end end
@@ -168,6 +169,12 @@ admin.install(session.state)
 local UI = require("sdc_ui")
 UI.VERSION = "0.7.3"
 local JC = UI._jc
+local notice = require("sdc_notice")
+-- a wait that stays on screen while it lasts (sdc_notice "live"): its text, or nil
+local function live_text()
+    local l = notice.open("live")
+    return l[1] and l[1].text or nil
+end
 local function vis(w) return w ~= nil and w._vis ~= nil and w._vis ~= 1 end
 
 -- ---------------------------------------------------------------- 1. the tab
@@ -176,23 +183,33 @@ local okb, errb = pcall(UI.build)
 check(okb, "UI.build runs: " .. tostring(errb))
 check(UI.pages.world ~= nil and UI.tab_ui.world ~= nil and UI.tab_ui.world.text._text == "Мир", "a World tab: «Мир»")
 local order = {}
-for _, id in ipairs({ "steam", "ip", "char", "world", "settings" }) do order[#order + 1] = UI.pages[id] ~= nil end
-check(not table.concat({ tostring(order[1]), tostring(order[2]), tostring(order[3]), tostring(order[4]), tostring(order[5]) }):find("false"),
-    "five pages")
+for _, id in ipairs({ "play", "char", "world", "settings" }) do order[#order + 1] = UI.pages[id] ~= nil end
+check(not table.concat({ tostring(order[1]), tostring(order[2]), tostring(order[3]), tostring(order[4]) }):find("false"),
+    "four pages")
 local secs = {}
 for _, sec in ipairs(UI.sections) do secs[sec.name] = true end
-check(not secs.bans and secs.bug and secs.main, "the settings keep their sections; Bans left them")
-check(UI.world_cheats ~= nil and #UI.checks.client_cheats >= 2, "client_cheats on the World tab: a copy of the setting")
+check(not secs.bans and secs["group bug"] and secs["group screen"] and not secs.main and not secs.all,
+    "the settings: groups by meaning and the bug report; no «Основное» / «Все функции», no Bans")
+check(UI.checks.client_cheats ~= nil and UI.fields.client_cheats.tab == "world" and UI.fields.client_cheats.rule == true,
+    "client_cheats: one box, on the World tab, a world rule")
+for _, k in ipairs({ "friendly_fire", "down_enabled", "coop_sleep_all", "client_sleep_skips_night", "teleport_to_players" }) do
+    check(UI.fields[k] ~= nil and UI.fields[k].tab == "world" and UI.fields[k].rule == true, "world rule on the World tab: " .. k)
+end
+check(UI.inputs.max_players ~= nil and UI.inputs.down_bleedout_s ~= nil, "max_players and the knockdown seconds are fields there")
 UI.set_open(true)
 
 -- ---------------------------------------------------------------- 2. not the host
 UI.pick_tab("world")
 local m = UI.world_model()
-check(not m.host and m.guest == "Миром управляет хост — тот, кто открыл свой мир для друзей.", "single player: one line")
-check(vis(UI.world_guest) and not vis(UI.world_host), "only that line is shown")
+check(not m.host and m.edit and m.guest == nil and m.mode == "open" and not m.can_save and not m.show_waiting,
+    "single player: the world's owner sets its rules beforehand (no lists that need a host, no Save)")
+check(vis(UI.world_host) and vis(UI.world_note) and not vis(UI.world_guest) and not vis(UI.world_save_row),
+    "the controls with a note that they start working once the world is open")
 session.state.role = "client"
 UI.refresh_world()
-check(not UI.world_model().host and vis(UI.world_guest), "a client: the same line")
+m = UI.world_model()
+check(not m.host and not m.edit and m.guest == "Миром управляет хост — тот, кто открыл свой мир для друзей.", "a client: one line")
+check(vis(UI.world_guest) and not vis(UI.world_host) and not vis(UI.world_note), "only that line is shown")
 
 -- ---------------------------------------------------------------- 3. the host
 session.state.role = "host"
@@ -200,12 +217,13 @@ UI.refresh_world()
 m = UI.world_model()
 check(m.host and m.mode == "open" and m.caption == "Входят все, кроме забаненных." and not m.show_waiting and not m.show_recent,
     "host, open: the caption, nobody waits")
-check(vis(UI.world_host) and not vis(UI.world_guest) and UI.world_caption._text == m.caption, "the host's controls shown")
+check(vis(UI.world_host) and not vis(UI.world_guest) and not vis(UI.world_note) and UI.world_caption._text == m.caption,
+    "the host's controls shown")
 check(UI.mode_buttons.open.colors == UI.lang_buttons.auto.colors and UI.mode_buttons.list.colors ~= UI.lang_buttons.auto.colors,
     "the chosen mode's button is the primary one (as the language buttons)")
 check(not vis(UI.world_wait_box) and not vis(UI.world_recent_box) and not vis(UI.world_limit), "no waiting / refused lists, no limit line")
 check(vis(UI.world_rows.allowed.empty)
-    and UI.world_rows.allowed.empty._text == "Список пуст. Сюда попадают впущенные («Пустить»), вошедшие по паролю и приглашённые с вкладки «Steam».",
+    and UI.world_rows.allowed.empty._text == "Список пуст. Сюда попадают те, кого вы впустили или пригласили, и те, кто ввёл пароль.",
     "the allowed list: empty")
 check(vis(UI.world_rows.bans.empty) and not vis(UI.world_unban_all), "bans: nobody, no Clear all")
 check(vis(UI.world_save_row) and m.can_save, "in a world: Save the world now")
@@ -220,7 +238,7 @@ check(vis(UI.world_wait_box) and vis(UI.world_rows.wait.empty) and UI.world_rows
     "approve: the waiting list (nobody yet)")
 cfg.set("max_players", 4)
 UI.refresh_world()
-check(vis(UI.world_limit) and UI.world_limit._text == "Не больше 4 игроков в мире, считая вас (max_players в config.ini).",
+check(vis(UI.world_limit) and UI.world_limit._text == "Сейчас в мир войдёт не больше 4 игроков, считая вас.",
     "max_players: a line")
 cfg.set("max_players", 0)
 
@@ -246,7 +264,10 @@ local function join(key)
 end
 local eve = join("eve")
 admin.on_early_id(eve, "Eve", "76561190000000005")
-check(game_got[#game_got] == "Eve хочет войти в мир: F7 → «Мир».", "the host's notice: " .. tostring(game_got[#game_got]))
+check(live_text() == "Eve хочет войти в мир: F7 → «Мир».", "the host's notice: " .. tostring(live_text()))
+notice.tick()
+check(live_text() ~= nil and UI.notice_model().lives[1].text == live_text() and live_text():find("«Мир»", 1, true),
+    "it stays on screen while the player waits (not a 15 s toast), with where to answer")
 advance(7)
 UI.refresh_world()
 m = UI.world_model()
@@ -281,8 +302,8 @@ check(last_sent("ACCESS", "eve").f[1] == "ok" and eve.access == "ok", "Allow: Ev
 m = UI.world_model()
 check(#m.waiting == 0 and m.allowed[1] and m.allowed[1].name == "Eve" and UI.world_rows.allowed.rows[1].name._text == "Eve",
     "the waiting list empties, Eve is on the allowed list")
-UI.user_tab = "ip"
-check(UI.default_tab() == "ip", "nobody waits: the tab picked last")
+UI.user_tab = "char"
+check(UI.default_tab() == "char", "nobody waits: the tab picked last")
 UI.user_tab = "world"
 -- Deny, then the recently refused
 local zed = join("zed")
@@ -354,14 +375,24 @@ UI.slow_tick()          -- its first run follows the world (in a world: the pane
 cfg.set("client_cheats", true)
 UI.set_open(true)       -- every copy shows the setting
 UI.pick_tab("world")
-check(UI.open and UI.tab == "world" and UI.world_cheats._checked == true, "the panel open on the World tab")
+check(UI.open and UI.tab == "world" and UI.checks.client_cheats:IsChecked() == true, "the panel open on the World tab: " .. tostring(UI.open) .. tostring(UI.tab) .. tostring(UI.checks.client_cheats:IsChecked()))
 saves = 0
-UI.world_cheats._checked = false
+UI.checks.client_cheats:SetIsChecked(false)
 UI.slow_tick()
-local all_off = true
-for _, cb in ipairs(UI.checks.client_cheats) do if cb._checked then all_off = false end end
-check(cfg.get("client_cheats") == false and saves >= 1 and all_off, "the World tab's checkbox: set, saved, the other copies follow")
-check(logged("ui: world: client_cheats = false (saved: true)") ~= nil, "log line")
+check(cfg.get("client_cheats") == false and saves >= 1, "the World tab's checkbox: set and saved at once")
+check(logged("ui: setting client_cheats = false") ~= nil, "log line")
+-- the player limit: a field, taken once it has stayed the same for a second
+saves = 0
+UI.inputs.max_players._text = "6"
+UI.slow_tick()
+check(cfg.get("max_players") == 0 and saves == 0, "max_players being typed: not taken at once")
+for _ = 1, 4 do UI.slow_tick() end
+check(cfg.get("max_players") == 6 and saves == 1 and UI.world_limit._text:find("6", 1, true), "a second later: set, saved, the line says it")
+UI.inputs.max_players._text = "0"
+UI.set_open(false)
+check(cfg.get("max_players") == 0, "closing the panel takes what was typed last")
+UI.set_open(true)
+UI.pick_tab("world")
 -- English
 i18n.set("en")
 UI.refresh_world()
@@ -465,14 +496,14 @@ local all_rec = rec_of("btn_unban")
 frame, off = mouse_on(all_rec)
 advance(0.15)
 frame(true); frame(false)       -- the double-click's second press lands on Clear all
-check(cfg.get("banned_players") == "Ban2" and UI.world_unban_all_text._text == "Снять все",
+check(cfg.get("banned_players") == "Ban2" and UI.world_unban_all_text._text == "Разбанить всех",
     "a press on Clear all right after a row went: nothing (not even «Точно?»)")
 advance(1)
 frame(true); frame(false)
 check(cfg.get("banned_players") == "Ban2" and UI.world_unban_all_text._text == "Точно?", "Clear all: the first click asks")
 advance(6)
 UI.refresh_world()
-check(UI.world_unban_all_text._text == "Снять все", "5 s without a second click: the question goes")
+check(UI.world_unban_all_text._text == "Разбанить всех", "5 s without a second click: the question goes")
 frame(true); frame(false)
 check(cfg.get("banned_players") == "Ban2", "a click after that asks again, clears nothing")
 advance(1)
@@ -600,12 +631,12 @@ cfg.set("join_cover", false)
 connect()
 local n0 = #game_got
 handlers.ACCESS({ "wait" })
-check(#game_got == n0 + 1 and game_got[#game_got] == "Хост должен вас впустить — ждём ответа (до 2 минут).",
-    "join cover off: a notice says it")
+check(#game_got == n0 and live_text() == "Хост должен вас впустить — ждём ответа (до 2 минут).",
+    "join cover off: a notice says it and stays while the wait lasts")
 cfg.set("join_cover", true)
 -- refusals
 local REFUSALS = {
-    { "2", "Этот мир только по приглашению", "«Кооператив» → «Мир»", false },
+    { "2", "Хост пускает только по списку", "«Кооператив» → «Мир»", false },
     { "3", "Хост не впустил вас", "Подключиться снова можно", true },
     { "4", "Хост не ответил на запрос", "за 2 минуты", true },
     { "5", "Мир заполнен", "кто-нибудь выйдет", true },
@@ -688,16 +719,16 @@ check(m.stage == "wait" and JC.s.first == "steam:" .. FSID, "a Steam join waits 
 local n_game = #game_got
 JC.finish(os.clock(), "key", "Esc")
 m = tick()
-check(not m.visible and #game_got == n_game + 1 and game_got[#game_got] == WAIT_RU,
-    "hidden (Esc) while waiting: the usual notice says it at once")
-check(m.note == WAIT_RU, "and a dim note stays over the game: " .. tostring(m.note))
+check(not m.visible and #game_got == n_game and live_text() == WAIT_RU,
+    "hidden (Esc) while waiting: a notice says it at once")
 advance(30)
 m = tick()
-check(m.note == WAIT_RU, "30 s later: the note is still there (still waiting)")
+notice.tick()
+check(live_text() == WAIT_RU and UI.notice_model().lives[1].text == WAIT_RU, "30 s later: it is still there (still waiting)")
 handlers.KICK({ "3" })
 m = UI.join_cover_model()
 check(m.visible and m.title == "Не удалось подключиться" and m.text == "Хост не впустил вас" and m.retry == true
-    and m.note == nil, "then refused (KICK|3): «Не удалось подключиться» (not «Соединение прервано»), Try again, no note")
+    , "then refused (KICK|3): «Не удалось подключиться» (not «Соединение прервано»), Try again")
 JC.retry()
 check(joins[#joins] and joins[#joins].ip == FSID,
     "Try again: the same friend through Steam, not host_ip (" .. tostring(joins[#joins] and joins[#joins].ip) .. ")")
@@ -728,11 +759,11 @@ handlers.ACCESS({ "wait" })
 tick()
 UI.on_menu_key()
 m = tick()
-check(m.note == WAIT_RU, "hidden by the menu key while waiting: the note")
+check(live_text() == WAIT_RU, "hidden by the menu key while waiting: the notice")
 handlers.ACCESS({ "ok" })
 m = tick()
-check(m.note == nil and game_got[#game_got] == "Хост впустил вас.", "let in: the note goes, the notice says so")
-check(logged("ui: join cover: the wait note taken off (let in)") ~= nil, "log line")
+notice.tick()
+check(live_text() == nil and game_got[#game_got] == "Хост впустил вас.", "let in: the wait notice goes, the notice says so")
 -- hidden before the wait (no ACCESS yet): no wait notice
 JC.s = nil
 leave()

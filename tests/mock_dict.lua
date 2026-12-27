@@ -258,6 +258,7 @@ do
     check(appearance.unpack_look(d, packed) == nil and d:incomplete(), "a look with unknown tokens does not decode (nil)")
 end
 
+LOCAL_PC = { __name = "BP_PlayerController_C_own" }   -- the client's own controller, as sdc_net passes it
 print("== 5. LOOK / MYLOOK handlers: tokens, definitions, self-heal")
 do
     ST.role = "client"
@@ -265,7 +266,9 @@ do
     -- host side encoder, the way sdc_appearance's send_look builds it
     local e = dict.encoder("viewerX", "q")
     local packed = appearance.pack_look(e, s1)
-    handlers.LOOK({ "7", "", packed }, nil)
+    -- (sdc_net calls every handler with the receiving controller as the 2nd argument, on a client its own:
+    -- 0.12.2 - 0.12.6 took it for a "replay" number and dropped every LOOK)
+    handlers.LOOK({ "7", "", packed }, LOCAL_PC)
     check(appearance.known_look(7) == nil, "LOOK with ids this client has no definition for: not taken")
     check(#sent > 0 and sent[#sent].kind == "DICTQ" and sent[#sent].to == "host", "... DICTQ asked the host")
     -- the definitions arrive (as the DICT reply)
@@ -276,7 +279,7 @@ do
     local e3 = dict.encoder("viewerZ", "q")
     local s3 = make_look(4)
     local p3 = appearance.pack_look(e3, s3)
-    handlers.LOOK({ "9", e3:defs(), p3 }, nil)
+    handlers.LOOK({ "9", e3:defs(), p3 }, LOCAL_PC)
     check(appearance.known_look(9) == s3, "LOOK with the definitions inline: decoded at once")
 end
 
@@ -289,9 +292,9 @@ do
     local eNew = dict.encoder("viewerNew", "q")
     local pNew = appearance.pack_look(eNew, sNew)
     -- the old one's definitions are missing; the new one arrives complete; then the old definitions come
-    handlers.LOOK({ "21", "", pOld }, nil)
+    handlers.LOOK({ "21", "", pOld }, LOCAL_PC)
     check(appearance.known_look(21) == nil, "(the old look waits for its definitions)")
-    handlers.LOOK({ "21", eNew:defs(), pNew }, nil)
+    handlers.LOOK({ "21", eNew:defs(), pNew }, LOCAL_PC)
     check(appearance.known_look(21) == sNew, "the newer look is taken")
     handlers.DICT({ eOld:defs() }, "hostpc")
     check(appearance.known_look(21) == sNew, "the old look's definitions arrive: the old look is NOT replayed over the newer one")

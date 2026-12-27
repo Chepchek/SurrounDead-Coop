@@ -96,6 +96,8 @@ namespace SDCoopSteamLink
             return Win.MoveFileExW(tmp, final, Win.MOVEFILE_REPLACE_EXISTING | Win.MOVEFILE_WRITE_THROUGH);
         }
 
+        public bool Exists(string name) { return File.Exists(Path.Combine(Dir, name)); }
+
         public void Delete(string name)
         {
             try { File.Delete(Path.Combine(Dir, name)); } catch (Exception) { }

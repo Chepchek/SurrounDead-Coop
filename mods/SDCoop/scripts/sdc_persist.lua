@@ -2340,7 +2340,11 @@ local function restore_character(r, p, pawn, why)
                 local added = restore_from_list(pawn, rs.inv.list, p.name)
                 items = added
             end
-            if ue.valid(r.pc) then log.say("persist_inv_failed", "err", 8, p.name) end
+            if ue.valid(r.pc) then
+                log.say("persist_inv_failed", "err", 8, p.name)
+                -- the player it happened to is told too (an older client ignores the unknown key)
+                net.send_to(r.pc, "MSG", "persist_inv_failed_you")
+            end
         end
         -- items the restored data holds where that player's window can never
         -- show them (a wallet, a med bag) are dropped where the character
@@ -2490,6 +2494,7 @@ local function decide(r, p)
     end
 end
 
+local ID_CLASH_TELL_S = 50
 local function on_pid(f, pc)
     if not S or S.role ~= "host" then return end
     local pl = players_mod()
@@ -2500,7 +2505,7 @@ local function on_pid(f, pc)
     -- repeats the id (sdc_admin: bans, max_players, join_access)
     local adm = package.loaded["sdc_admin"]
     if type(adm) == "table" and type(adm.on_early_id) == "function" then
-        local okb, out = pcall(adm.on_early_id, r, (f[3] and f[3] ~= "") and f[3] or r.name, clean_sid(f[1]))
+        local okb, out = pcall(adm.on_early_id, r, (f[3] and f[3] ~= "") and f[3] or r.name, clean_sid(f[1]), f[4])
         if okb and out then return end
     end
     local p = P[r.key]
@@ -2521,6 +2526,13 @@ local function on_pid(f, pc)
     local key = sid and ("s" .. sid) or (guid and ("g" .. guid)) or nil
     if not key then
         log.warn("persist: %s sent no usable id (%s / %s): this character is not saved", r.name, tostring(f[1]), tostring(f[2]))
+        -- both are told (reporting only; an older client ignores the unknown key)
+        -- (once a connection: the client repeats its id)
+        if not r.id_told then
+            r.id_told = true
+            log.say("persist_not_saved", "warn", 12, tostring(r.name))
+            if ue.valid(r.pc) then net.send_to(r.pc, "MSG", "persist_not_saved_you") end
+        end
         P[r.key] = { name = r.name, nokey = true }
         return
     end
@@ -2528,6 +2540,15 @@ local function on_pid(f, pc)
         if k ~= r.key and q.key == key then
             if (S.remote or {})[k] then
                 log.warn("persist: %s and %s have the same id %s: the second one is not saved", q.name, name, key)
+                -- usually this very player, back before the engine dropped its
+                -- lost connection: that solves itself within a minute, so both
+                -- are told only when it lasts, once
+                r.id_clash_at = r.id_clash_at or clock()
+                if not r.id_told and clock() - r.id_clash_at >= ID_CLASH_TELL_S then
+                    r.id_told = true
+                    log.say("persist_not_saved", "warn", 12, tostring(name))
+                    if ue.valid(r.pc) then net.send_to(r.pc, "MSG", "persist_not_saved_you") end
+                end
                 P[r.key] = { name = name, nokey = true }
                 return
             end
@@ -3068,6 +3089,7 @@ local function install_game_hooks()
             local okc, e = pcall(function()
                 if not own_save(ctx_p) then return end
                 log.warn("persist: the game's save FAILED (slot %s); the player records were written anyway", cur_world_slot())
+                log.say("save_failed", "warn", 12)
                 ue.delay("persist-saved", 50, function() CM.save_end(false, "EMS could not save the actors") end)
             end)
             if not okc then log.err_throttled("persist-failhook", "persist: save failed hook: %s", tostring(e)) end
@@ -3535,7 +3557,8 @@ local function client_tick(now)
             -- the key the host asked for (sdc_admin), right before the id it goes with
             local adm = package.loaded["sdc_admin"]
             if type(adm) == "table" and type(adm.send_key) == "function" then pcall(adm.send_key) end
-            if net.send_to_host("PSID", sid or "-", own_guid(), cfg.player_name()) then
+            if net.send_to_host("PSID", sid or "-", own_guid(), cfg.player_name(),
+                    tostring((package.loaded["sdc_session"] or {}).VERSION or "")) then
                 C.pid_at = now
                 local who = sid and ("Steam " .. sid) or "no Steam"
                 if pawnless then

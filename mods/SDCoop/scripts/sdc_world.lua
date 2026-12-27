@@ -4680,8 +4680,9 @@ end
 --     a one-shot timer -> SpawnAirdrop (@1832-2247)
 --   SpawnAirdrop (the timer) -> Difficulty.Airdrop off: timer cleared, the end
 --     (@3431 -> @5268); RandomBoolWithWeight(NormalizeToRange(ChanceOfAirdrop,
---     0, 1)) fails: THE END - no new timer until the world is loaded again
---     (@3628 pop_flow_if_not); DaysSurvived <= 5: no plane, AirdropSpawn (new
+--     0, 100)) fails: THE END - no new timer until the world is loaded again
+--     (@3628 pop_flow_if_not), so the mod runs AirdropSpawn then (EV.airdrop_again);
+--     DaysSurvived <= 5: no plane, AirdropSpawn (new
 --     timer, @3695 -> @5233); else the AirdropAircraft (@4179, MaxAirdropsToSpawn
 --     1-3 crates) and AirdropSpawn.
 --   Jet_Spawn (BeginPlay @1729, after each fly-by @1560) -> JetTimeToSpawn =
@@ -4716,12 +4717,12 @@ function EV.set_cvar(kind, name, v)
     return (ue.exec(name .. " " .. s))
 end
 
--- RandomBoolWithWeight(NormalizeToRange(cvar, 0, 1)): the weight is the cvar itself.
+-- RandomBoolWithWeight(NormalizeToRange(cvar, 0, 100)): the cvar is in percent (since the
+-- game update of 27.12.2026; before, 0..1, so the default 60 never failed).
 function EV.chance_text()
     local c = tonumber(EV.cvar("Float", "Difficulty.ChanceOfAirdrop"))
     if not c then return "?" end
-    local pct = math.max(0, math.min(1, c)) * 100
-    return string.format("%.0f%%", pct) .. (c > 1 and string.format(" (cvar %g)", c) or "")
+    return string.format("%.0f%%", math.max(0, math.min(100, c)))
 end
 
 function EV.days()
@@ -4782,6 +4783,15 @@ function EV.on_airdrop_timer()
     end)
 end
 
+-- After a failed roll: the game's own AirdropSpawn, as it runs after a
+-- successful one (a new random wait, then the next roll).
+function EV.airdrop_again()
+    local m = is_host() and EV.manager()
+    if not m or EV.cvar("Bool", "Difficulty.Airdrop") == false then return end
+    local ok, err = pcall(function() m:AirdropSpawn() end)
+    if not ok then log.warn("airdrop: the next timer was not started: %s", tostring(err)) end
+end
+
 -- BP_EventManager.SpawnAirdrop (post, host: the timer's, or sdcoop_airdrop's): the roll.
 function EV.on_airdrop_roll()
     if not is_host() then return end
@@ -4800,8 +4810,9 @@ function EV.on_airdrop_roll()
     elseif resched then
         line = string.format("ok (chance %s), but days survived %s <= 5: no plane; next timer set", EV.chance_text(), tostring(days))
     else
-        line = string.format("FAILED (chance %s), days survived %s: no plane, and the game sets no new timer: "
-            .. "no more airdrops until the world is loaded again (BP_EventManager @3628)", EV.chance_text(), tostring(days))
+        line = string.format("FAILED (chance %s), days survived %s: no plane, and the game sets no new timer (BP_EventManager @3628): "
+            .. "the mod starts the next one", EV.chance_text(), tostring(days))
+        ue.delay("world-adagain", 500, EV.airdrop_again)
     end
     EV.ad.last = line
     log.info("airdrop: roll %s", line)
@@ -5086,7 +5097,7 @@ end
 
 -- sdcoop_airdrop [force]: the game's own roll on the host's manager now
 -- (SpawnAirdrop, as its timer calls it). force: Difficulty.Airdrop on, the
--- chance 1 and DaysSurvived at least 6 for that one call (put back after it).
+-- chance 100 % and DaysSurvived at least 6 for that one call (put back after it).
 function EV.cmd_airdrop(params, reply)
     if not is_host() then reply("sdcoop_airdrop: host only (the host's airdrop replicates)") return end
     local m = EV.manager()
@@ -5101,7 +5112,7 @@ function EV.cmd_airdrop(params, reply)
         local on_ = EV.cvar("Bool", "Difficulty.Airdrop")
         if on_ == false and EV.set_cvar("Bool", "Difficulty.Airdrop", true) then undo.on = on_ end
         local c = EV.cvar("Float", "Difficulty.ChanceOfAirdrop")
-        if c and c < 1 and EV.set_cvar("Float", "Difficulty.ChanceOfAirdrop", 1.0) then undo.chance = c end
+        if c and c < 100 and EV.set_cvar("Float", "Difficulty.ChanceOfAirdrop", 100.0) then undo.chance = c end
         local pc = ue.local_pc()
         local d = tonumber(ue.prop(pc, "DaysSurvived"))
         if d and d <= 5 and ue.set_prop(pc, "DaysSurvived", 6) then undo.days, undo.pc = d, pc end

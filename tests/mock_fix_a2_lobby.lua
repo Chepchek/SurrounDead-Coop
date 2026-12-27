@@ -395,7 +395,7 @@ local function names(list)
     for _, w in ipairs(list) do out[#out + 1] = w._short end
     return table.concat(out, ",")
 end
-local ACCENT_R = 0.708
+local ACCENT_R = 0.847
 
 local function dir_for(name)
     local d = TMP .. "/" .. name

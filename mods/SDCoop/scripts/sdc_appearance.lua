@@ -340,17 +340,20 @@ local own_view = ""   -- "scope" / "fp" / "" of the last look_string, for the lo
 -- Called with the look being sent (not with one held back while a client's
 -- co-op character is not dressed yet: its hair reads empty for a moment there).
 local own_hair = nil
+local function told_part(look, comp)
+    local asset, flags = look:match(";" .. comp .. "=([^,;]*),[^,;]*,([^;]*)")
+    if not asset then return "no such part" end
+    local what = asset == "" and "no mesh" or (asset:match("[^/.]+$") or asset)
+    return flags:find("h", 1, true) and what .. ", hidden" or what
+end
 function M.note_own_hair(pawn, look)
-    local asset, flags = look:match(";HairMesh=([^,;]*),[^,;]*,([^;]*)")
-    local what = "no hair part"
-    if asset then
-        what = asset == "" and "no mesh" or (asset:match("[^/.]+$") or asset)
-        if flags:find("h", 1, true) then what = what .. ", hidden" end
-    end
+    local hair, beard = told_part(look, "HairMesh"), told_part(look, "BeardMesh")
+    local what = hair .. "|" .. beard
     if what == own_hair then return end
     own_hair = what
-    log.info("look: own hair told to the others: %s (headwear=%s, view=%s)", what,
-        tostring(ue.prop(pawn, "HeadwearEquipped?") == true), own_view == "" and "third person" or own_view)
+    log.info("look: own hair told to the others: %s; beard: %s (headwear=%s, facewear=%s, view=%s)", hair, beard,
+        tostring(ue.prop(pawn, "HeadwearEquipped?") == true), tostring(ue.prop(pawn, "FacewearEquipped?") == true),
+        own_view == "" and "third person" or own_view)
 end
 
 function M.look_string(pawn)
@@ -439,6 +442,14 @@ local function apply_sex(pawn, s)
         local want = m == "1"
         if (ue.prop(pawn, "IsPlayerMale?") == true) ~= want then ue.set_prop(pawn, "IsPlayerMale?", want) end
     end
+end
+
+-- A character the game has destroyed (out of the network range) stays "valid"
+-- until the garbage collector takes it, and its functions no longer run
+-- (IsActorBeingDestroyed says false, no mesh takes a material): the engine's
+-- own mark, EInternalObjectFlags::Garbage.
+local function destroyed(p)
+    return ue.try(function() return p:HasAnyInternalFlags(0x200000) end) == true
 end
 
 -- skip: component names not to touch (dressed from replicated data).
@@ -615,7 +626,7 @@ function M.tick(remote_pcs)
         end
     end
     for _, p in ipairs(ue.player_chars() or {}) do
-        if ue.valid(p) and not is_local(p) then
+        if ue.valid(p) and not is_local(p) and not destroyed(p) then
             local id = player_id(p)
             local s = id and looks[id]
             if S.role == "client" then
@@ -648,7 +659,9 @@ function M.register_handlers()
     -- host -> clients: LOOK|player id|definitions|look
     -- gen[id]: the number of the last LOOK / MYLOOK of that player that arrived; a look waiting for its
     -- definitions is replayed only when no newer one came meanwhile (an old look never replaces a newer one)
-    local function on_look(f, replay)
+    -- (sdc_net passes the receiving controller as the 2nd argument of every handler: the replay number is
+    -- the 3rd. As the 2nd it dropped every LOOK on the clients, 0.12.2 - 0.12.6: others stood there bald)
+    local function on_look(f, _, replay)
         local id = tonumber(f[1])
         if not id or not f[3] then return end
         id = math.floor(id)
@@ -662,7 +675,7 @@ function M.register_handlers()
             looks[id] = s
         else
             d:ask()
-            d:retry(function() on_look(f, g) end)
+            d:retry(function() on_look(f, nil, g) end)
         end
     end
     net.on("LOOK", on_look)

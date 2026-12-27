@@ -55,6 +55,15 @@
 --   holds a password or a key. A player on the list whose claim is not proven
 --   (never seen with a key) proves it once: the password, or the host's Allow
 --   (approve and list ask the host).
+--   refuse_older_mod: a mod older than the host's is turned away
+--   (KICK|7|<the host's version>), whatever join_access says. The version
+--   comes with the hello, so until then nothing is decided and the first
+--   character waits (at most VERSION_WAIT_S). Only at the first hello: players
+--   already in the world stay when it is switched on.
+--   Through Steam the same is asked before the joiner loads the world (the
+--   door: M.door, sdc_steamlink): version, bans, room, list, password, the
+--   host's own answer. A yes there is only a yes to load: everything above
+--   still decides in the world.
 --   The co-op panel's World tab shows the waiting and the recently refused
 --   players, the list and the bans.
 -- Cheats (host setting client_cheats = false): RULES|cheats|0 to every
@@ -98,16 +107,17 @@ local PW_TRIES, PW_WINDOW_S, PW_LOCK_S = 10, 600, 600   -- 10 wrong (everyone's)
 local PW_MAX_CHARS = 64
 local PW_KEEP = 20             -- client: passwords kept (host_passwords), the oldest dropped
 -- KICK codes
-local KICK_KICK, KICK_BAN, KICK_LIST, KICK_DENIED, KICK_TIMEOUT, KICK_FULL, KICK_PASSWORD = 0, 1, 2, 3, 4, 5, 6
+local KICK_KICK, KICK_BAN, KICK_LIST, KICK_DENIED, KICK_TIMEOUT, KICK_FULL, KICK_PASSWORD, KICK_OLD = 0, 1, 2, 3, 4, 5, 6, 7
 M.KICK = { kick = KICK_KICK, ban = KICK_BAN, list = KICK_LIST, denied = KICK_DENIED, timeout = KICK_TIMEOUT,
-           full = KICK_FULL, password = KICK_PASSWORD }
+           full = KICK_FULL, password = KICK_PASSWORD, old = KICK_OLD }
 -- KICK|6|<sub>|<minutes>; unset: «По паролю» chosen, no password saved yet
 local PW_NONE, PW_WRONG, PW_LOCKED, PW_UNSET = 0, 1, 2, 3
 M.PW = { none = PW_NONE, wrong = PW_WRONG, locked = PW_LOCKED, unset = PW_UNSET }
 local KICK_LOG = { [KICK_LIST] = "not on allowed_players", [KICK_DENIED] = "the host said no",
                    [KICK_TIMEOUT] = "no answer from the host", [KICK_FULL] = "the world is full",
-                   [KICK_PASSWORD] = "no or wrong join password" }
-local REASON = { [KICK_LIST] = "list", [KICK_DENIED] = "denied", [KICK_TIMEOUT] = "timeout", [KICK_FULL] = "full" }
+                   [KICK_PASSWORD] = "no or wrong join password", [KICK_OLD] = "an older mod version" }
+local REASON = { [KICK_LIST] = "list", [KICK_DENIED] = "denied", [KICK_TIMEOUT] = "timeout", [KICK_FULL] = "full",
+                 [KICK_OLD] = "old" }
 local PW_REASON = { [PW_NONE] = "pw_none", [PW_WRONG] = "pw_wrong", [PW_LOCKED] = "pw_locked", [PW_UNSET] = "pw_unset" }
 local MODES = { open = true, password = true, approve = true, list = true }
 local CHEAT_CVARS = { "Debug.Allow", "Debug.NoClip", "Debug.Invincibility", "Debug.HungerStat", "Debug.ThirstStat",
@@ -123,6 +133,7 @@ local seen = {}                -- [session key] = { name, sid } its early id sai
 local recent = {}              -- refused players, newest first: { name, sid, reason, at, guess, key }
 local saving = nil             -- os.time() of a running "save the world now"
 local admit                    -- (below, with the access)
+local at_door = {}             -- [question id] = { name, sid, since, verdict }: asked before loading, the host has to answer
 local pw_fails = {}            -- os.time() of each wrong password within PW_WINDOW_S, everyone's
 local pw_lock_end = 0          -- os.time() password tries are stopped until (kept across worlds, not on disk)
 -- client
@@ -532,6 +543,7 @@ local function force_out(key, step)
     if not pc then return end
     if step == 1 then
         local why = (r.kick_code or KICK_KICK) >= KICK_LIST and "Not let in by the host" or "Kicked by the host"
+        if r.kick_code == KICK_OLD then why = "Your SDCoop mod is older than the host's: update it" end
         local ok, err = pcall(function() pc:ClientReturnToMainMenuWithTextReason(FText(why)) end)
         log.warn("admin: %s still connected %d s after the kick: the engine's return to the menu (ok=%s%s)", name,
             FALLBACK_MS // 1000, tostring(ok), ok and "" or (" " .. tostring(err)))
@@ -661,10 +673,9 @@ local function remember(r, name, sid, reason)
     while #recent > RECENT_MAX do table.remove(recent) end
 end
 
--- Not let in (KICK|code): remembered for the panel, the host told in one
--- line, the client sent away as by a kick. `when`: what decided it (log).
-local function refuse(r, code, name, sid, when, n, max)
-    r.access = "refused"
+-- Not let in: remembered for the panel, the host told in one line.
+-- `when`: what decided it (log).
+local function tell_refused(r, code, name, sid, when, n, max)
     remember(r, name, sid, REASON[code])
     local who = string.format("%s (%s)", name, sid or "no SteamID")
     if code == KICK_FULL then
@@ -680,7 +691,50 @@ local function refuse(r, code, name, sid, when, n, max)
         log.info("admin: %s not let in by the host (%s)", who, when)
         log.say("access_denied", "info", 6, name)
     end
+end
+
+-- ... and the client sent away as by a kick (KICK|code).
+local function refuse(r, code, name, sid, when, n, max)
+    r.access = "refused"
+    tell_refused(r, code, name, sid, when, n, max)
     M.kick(r.key, false, "access", name, code)
+end
+
+-- refuse_older_mod: a player whose version is not known yet (no hello) is
+-- gets no character, but no longer than VERSION_WAIT_S. The version comes with
+-- the early id (PSID's 4th field), not with the hello: on the usual map a
+-- client says hello only once it HAS a character, so waiting for the hello
+-- here would hold every player back.
+local VERSION_WAIT_S = 25           -- as sdc_persist's PID_WAIT_S for the same message
+local LAST_UNVERSIONED = "0.12.6"   -- the last release whose early id has no version
+local function awaits_version(r, now)
+    return cfg.get("refuse_older_mod") == true and not r.hello and not r.version_checked and not r.spawned_once
+        and (now or os.time()) - (r.joined_at or 0) < VERSION_WAIT_S
+end
+
+-- At a connection's early id (`version`: what it says there, "" = a mod that
+-- does not say) or, without one, its first hello. true = turned away. A version that cannot
+-- be compared is let in (the usual notice tells the host it differs).
+local function check_version(r, sid, version, name)
+    if r.kicked or r.version_checked then return false end
+    r.version_checked = true
+    if cfg.get("refuse_older_mod") ~= true then return false end
+    local mine = tostring((package.loaded["sdc_session"] or {}).VERSION or "")
+    local theirs = tostring(version or r.version or "")
+    local unsaid = version ~= nil and theirs == ""
+    if require("sdc_util").version_cmp(unsaid and LAST_UNVERSIONED or theirs, mine) ~= -1 then
+        if unsaid then r.version_checked = false end   -- the hello says it
+        return false
+    end
+    if unsaid then theirs = "<= " .. LAST_UNVERSIONED end
+    name = tostring(name or r.name or "?")
+    r.access = "refused"
+    remember(r, name, sid, REASON[KICK_OLD])
+    log.info("admin: %s (%s) runs mod %s, older than %s (refuse_older_mod): not let in", name, sid or "no SteamID",
+        theirs, mine)
+    log.say("access_old", "warn", 10, name, theirs, mine)
+    M.kick(r.key, false, "access", name, KICK_OLD, mine)
+    return true
 end
 
 -- What a claim would give: the SteamID (its saved character, a list or ban
@@ -794,6 +848,30 @@ local function refuse_pw(r, sub, name, sid, when, mins, say, ...)
     log.info("admin: %s (%s) not let in (join_access password): %s", name, sid or "no SteamID", when)
     if say then log.say(say, (sub == PW_NONE or sub == PW_UNSET) and "info" or "warn", 8, ...) end
     M.kick(r.key, false, "access", name, KICK_PASSWORD, sub, mins or 0)
+end
+
+-- A typed password: nil = right, else the refusal { sub, mins, when, say,
+-- the notice's arguments... } for refuse_pw / M.door. A wrong one counts.
+local function judge_pw(got, name, now)
+    local want = M.join_password()
+    if want == "" then
+        return { PW_UNSET, 0, "no join password is set any more (the World tab)", "access_pw_unset", name }
+    end
+    local mins = pw_locked(now)
+    if mins then
+        return { PW_LOCKED, mins, string.format("too many wrong passwords: locked for %d more min", mins),
+            "access_pw_locked", name, mins }
+    end
+    got = M.norm_pw(got)
+    if got == "" then return { PW_NONE, 0, "it has no password for this host", "access_pw_none", name } end
+    if got == want then return nil end
+    local n, locked = pw_count(now)
+    if locked then
+        return { PW_LOCKED, PW_LOCK_S // 60, string.format("a wrong password, %d within %d min: locked for %d min",
+            n, PW_WINDOW_S // 60, PW_LOCK_S // 60), "access_pw_locked", name, PW_LOCK_S // 60 }
+    end
+    return { PW_WRONG, 0, string.format("a wrong password (%d of %d within %d min)", n, PW_TRIES, PW_WINDOW_S // 60),
+        "access_pw_wrong", name, n, PW_TRIES }
 end
 
 -- password: ACCESS|pw to the player (its mod answers JPW). true = held.
@@ -975,6 +1053,12 @@ function M.waiting()
                               why = r.access_why }
         end
     end
+    for id, d in pairs(at_door) do
+        if not d.verdict then
+            out[#out + 1] = { key = "door:" .. id, name = d.name, sid = d.sid, since = d.since,
+                              secs = math.max(0, now - d.since), index = 0 }
+        end
+    end
     table.sort(out, function(a, b)
         if a.since ~= b.since then return a.since < b.since end
         return a.index < b.index
@@ -990,9 +1074,84 @@ function M.recent()
     return out
 end
 
+-- Host, sdc_steamlink: a Steam player asks to come in, its world not loaded
+-- yet. `e`: { id, sid (Steam's word, not the player's), name, version, pw }.
+-- Called again (0.5 s) while it says "wait". Returns "ok" | "wait" | "no",
+-- <the KICK fields>. Only what the world would refuse as well is refused
+-- here; whatever is not clear (a listed name, ...) is decided there.
+function M.door(e, now)
+    if not S or S.role ~= "host" then return "ok" end
+    now = now or os.time()
+    local name, sid, d = e.name, e.sid, at_door[e.id]
+    local function done(verdict, code)
+        at_door[e.id] = nil
+        return verdict, code
+    end
+    if d and d.verdict then return done(d.verdict, d.code) end
+    local banned, how = M.is_banned(name, sid)
+    if banned then
+        log.info("admin: %s is banned (%s, at the door): not let in", sid, how)
+        log.say("admin_banned_join", "warn", 8, name)
+        return done("no", tostring(KICK_BAN))
+    end
+    local mine = tostring((package.loaded["sdc_session"] or {}).VERSION or "")
+    if cfg.get("refuse_older_mod") == true and require("sdc_util").version_cmp(e.version, mine) == -1 then
+        remember({}, name, sid, REASON[KICK_OLD])
+        log.info("admin: %s runs mod %s, older than %s (refuse_older_mod; at the door): not let in", sid, e.version, mine)
+        log.say("access_old", "warn", 10, name, e.version, mine)
+        return done("no", KICK_OLD .. "|" .. mine)
+    end
+    local max = M.max_players()
+    if max > 0 then
+        local n = 1 + players_in(nil, sid, name)
+        if n >= max then
+            tell_refused({}, KICK_FULL, name, sid, "at the door", n, max)
+            return done("no", tostring(KICK_FULL))
+        end
+    end
+    local mode = M.access_mode()
+    if mode == "open" or M.is_allowed(name, sid) then return done("ok") end
+    if mode == "list" then
+        tell_refused({}, KICK_LIST, name, sid, "at the door")
+        return done("no", tostring(KICK_LIST))
+    elseif mode == "password" then
+        local bad = judge_pw(e.pw, name, now)
+        if not bad then return done("ok") end
+        remember({}, name, sid, PW_REASON[bad[1]])
+        log.info("admin: %s not let in at the door (join_access password): %s", sid, bad[3])
+        log.say(bad[4], (bad[1] == PW_NONE or bad[1] == PW_UNSET) and "info" or "warn", 8, table.unpack(bad, 5))
+        return done("no", string.format("%d|%d|%d", KICK_PASSWORD, bad[1], bad[2]))
+    end
+    if not d then
+        at_door[e.id] = { name = name, sid = sid, since = now }
+        log.info("admin: %s asks to join (at the door, its world not loaded yet): waits for the host's answer", sid)
+        log.say("access_ask", "info", 15, name, tostring(cfg.get("menu_key") or "F7"))
+    elseif now - d.since >= ACCESS_WAIT_S then
+        tell_refused({}, KICK_TIMEOUT, name, sid, "at the door")
+        return done("no", tostring(KICK_TIMEOUT))
+    end
+    return "wait"
+end
+
+-- The question is gone (the player gave up, the hosting ended).
+function M.door_gone(id) at_door[id] = nil end
+
+local function door_of(key)
+    local d = at_door[tostring(key):match("^door:(.+)$") or ""]
+    return d and not d.verdict and d or nil
+end
+
 -- The panel's Allow: the waiting player goes in and on allowed_players.
 function M.allow(key)
     if not S or S.role ~= "host" then return false end
+    local d = door_of(key)
+    if d then
+        d.verdict = "ok"
+        local _, ok = list_add(d.name, d.sid)
+        log.info("admin: %s: the host let it in at the door; on allowed_players (saved: %s)", d.sid, tostring(ok))
+        log.say("access_allowed", "info", 6, d.name)
+        return true
+    end
     local r = S.remote and S.remote[key]
     if not r or r.kicked or r.access ~= "wait" then return false end
     local name, sid = tostring(r.access_name or r.name or "?"), r.access_sid or known_sid(key)
@@ -1008,6 +1167,12 @@ end
 -- The panel's Deny: KICK|3 (it can ask again).
 function M.deny(key)
     if not S or S.role ~= "host" then return false end
+    local d = door_of(key)
+    if d then
+        d.verdict, d.code = "no", tostring(KICK_DENIED)
+        tell_refused({}, KICK_DENIED, d.name, d.sid, string.format("at the door, after %d s", os.time() - d.since))
+        return true
+    end
     local r = S.remote and S.remote[key]
     if not r or r.kicked or r.access ~= "wait" then return false end
     local waited = os.time() - (r.access_since or os.time())
@@ -1030,31 +1195,9 @@ local function on_password(f, pc)
         return
     end
     local name, sid, now = tostring(r.access_name or r.name or "?"), r.access_sid, os.time()
-    local want = M.join_password()
-    if want == "" then
-        refuse_pw(r, PW_UNSET, name, sid, "no join password is set any more (the World tab)", 0, "access_pw_unset", name)
-        return
-    end
-    local mins = pw_locked(now)
-    if mins then
-        refuse_pw(r, PW_LOCKED, name, sid, string.format("too many wrong passwords: locked for %d more min", mins),
-            mins, "access_pw_locked", name, mins)
-        return
-    end
-    local got = M.norm_pw(f[1])
-    if got == "" then
-        refuse_pw(r, PW_NONE, name, sid, "it has no password for this host", 0, "access_pw_none", name)
-        return
-    end
-    if got ~= want then
-        local n, locked = pw_count(now)
-        if locked then
-            refuse_pw(r, PW_LOCKED, name, sid, string.format("a wrong password, %d within %d min: locked for %d min",
-                n, PW_WINDOW_S // 60, PW_LOCK_S // 60), PW_LOCK_S // 60, "access_pw_locked", name, PW_LOCK_S // 60)
-        else
-            refuse_pw(r, PW_WRONG, name, sid, string.format("a wrong password (%d of %d within %d min)", n, PW_TRIES,
-                PW_WINDOW_S // 60), 0, "access_pw_wrong", name, n, PW_TRIES)
-        end
+    local bad = judge_pw(f[1], name, now)
+    if bad then
+        refuse_pw(r, bad[1], name, sid, bad[3], bad[2], bad[4], table.unpack(bad, 5))
         return
     end
     -- never said who it is (its placeholder name): let in, not put on the list
@@ -1074,6 +1217,7 @@ end
 function M.access_gate(r, now)
     if type(r) ~= "table" or not S or S.role ~= "host" then return true end
     if r.kicked then return false end
+    if awaits_version(r, now) then return false end
     if r.access == nil and M.access_mode() ~= "open" then
         now = now or os.time()
         if now - (r.joined_at or now) < ID_WAIT_S then return false end
@@ -1088,7 +1232,7 @@ end
 -- it says who it is, then the access is decided. true = this player is on
 -- its way out, or waits for the host (no verdict for it yet: its client
 -- repeats the id).
-function M.on_early_id(r, name, sid)
+function M.on_early_id(r, name, sid, version)
     if not r or not S or S.role ~= "host" then return false end
     if r.kicked then return true end
     seen[r.key] = { name = name, sid = sid }
@@ -1107,6 +1251,7 @@ function M.on_early_id(r, name, sid)
         M.kick(r.key, true, "ban list", name)
         return r.kicked ~= nil
     end
+    if check_version(r, sid, tostring(version or ""), name) then return true end
     return decide(r, tostring(name or r.name or "?"), sid, "early id")
 end
 
@@ -1117,6 +1262,7 @@ function M.on_hello(r)
     if not r or not S or S.role ~= "host" then return false end
     local sid = known_sid(r.key)
     check_ban(r, sid, "hello")
+    if check_version(r, sid) then return true end
     sent_rules[r.key], sent_ff[r.key] = nil, nil   -- (re)send the rules to this client
     -- no early id yet (persist_early_id off): decided now; a list to check
     -- and no SteamID: once it comes (or SID_WAIT_S, access_tick). An early id
@@ -1295,7 +1441,7 @@ function M.tick()
         access_tick(os.time())
         return
     end
-    if #recent > 0 or next(seen) then recent, seen = {}, {} end
+    if #recent > 0 or next(seen) or next(at_door) then recent, seen, at_door = {}, {}, {} end
     if S.role == "client" then
         enforce_rules()
     elseif next(saved) or not rules.cheats then
@@ -1306,11 +1452,12 @@ end
 -- The joining player's words for a KICK code (an unknown, newer code: a kick).
 local KICK_SAY = { [KICK_KICK] = "admin_kicked_you", [KICK_BAN] = "admin_banned_you", [KICK_LIST] = "access_list_you",
                    [KICK_DENIED] = "access_denied_you", [KICK_TIMEOUT] = "access_timeout_you",
-                   [KICK_FULL] = "access_full_you", [KICK_PASSWORD] = "access_pw_need_you" }
+                   [KICK_FULL] = "access_full_you", [KICK_PASSWORD] = "access_pw_need_you",
+                   [KICK_OLD] = "access_old_you" }
 local KICK_WHY = { [KICK_KICK] = "kicked by the host", [KICK_BAN] = "banned by the host",
                    [KICK_LIST] = "not on the host's list", [KICK_DENIED] = "the host did not let it in",
                    [KICK_TIMEOUT] = "no answer from the host", [KICK_FULL] = "the host's world is full",
-                   [KICK_PASSWORD] = "no or wrong join password" }
+                   [KICK_PASSWORD] = "no or wrong join password", [KICK_OLD] = "this mod is older than the host's" }
 -- KICK|6|<sub>: the joining player's words (the join cover asks for the
 -- password; not for locked / unset). An unknown, newer sub-code: none.
 local PW_SAY = { [PW_NONE] = "access_pw_need_you", [PW_WRONG] = "access_pw_wrong_you", [PW_LOCKED] = "access_pw_locked_you",
@@ -1344,6 +1491,36 @@ local function answer_password(cs)
     log.info("admin: the host asks for its join password: %s", not target and "no join target known: an empty answer"
         or (pw ~= "" and string.format("sent the one kept for %s", target)
             or string.format("none kept for %s: an empty answer", target)))
+end
+
+-- Client: the host said no. `f`: the KICK message's fields - over the
+-- connection, or at the door (sdc_steamlink: nothing is connected yet).
+function M.on_refused(f)
+    local code = tonumber(f[1])
+    if not code or not KICK_SAY[code] then code = KICK_KICK end
+    local key, args, why = KICK_SAY[code], {}, KICK_WHY[code]
+    if code == KICK_PASSWORD then
+        local sub = tonumber(f[2])
+        if not PW_SAY[sub] then sub = PW_NONE end
+        key, why = PW_SAY[sub], PW_WHY[sub]
+        if sub == PW_LOCKED then args[1] = math.max(1, math.floor(tonumber(f[3]) or PW_LOCK_S // 60)) end
+    end
+    if code == KICK_OLD then
+        args[1] = tostring((package.loaded["sdc_session"] or {}).VERSION or "?")
+        args[2] = tostring(f[2] or "?")
+    end
+    if code > KICK_BAN then
+        log.warn("admin: the host did not let this player in: %s (KICK|%d%s)", why, code,
+            code == KICK_PASSWORD and ("|" .. tostring(f[2] or "?")) or "")
+    else
+        log.warn("admin: the host %s this player", code == KICK_BAN and "banned" or "kicked")
+    end
+    log.say(key, "warn", 12, table.unpack(args))
+    -- the automatic join (auto_join) must not walk straight back in
+    local sess = package.loaded["sdc_session"]
+    if type(sess) == "table" and type(sess.stop_auto_join) == "function" then
+        pcall(sess.stop_auto_join, why)
+    end
 end
 
 -- Host, IDKEY|<key>: sent right before each early id.
@@ -1382,30 +1559,10 @@ function M.install(state)
         local ps = package.loaded["sdc_persist"]
         if type(ps) == "table" and type(ps.id_soon) == "function" then pcall(ps.id_soon) end
     end)
-    -- host -> client: KICK|<code> (0 kick, 1 ban, 2..6 not let in; 6: |<sub>|<minutes>)
+    -- host -> client: KICK|<code> (0 kick, 1 ban, 2..7 not let in; 6: |<sub>|<minutes>; 7: |<the host's version>)
     net.on("KICK", function(f)
         if not S or S.role ~= "client" then return end
-        local code = tonumber(f[1])
-        if not code or not KICK_SAY[code] then code = KICK_KICK end
-        local key, args, why = KICK_SAY[code], {}, KICK_WHY[code]
-        if code == KICK_PASSWORD then
-            local sub = tonumber(f[2])
-            if not PW_SAY[sub] then sub = PW_NONE end
-            key, why = PW_SAY[sub], PW_WHY[sub]
-            if sub == PW_LOCKED then args[1] = math.max(1, math.floor(tonumber(f[3]) or PW_LOCK_S // 60)) end
-        end
-        if code > KICK_BAN then
-            log.warn("admin: the host did not let this player in: %s (KICK|%d%s)", why, code,
-                code == KICK_PASSWORD and ("|" .. tostring(f[2] or "?")) or "")
-        else
-            log.warn("admin: the host %s this player", code == KICK_BAN and "banned" or "kicked")
-        end
-        log.say(key, "warn", 12, table.unpack(args))
-        -- the automatic join (auto_join) must not walk straight back in
-        local sess = package.loaded["sdc_session"]
-        if type(sess) == "table" and type(sess.stop_auto_join) == "function" then
-            pcall(sess.stop_auto_join, why)
-        end
+        M.on_refused(f)
         S.disconnect_requested = true
         ue.exec("disconnect")
     end)

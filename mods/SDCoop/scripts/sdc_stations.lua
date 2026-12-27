@@ -735,11 +735,14 @@ local function disassemble(station, pawn)
     if disasm_run ~= nil then
         M.stats.disasm_refused = M.stats.disasm_refused + 1
         log.warn("stations: %s asked to disassemble while another disassembly is still running: refused", ue.short(pawn))
-        local notes = package.loaded["sdc_notes"]
+        -- each player reads it in their own language
         local pc = ue.prop(pawn, "Controller")
-        if notes and notes.show_to and ue.valid(pc) then
-            pcall(notes.show_to, pc, "Разборка занята, подождите секунду / Disassembly busy, wait a second",
-                "/Game/UI/Textures/over_250_survival_flat_icons/hammer.hammer", nil, 2, "stations: disassembly busy")
+        if ue.valid(pc) then
+            if ue.try(function() return pc:IsLocalPlayerController() end) == true then
+                log.say("station_busy", "info", 3)
+            else
+                net.send_to(pc, "MSG", "station_busy")
+            end
         end
         return
     end
