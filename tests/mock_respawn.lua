@@ -250,6 +250,57 @@ do
     check(ctx.busy["respawn:a bed"] and ctx.busy["respawn:class of the object not read yet"], "busy reasons counted")
 end
 
+-- a tent: no BedComponent, OnServerExecuteInteract(Option, ByActor)
+print("tent")
+do
+    local fn = "/Game/Blueprints/BuildingSystem/Actors/Tents/BuildableMaster_Tent.BuildableMaster_Tent_C:OnServerExecuteInteract"
+    T = T + 3
+    loops.respawn()
+    local th = hooks[fn]
+    check(th ~= nil and th.post == nil, "tent hook registered with one callback")
+    local tent = new_obj("Buildable_Tent1_C", "Tent", { CurrentActor = newp, __loc = { X = 5, Y = 6, Z = 7 } }, {})
+    local function use(option, by)
+        sent = {}
+        th.pre(param(tent), param({ TagName = "Jig.InteractOptions.Option" .. option }), param(by))
+    end
+    newp._p.Controller = rpc
+    sky._p["Time of Day"] = 2100
+    use(3, newp)
+    check(#sent == 1 and sent[1].kind == "BED" and sent[1].args[1] == "sleep", "client sleeps in a tent at 21:00: BED sleep")
+    use(1, newp)
+    check(#sent == 0, "the tent's storage: no message")
+    use(3, host_pawn)
+    check(#sent == 0, "the host's own sleep: no message")
+    sky._p["Time of Day"] = 1200
+    use(3, newp)
+    check(#sent == 1 and sent[1].args[1] == "early", "by day: BED early")
+    -- the tent kept the host's HUD from the host's own sleep: a client's Sleep
+    -- opens a window on the host's screen too -> closed; the host's own stays
+    local ue = require("sdc_ue")
+    local pc = ue.local_pc()
+    local function window(name)
+        local w = new_obj("SleepingUI_C", name, { shown = true }, {})
+        w._m.IsInViewport = function(self) return self._p.shown end
+        w._m.RemoveFromParent = function(self) self._p.shown = false end
+        return w
+    end
+    local w1, w2 = window("SleepOwn"), window("SleepForeign")
+    local hud = new_obj("HUD_Game_C", "HostHUD", { SleepUI = w1 }, {})
+    local old = pc._m.GetHUD
+    pc._m.GetHUD = function() return hud end
+    use(3, host_pawn)
+    use(3, newp)
+    check(w1._p.shown == true, "the host lies in its own tent: its window stays")
+    hud._p.SleepUI = w2
+    use(3, newp)
+    check(w2._p.shown == false and w1._p.shown == true and hud._p.SleepUI == w1, "the client's window on the host's screen: closed, the host's own is the HUD's again")
+    w1._p.shown = false
+    w2._p.shown, hud._p.SleepUI, pc._p.bShowMouseCursor = true, w2, true
+    use(3, newp)
+    check(w2._p.shown == false and pc._p.bShowMouseCursor == false and #sent == 1, "the host awake: closed, back to the game, the client still gets its answer")
+    pc._m.GetHUD = old
+end
+
 -- SLEEP from the client
 print("sleep")
 local transitioned = nil

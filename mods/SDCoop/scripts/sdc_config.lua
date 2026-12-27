@@ -234,7 +234,7 @@ local SCHEMA = {
     { "lua_gc_pause",     "int",    150,         "Сборщик мусора Lua (режим incremental): новый цикл сборки начинается, когда память Lua дорастает до N% от живых данных. В Lua 200; при 150 пик памяти мода примерно вдвое меньше. 0 = как в Lua" },
     { "lua_gc_stepmul",   "int",    200,         "Сборщик мусора Lua (режим incremental): скорость сборки относительно выделения памяти, %. В Lua 100; при 200 цикл заканчивается вдвое быстрее. 0 = как в Lua" },
     { "log_flush_ms",     "int",    1000,        "Лог: если запись строки в UE4SS.log хоть раз задержала игру (100 мс и больше — медленный диск или антивирус; у клиента такие записи останавливали игру на 2–9 с), дальше строки пишутся пачками не чаще раза в N мс. 0 = всегда каждую строку сразу" },
-    { "log_batch_always", "bool",   false,       "Лог: писать UE4SS.log пачками (раз в log_flush_ms) с самого запуска, не дожидаясь первой медленной записи. При вылете игры пропадут последние строки лога (не больше log_flush_ms)" },
+    { "log_batch_always", "bool",   true,        "Лог: писать UE4SS.log пачками (раз в log_flush_ms) с самого запуска, не дожидаясь первой медленной записи. При вылете игры пропадут последние строки лога (не больше log_flush_ms)" },
     { "perf_report",      "int",    60,          "Отладка: раз в N секунд писать в лог [PERF] — FPS и сколько времени игры занимают самые тяжёлые перехваты и задачи мода; 0 = выкл" },
     { "debug_net",        "bool",   false,       "Отладка: писать в лог каждое сетевое сообщение мода (их десятки в секунду; без этого частые сообщения не пишутся)" },
 }
@@ -306,9 +306,9 @@ end
 local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 
 -- The player keys (sdc_admin) live in their own file, keys.ini beside
--- config.ini: the release archive carries a config.ini, so unpacking an update
--- over the mod would lose them and every friend joining by IP would be a
--- stranger to the host again. (A settings file by another name holds all.)
+-- config.ini: the release archives up to 0.13.0 carried a config.ini, so
+-- unpacking an update over the mod would have lost them and every friend
+-- joining by IP would have been a stranger to the host again. (A settings file by another name holds all.)
 local APART = { host_id = true, player_keys = true, host_keys = true }
 
 function M.keys_path()
@@ -352,6 +352,9 @@ function M.load(path)
     log.info("config loaded from %s", path)
 end
 
+-- A setting left at its default is written commented out ("; key = value"):
+-- config.ini stays through updates, and a default a newer version changes must
+-- reach it. Read back, a missing key is its default.
 local function write_settings(path, head, in_keys_file)
     local f, err = io.open(path, "w")
     if not f then
@@ -363,7 +366,8 @@ local function write_settings(path, head, in_keys_file)
         if belongs(s[1], in_keys_file) then
             local v = M.values[s[1]]
             if v == nil then v = s[3] end
-            f:write(string.format("\n# %s\n%s = %s\n", s[4], s[1], tostring(v)))
+            local off = not in_keys_file and v == s[3] and "; " or ""
+            f:write(string.format("\n# %s\n%s%s = %s\n", s[4], off, s[1], tostring(v)))
         end
     end
     f:close()
@@ -382,7 +386,8 @@ end
 
 function M.save()
     if not M.path then return false end
-    if not write_settings(M.path, "# SDCoop settings. Меняются из игрового меню (F7) или вручную при закрытой игре.\n", false) then
+    if not write_settings(M.path, "# SDCoop settings. Меняются из игрового меню (F7) или вручную при закрытой игре.\n"
+        .. "# Строка с «;» в начале — значение по умолчанию. Чтобы изменить его, уберите «;» и впишите своё.\n", false) then
         return false
     end
     local keys = M.keys_path()

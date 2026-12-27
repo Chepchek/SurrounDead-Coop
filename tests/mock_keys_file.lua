@@ -1,5 +1,6 @@
--- The player keys live in keys.ini beside config.ini (sdc_config): the release
--- archive carries a config.ini, so unpacking an update must not lose them.
+-- The player keys live in keys.ini beside config.ini (sdc_config): an archive up
+-- to 0.13.0 carries a config.ini, so unpacking one must not lose them. And
+-- config.ini itself: defaults are written commented out.
 -- usage: lua mock_keys_file.lua <scripts dir>
 local SCRIPTS = arg[1]
 package.path = SCRIPTS .. "/?.lua;" .. package.path
@@ -58,6 +59,20 @@ check(has(keys, "player_keys = 76561190000000001=" .. A) and has(keys, "host_key
     and has(keys, "host_id = " .. B), "the three are in keys.ini")
 check(not read(config):find(A, 1, true) and has(config, "join_access = list"), "and nowhere in config.ini")
 check(not read(keys):find("join_access", 1, true), "keys.ini holds nothing else")
+
+-- only what differs from the default is an active line; the rest follows a
+-- newer version's defaults
+check(has(config, "; friendly_fire = false") and not has(config, "friendly_fire = false"), "a default is written commented out")
+cfg = fresh()
+check(cfg.get("join_access") == "list" and cfg.get("friendly_fire") == false, "read back: the change and the default")
+cfg.set("friendly_fire", true)
+cfg.save()
+cfg = fresh()
+check(cfg.get("friendly_fire") == true and has(config, "friendly_fire = true"), "a changed switch is an active line")
+cfg.set("friendly_fire", false)
+cfg.save()
+check(has(config, "; friendly_fire = false") and fresh().get("friendly_fire") == false, "set back: commented out again")
+cfg = fresh()
 
 -- an update unpacked over the mod: the archive's own config.ini
 write(config, "; SDCoop settings\n; debug = true: a detailed log\ndebug = false\n")

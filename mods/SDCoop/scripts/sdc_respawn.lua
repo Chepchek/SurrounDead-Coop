@@ -63,6 +63,12 @@
 --    its own copy of the bed (its own controller's respawn point).
 --    BP_SleepingBag (the item) runs both where the key was pressed: a
 --    client's SetSpawnPoint is copied to its server-side controller (SPAWNPT).
+--    Tents (BuildableMaster_Tent) have no BedComponent: OnServerExecuteInteract,
+--    option 3 = Sleep, calls GetGameHUD(tent).ShowSleepWidget on the host, for
+--    whoever pressed. For a client that is the client's HUD, which the host
+--    does not have (sdc_world's "build" scope): no window anywhere. The hook
+--    on it sends the same BED message as a bed's; no respawn point, as in the
+--    game.
 --    Sleeping changes the world's time, which only the host can: the sleep
 --    widget's "Sleep" button on a client (SleepingUI Button_60 @446 ->
 --    UDS.Transition Time of Day(650, 2, 7, 2, false) on the client's copy only)
@@ -98,6 +104,8 @@ local S = nil   -- sdc_session.state
 local GI_CLASS = "SD_GameInstance_C"
 local CHAR_CLASS = "BP_PlayerCharacter_C"
 local BED_COMP_CLASS = "BedComponent_C"
+local TENT_USE_FN = "/Game/Blueprints/BuildingSystem/Actors/Tents/BuildableMaster_Tent.BuildableMaster_Tent_C:OnServerExecuteInteract"
+local TENT_SLEEP = "Jig.InteractOptions.Option3"
 local GET_GI_FN = "/Script/Engine.GameplayStatics:GetGameInstance"
 local PC_CLASS = "/Game/Blueprints/BP_PlayerController.BP_PlayerController_C"
 local RESPAWN_RPCS = {
@@ -327,7 +335,7 @@ end
 -- ---------------------------------------------------------------------------
 
 local pending = nil   -- the respawn request in progress
-local hooks = { get_gi = false, respawn = {}, bed = false, sleep_ui = false, sleep_exit = false, spawn_button = false }
+local hooks = { get_gi = false, respawn = {}, bed = false, tent = false, tent_at = -100, sleep_ui = false, sleep_exit = false, spawn_button = false }
 local cap = { sent = {}, host_native = false, client = nil }
 
 -- Survival_Respawn(false) spawns at that controller's RespawnLoc. A player
@@ -512,6 +520,8 @@ local function bed_location(comp)
     return ue.location(owner) or { X = 0, Y = 0, Z = 0 }, owner
 end
 
+local note_own_sleep   -- below
+
 -- Blueprint hooks on BedComponent.GoToBed / SetSpawnPoint: after the call.
 -- Host: tell a remote user what the game did for them. Client: a respawn
 -- point set here (BP_SleepingBag item) goes to the host.
@@ -523,6 +533,7 @@ local function on_bed_call(kind, comp_p, a1_p, a2_p)
         if not bed_routing then return end
         local pc = bed_player(comp)
         if pc == false and kind == "sleep" then
+            note_own_sleep()
             -- the host's own bed: the game showed its window or its "too early"
             local tod = ue.prop(sky(), "Time of Day")
             local from = tonumber(a1_p and a1_p:get()) or SLEEP_FROM
@@ -580,6 +591,95 @@ local function install_bed_hooks()
     hooks.bed = ok1 and ok2
     log.info("bed: BedComponent hooks (post) GoToBed %s, SetSpawnPoint %s%s", ok1 and "ok" or "FAILED",
         ok2 and "ok" or "FAILED", (ok1 and ok2) and "" or (" " .. tostring(e1) .. " / " .. tostring(e2)))
+end
+
+-- The host's own sleep window, by name (opened by its bed, its tent, or the
+-- wait in bed). Any other one on its HUD is a tent's mistake: GetGameHUD
+-- answers nothing for a client, and the tent's graph then still holds the HUD
+-- of the call before - the host's, once the host has slept in that tent - so a
+-- client's Sleep opens a window on the host's screen as well.
+local own_sleep = nil
+
+local function host_hud()
+    local pc = ue.local_pc()
+    return pc and ue.try(function() return pc:GetHUD() end) or nil, pc
+end
+
+note_own_sleep = function()
+    local w = ue.prop(host_hud(), "SleepUI")
+    own_sleep = ue.valid(w) and ue.name(w) or nil
+end
+
+local function close_foreign_sleep(who)
+    local hud, pc = host_hud()
+    local w = ue.prop(hud, "SleepUI")
+    if not ue.valid(w) or ue.name(w) == own_sleep then return end
+    local ok, shown = ue.call(w, "IsInViewport")
+    if not ok or shown ~= true then return end
+    ue.call(w, "RemoveFromParent")
+    -- what the host really has open: its own sleep window (the HUD's reference
+    -- goes back to it) or its inventory keeps the cursor
+    local keep, own = nil, nil
+    for _, o in ipairs(own_sleep and ue.find_all("SleepingUI_C") or {}) do
+        if ue.valid(o) and ue.name(o) == own_sleep then
+            local oko, v = ue.call(o, "IsInViewport")
+            if oko and v == true then own = o end
+        end
+    end
+    local pawn = ue.local_pawn()
+    if own then
+        ue.set_prop(hud, "SleepUI", own)
+        keep = own
+    else
+        if pawn then pcall(function() pawn:EnableInput(pc) end) end
+        local ui = package.loaded["sdc_uiinput"]
+        local panel = package.loaded["sdc_ui"]
+        keep = ui and ui.game_ui_open and ui.game_ui_open() or type(panel) == "table" and panel.open == true
+    end
+    if not keep then
+        local lib = ue.widget_lib()
+        pcall(function() lib:SetInputMode_GameOnly(pc, false) end)
+        ue.set_prop(pc, "bShowMouseCursor", false)
+    end
+    log.info("bed: the tent opened %s's sleep window on the host's screen too: closed (%s)", who,
+        own and "the host's own stays" or keep and "another window keeps the cursor" or "back to the game")
+end
+
+-- Host, after a tent's OnServerExecuteInteract(Option, ByActor): a client
+-- chose Sleep. The game has no sleep hours for a tent; the co-op night has
+-- them (host_evaluate), so by day the answer is the bed's "too early".
+local function on_tent_use(tent_p, opt_p, by_p)
+    if not S or S.role ~= "host" or not bed_routing then return end
+    if ue.try(function() return ue.str(opt_p:get().TagName) end) ~= TENT_SLEEP then return end
+    local pc = ue.prop(by_p and by_p:get(), "Controller")
+    if not remote_pc(pc) then   -- the host's own: the game opened the window here
+        note_own_sleep()
+        return
+    end
+    close_foreign_sleep(record_name(players.record_for(pc), pc))
+    local l = ue.location(tent_p and tent_p:get()) or { X = 0, Y = 0, Z = 0 }
+    local tod = ue.prop(sky(), "Time of Day")
+    local night = type(tod) == "number" and (tod >= SLEEP_FROM or tod <= SLEEP_UNTIL)
+    M.stats.beds = M.stats.beds + 1
+    net.send_to(pc, "BED", night and "sleep" or "early", string.format("%.0f", l.X), string.format("%.0f", l.Y),
+        string.format("%.0f", l.Z))
+    log.info("bed: %s used a tent at %.0f,%.0f,%.0f (time %s): %s, shown on the client",
+        record_name(players.record_for(pc), pc), l.X, l.Y, l.Z, tostring(tod), night and "sleep widget" or "too early")
+end
+
+-- The tent class is loaded with the first tent: tried every 2 s until then.
+local function install_tent_hook()
+    local now = os.clock()
+    if hooks.tent or now - hooks.tent_at < 2 then return end
+    hooks.tent_at = now
+    if not ue.find_object(TENT_USE_FN) then return end
+    local ok, err = pcall(RegisterHook, TENT_USE_FN, safe("tent", on_tent_use))
+    if ok then
+        hooks.tent = true
+        log.info("bed: tent hook (post) ok")
+    elseif ue.hook_pending then
+        ue.hook_pending("bed", TENT_USE_FN, err)
+    end
 end
 
 -- Client: the bed whose message this is (its own copy, nearest to the host's
@@ -836,6 +936,7 @@ local function open_wait_window()
         return false
     end
     nap.widget = w
+    note_own_sleep()
     show_sleeping(w, wait_text())
     local anim = ue.prop(w, "BlurAnim")
     if ue.valid(anim) then pcall(function() w:PlayAnimationForward(anim, 1, false) end) end
@@ -1283,6 +1384,7 @@ local function tick()
         bed_routing = cfg.get("bed_for_client") ~= false and scope_api()
         install_respawn_hooks()
         install_bed_hooks()
+        install_tent_hook()
         install_sleep_hook()
         pcall(players.install_host_hooks)
         send_caps()

@@ -51,17 +51,15 @@ Set-Content -Path (Join-Path $ue4ss "UE4SS-settings.ini") -Value $settings -Enco
 Set-Content -Path (Join-Path $mods "mods.txt") -Value @(
     "SDCoop : 1") -Encoding ASCII
 
-# the mod: every script, an empty config (all defaults), enabled marker
+# the mod: every script, enabled marker. No config.ini in the public archive:
+# the mod writes one at the first start, and an update must not replace it.
 Copy-Item (Join-Path $scripts "*.lua") (Join-Path $mods "SDCoop\scripts")
-$debugLine = if ($Public) {
-    @("; debug = true: a detailed UE4SS.log for a bug report (a bit slower)", "debug = false")
-} else {
-    @("; debug = true while we test together: detailed UE4SS.log for bug reports", "debug = true")
+if (-not $Public) {
+    Set-Content -Path (Join-Path $mods "SDCoop\config.ini") -Value @(
+        "; SDCoop settings (all others use their defaults; the F7 menu writes this file)",
+        "; debug = true while we test together: detailed UE4SS.log for bug reports",
+        "debug = true") -Encoding UTF8
 }
-Set-Content -Path (Join-Path $mods "SDCoop\config.ini") -Value (@(
-    "; SDCoop settings (all others use their defaults; the F7 menu writes this file)") + $debugLine + @(
-    "; UE4SS.log written in batches (at most once a second): a slow log write stalled a client's game for seconds",
-    "log_batch_always = true")) -Encoding UTF8
 Set-Content -Path (Join-Path $mods "SDCoop\enabled.txt") -Value "" -Encoding ASCII
 
 # Steam join helper (tools\steamlink, C# for .NET Framework 4): built fresh
@@ -105,9 +103,7 @@ mods.txt — после этого SDCoop молча перестаёт загр
 папку Win64\Mods и распакуйте этот архив заново.
 
 ОБНОВЛЕНИЕ: закройте игру и распакуйте новый архив так же, с заменой файлов.
-Настройки в Mods\SDCoop\config.ini при этом заменяются: если меняли их, сохраните
-этот файл и верните после распаковки.
-Ключи игроков (для входа по IP) лежат в Mods\SDCoop\keys.ini: архив этот файл не трогает.
+$(if ($Public) { "Ваши настройки (Mods\SDCoop\config.ini) и ключи игроков (keys.ini) останутся: в архиве этих файлов нет." } else { "Настройки в Mods\SDCoop\config.ini при этом заменяются, ключи игроков (keys.ini) останутся." })
 
 ПЕРВЫЙ ЗАПУСК: только самый первый запуск через Steam после установки мода —
 мод дописывает в настройки игры одну строку (Engine.ini: bUseSteamNetworking=False,
@@ -171,8 +167,8 @@ github.com/Chepchek/SurrounDead-Coop (папка tools/steamlink).
 ещё и ...\ue4ss\Mods\SDCoop\steamlink\helper_log.txt (в нём нет имён, только
 коды Steam для соединений).
 $(if ($Public) { @"
-Для подробного лога поставьте debug = true в Mods\SDCoop\config.ini (при
-закрытой игре) и повторите проблему. Баги и логи: github.com/Chepchek/SurrounDead-Coop/issues
+Для подробного лога в Mods\SDCoop\config.ini замените строку «; debug = false» на
+«debug = true» (при закрытой игре) и повторите проблему. Баги и логи: github.com/Chepchek/SurrounDead-Coop/issues
 "@ } else { @"
 Подробный лог уже включён (debug = true в Mods\SDCoop\config.ini); если игра
 тормозит — поставьте debug = false.
