@@ -211,14 +211,14 @@ local function new_char(name, loc, is_local)
     local pid = next_pid
     ch._pid = pid
     local ps = new_obj("PlayerState", name .. "_PS", {}, { GetPlayerId = function() return pid end, GetPlayerName = function() return name end })
-    -- channel 3 = Visibility (the interact trace), 4 = Camera
-    local cap = new_obj("CapsuleComponent", name .. "_Capsule", { cam = 2 }, {})
+    -- channel 3 = Visibility (the interact trace), 4 = Camera, 6 = Vehicle
+    local cap = new_obj("CapsuleComponent", name .. "_Capsule", { cam = 2, veh = 2 }, {})
     cap._m.UnWeldFromParent = function() ch._welded = false; ch._unwelds = (ch._unwelds or 0) + 1 end
-    cap._m.GetCollisionResponseToChannel = function(c, n) if n == 4 then return c._p.cam end return 2 end
-    cap._m.SetCollisionResponseToChannel = function(c, n, r) if n == 4 then c._p.cam = r end end
-    local mesh = new_obj("SkeletalMeshComponent", name .. "_Mesh", { vis = 2, cam = 2, bOnlyAllowAutonomousTickPose = not is_local }, {})
-    mesh._m.GetCollisionResponseToChannel = function(m, c) if c == 3 then return m._p.vis elseif c == 4 then return m._p.cam end return 2 end
-    mesh._m.SetCollisionResponseToChannel = function(m, c, r) if c == 3 then m._p.vis = r elseif c == 4 then m._p.cam = r end end
+    cap._m.GetCollisionResponseToChannel = function(c, n) if n == 4 then return c._p.cam elseif n == 6 then return c._p.veh end return 2 end
+    cap._m.SetCollisionResponseToChannel = function(c, n, r) if n == 4 then c._p.cam = r elseif n == 6 then c._p.veh = r end end
+    local mesh = new_obj("SkeletalMeshComponent", name .. "_Mesh", { vis = 2, cam = 2, veh = 1, bOnlyAllowAutonomousTickPose = not is_local }, {})
+    mesh._m.GetCollisionResponseToChannel = function(m, c) if c == 3 then return m._p.vis elseif c == 4 then return m._p.cam elseif c == 6 then return m._p.veh end return 2 end
+    mesh._m.SetCollisionResponseToChannel = function(m, c, r) if c == 3 then m._p.vis = r elseif c == 4 then m._p.cam = r elseif c == 6 then m._p.veh = r end end
     ch._p.PlayerState, ch._p.CapsuleComponent, ch._p.Mesh = ps, cap, mesh
     ch._m.IsLocallyControlled = function(s) return s._local == true end
     ch._m.K2_AttachToActor = function(s, parent, _sock, _l, _r, _sc, weld) s._parent = parent; s._welded = weld == true end
@@ -281,6 +281,7 @@ local function fire_post(fn, ...)
     if h and h.pre then h.pre(...) end
 end
 local host_vp = {}
+local v_type = 6   -- the vehicle mesh's object type (nil: not readable)
 
 -- A vehicle facing +X: PlayerLocation 20 cm ahead of its origin, 40 cm left,
 -- 50 cm up; door sockets 200 cm to each side of PlayerLocation's x.
@@ -303,6 +304,7 @@ local function new_vehicle(name, loc, cls)
     local mesh = new_obj("SkeletalMeshComponent", name .. "_Mesh", { visible = true }, {})
     mesh._m.GetCollisionResponseToChannel = function(_, c) return resp[c] end
     mesh._m.SetCollisionResponseToChannel = function(_, c, r) resp[c] = r end
+    mesh._m.GetCollisionObjectType = function() return v_type end
     mesh._m.IsVisible = function(s) return s._p.visible end
     mesh._m.GetSocketLocation = function(_, n)
         local nm = n.ToString and n:ToString() or tostring(n)
@@ -1494,7 +1496,7 @@ do
     tick(0.5); tick(0.5); tick(0.5); tick(0.5)
     check(at_seat(C.ch, v, 3) and st.driver_key == nil and vseats_to(B) == 0 and vseats_to(C) == 0 and B.ch._parent == nil,
         "W5: Friend and Friend2 out; Friend3 stays in seat 3, nobody moved")
-    check(parked(v) and v._resp[2] == 0, "W5: parked, still 'occupied' for Friend3")
+    check(parked(v) and v._resp[2] == 2 and v._resp[4] == 0, "W5: parked with Friend3 in it: solid, the camera passes")
     seat_key(C, v)
     check(at_seat(C.ch, v, 1) and st.driver_key == C.key and v._entered_by == C.ch, "W5: Friend3's key: the wheel")
     T = T + 0.1; run_delayed()
@@ -1631,7 +1633,7 @@ do
         p0 = V.stats.promoted
         v:ExitVehicle()
         tick(0.5); tick(0.5)
-        check(at_seat(A.ch, v, 2) and v._resp[2] == 0, "W12 (" .. how .. "): 1 s after the host: Friend still in seat 2, the car 'occupied'")
+        check(at_seat(A.ch, v, 2) and v._resp[2] == 2 and v._resp[4] == 0, "W12 (" .. how .. "): 1 s after the host: Friend still in seat 2, the car solid, the camera passes")
         local pcs2 = S.remote_pcs
         if how == "dies" then
             A.ch._p["PlayerDead?"] = true
@@ -2326,6 +2328,78 @@ do
 end
 
 -- ------------------------------------------------------------ C. the client side
+print("Y. a parked car with somebody in it is solid for the others; driven: as the game has it")
+local function veh_of(ch) return ch._p.CapsuleComponent._p.veh, ch._p.Mesh._p.veh end
+do
+    local y = fresh("Vehicle_SUV_C")
+    venter(A, y)
+    venter(B, y)
+    tick()
+    check(y._resp[2] == 0 and y._resp[4] == 0, "Y1: driven: characters and the camera pass (it drives through zombies)")
+    check(select(1, veh_of(A.ch)) == 0 and select(1, veh_of(B.ch)) == 0 and select(2, veh_of(B.ch)) == 0, "Y1: both seated ignore the cars' channel")
+    check(select(1, veh_of(C.ch)) == 2 and select(2, veh_of(C.ch)) == 1, "Y1: a player on foot untouched")
+    -- the driver out, somebody stands inside the car's outline: not solid yet
+    C.ch._p.__loc = { X = y._p.__loc.X + 50, Y = 30, Z = 100 }
+    vexit(A, y, "d", 1)
+    A.ch._p.__loc = { X = y._p.__loc.X, Y = -200, Z = 100 }
+    tick()
+    check(y._resp[2] == 0, "Y2: the driver out, a player stands inside: not solid around it (it would push the car)")
+    C.ch._p.__loc = { X = y._p.__loc.X + 50, Y = 300, Z = 100 }
+    tick()
+    check(y._resp[2] == 2 and y._resp[4] == 0, "Y2: stepped out: solid, the camera still passes")
+    check(at_seat(B.ch, y, 2) and select(1, veh_of(B.ch)) == 0, "Y2: the passenger stays seated and ignores it")
+    check(select(1, veh_of(A.ch)) == 2 and select(2, veh_of(A.ch)) == 1, "Y2: the driver's own responses back")
+    C.ch._p.__loc = { X = y._p.__loc.X + 50, Y = 30, Z = 100 }
+    tick()
+    check(y._resp[2] == 2, "Y2: once solid it stays solid (no flicker for a player on its roof)")
+    -- a driver again
+    C.ch._p.__loc = { X = y._p.__loc.X + 50, Y = 300, Z = 100 }
+    venter(A, y)
+    tick()
+    check(y._resp[2] == 0, "Y3: driven again: characters pass")
+    vexit(A, y, "d", 1)
+    A.ch._p.__loc = { X = y._p.__loc.X, Y = -200, Z = 100 }
+    tick()
+    check(y._resp[2] == 2, "Y3: parked again: solid")
+    -- the last one out, still inside the outline: its responses wait
+    vexit(B, y, "p", 2)
+    B.ch._p.__loc = { X = y._p.__loc.X, Y = 60, Z = 100 }
+    tick()
+    check(y._resp[2] == 2 and y._resp[4] == 2, "Y4: empty: both back")
+    check(select(1, veh_of(B.ch)) == 0, "Y4: out but still within the outline: does not push the car")
+    B.ch._p.__loc = { X = y._p.__loc.X, Y = 250, Z = 100 }
+    tick()
+    check(select(1, veh_of(B.ch)) == 2 and select(2, veh_of(B.ch)) == 1 and next(V._t.seatk.leaving) == nil, "Y4: clear of it: its responses back")
+    -- the others leave the world while the host sits in the parked car
+    host_press(y)
+    T = T + 0.1
+    run_delayed()
+    tick()
+    check(select(1, veh_of(host_ch)) == 0 and y._resp[2] == 0, "Y5: the host at the wheel")
+    local pcs = S.remote_pcs
+    S.remote_pcs = {}
+    tick()
+    check(select(1, veh_of(host_ch)) == 2 and y._resp[2] == 0, "Y5: alone again: the game's own state (the car passes, the character as before)")
+    S.remote_pcs = pcs
+    tick()
+    check(select(1, veh_of(host_ch)) == 0, "Y5: somebody joined again: marked again")
+    host_ch._parent = nil
+    done(y)
+    -- the channel cannot be read, or is the world's: as up to 0.13.1
+    for _, ty in ipairs({ -1, 0, 1 }) do
+    v_type = ty >= 0 and ty or nil
+    y = fresh("Vehicle_SUV_C")
+    venter(A, y)
+    venter(B, y)
+    vexit(A, y, "d", 1)
+    A.ch._p.__loc = { X = y._p.__loc.X, Y = -200, Z = 100 }
+    tick()
+    check(y._resp[2] == 0 and select(1, veh_of(B.ch)) == 2, "Y6: object type " .. ty .. " (-1: not readable): not solid around a passenger that would push it")
+    v_type = 6
+    done(y)
+    end
+end
+
 print("C. client: its own seat 3, notices, re-get-in, own exit, VOCC placement")
 V.reset("test: client")
 net_mode = "client"
@@ -2584,6 +2658,38 @@ do
     vstate("", "")
     tick(1)
     check(host_ch._p.CapsuleComponent._p.cam == 2, "S15: nobody seated: the driver's camera response back")
+end
+
+print("Y. client: a parked car with somebody in it")
+do
+    me._p.__loc = { X = 5000, Y = -300, Z = 100 }
+    host_ch._p.__loc = { X = 5000, Y = 300, Z = 100 }
+    for _, c in ipairs({ C, D }) do c.ch._parent = nil; c.ch._p.__loc = { X = 5000, Y = 400, Z = 100 } end   -- (left where seat 3 was)
+    -- (field 10, driven, is "1" here: set below)
+    deliver("VSTATE", { "*", "5000", "0", "80", "Vehicle_SUV_C", "0", "500.0", "80.0", "0", "1", "1", "", B.id }, A.pc)
+    host_ch._parent = nil
+    V._t.applied()[cv._addr].drv = false
+    B.ch:K2_AttachToActor(cv, FName("None"), 1, 1, 1, false)
+    B.ch._p.__loc = seat_pos(cv, 2)
+    tick(0.5)
+    V._t.applied()[cv._addr].drv = false
+    tick(0.5)
+    check(cv._resp[2] == 2 and cv._resp[4] == 0, "Y7: nobody drives: solid on this machine too")
+    check(select(1, veh_of(B.ch)) == 0 and select(1, veh_of(me)) == 2, "Y7: the passenger ignores it, this player collides")
+    V._t.applied()[cv._addr].drv = true
+    tick(0.5)
+    check(cv._resp[2] == 0, "Y7: the host says it is driven: characters pass")
+    V._t.applied()[cv._addr].drv = false
+    tick(0.5)
+    check(cv._resp[2] == 2, "Y7: parked again")
+    V._t.applied()[cv._addr].at = -100
+    tick(0.5)
+    check(cv._resp[2] == 0, "Y7: no fresh state from the host: as the game has it")
+    B.ch._parent = nil
+    B.ch._p.__loc = { X = 5000, Y = 300, Z = 100 }
+    tick(0.5)
+    tick(0.5)
+    check(cv._resp[2] == 2 and select(1, veh_of(B.ch)) == 2, "Y7: empty: all back")
 end
 
 print("status: " .. V.status_line())

@@ -918,7 +918,9 @@ function M.slow_tick()
         end
     end
 
-    if not in_menu then
+    -- the pause menu shows the mouse cursor (HUD_Game @562): without it there is
+    -- no menu to search every widget for
+    if not in_menu and ue.prop(ue.local_pc(), "bShowMouseCursor") ~= false then
         local pm = hud_pause_menu()
         if pm and shown(pm) then patch_pause(pm) end
     end

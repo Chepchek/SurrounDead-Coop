@@ -840,7 +840,7 @@ local function coop_autosave(now, gm, pawn)
             COOP_AUTOSAVE_S // 60, math.max(0, math.floor(ws.coop_base + COOP_AUTOSAVE_S - now)))
         if not ws.coop_autosave_told then
             ws.coop_autosave_told = true
-            log.toast("Совместная игра: автосохранение мира каждые 10 минут включено (настройка игры не изменена).",
+            log.toast("Мир сохраняется каждые 10 минут",
                 "info", 8, "[SAVE] co-op autosave every 10 minutes on")
         end
     end
@@ -1410,25 +1410,27 @@ function M.prune_backups(keep)
     if keep <= 0 then return 0 end
     local list, root = list_backups()
     if not list or #list <= keep then return 0 end
-    local cmds, removed = {}, {}
-    for i = 1, #list - keep do
-        cmds[#cmds + 1] = string.format('rmdir /S /Q "%s\\%s"', root, list[i])
-        removed[#removed + 1] = list[i]
-    end
-    -- one shell for all (each os.execute starts cmd.exe); chunks stay well
-    -- under cmd's 8191-character line limit
-    local i = 1
-    while i <= #cmds do
+    -- In a process of its own, minimized, below normal priority: the game does
+    -- not wait for it (it stood still for 5.7 s on a slow disk, 2026-12-27).
+    -- The names are date-time only (BACKUP_DIR_PAT): nothing to quote after the
+    -- cd; chunks stay well under cmd's 8191-character line limit.
+    local n = #list - keep
+    local i, started = 1, true
+    while i <= n do
         local chunk = {}
-        for j = i, math.min(i + 39, #cmds) do chunk[#chunk + 1] = cmds[j] end
-        pcall(os.execute, table.concat(chunk, " & ") .. " >nul 2>&1")
+        for j = i, math.min(i + 39, n) do chunk[#chunk + 1] = "rmdir /S /Q " .. list[j] end
+        local ok, r = pcall(os.execute, string.format('cd /d "%s" && start "" /min /belownormal cmd /c "%s" >nul 2>&1',
+            root, table.concat(chunk, " & ")))
+        started = started and ok and r == true
         i = i + 40
     end
-    local left = list_backups() or {}
-    local n = #list - #left
-    M.stats.backups_pruned = M.stats.backups_pruned + math.max(n, 0)
-    log.info("[SAVE] backups: kept the newest %d of %d automatic backups, removed %d (oldest %s)", #left, #list, n,
-        tostring(removed[1]))
+    if not started then
+        log.warn("[SAVE] backups: the removal of old backups could not be started")
+        return 0
+    end
+    M.stats.backups_pruned = M.stats.backups_pruned + n
+    log.info("[SAVE] backups: keeping the newest %d of %d automatic backups, removing %d in the background (oldest %s)",
+        keep, #list, n, tostring(list[1]))
     return n
 end
 

@@ -975,6 +975,42 @@ b12._p.CurrentActor = nil
 die(hpawn)
 check(scope(b12) == rpc, "no presser known, the host dead: the client")
 live(hpawn)
+-- its notices ask GetPlayerController: always the host's screen (clients have HORDE)
+place(rpawn, 2000, 0, 0)
+H.ctx.call_fn = "GetPlayerController"
+check(scope(b12) == false, "a notice, no presser known (its CurrentActor cleared), the client nearest: the host's screen")
+b12._p.CurrentActor = rpawn
+check(scope(b12) == false, "a notice, the client pressed it: the host's screen")
+CFGO.ai_horde_continue = false
+check(scope(b12) == false, "a notice, ai_horde_continue off: the same")
+CFGO.ai_horde_continue = nil
+b12._p["HordeStarted?"] = false
+check(scope(b12) == nil, "a notice of a beacon not started: no answer")
+b12._p["HordeStarted?"] = true
+b12._p.CurrentActor = nil
+-- how far the host itself hears of it: 200 m, as the clients
+local far = H.ctx.beacon_far
+place(hpawn, 2000 + 19900, 100, 50)
+check(far(b12) == false, "the host 199 m from the beacon: its notices stay")
+place(hpawn, 2000 + 20100, 100, 50)
+check(far(b12) == true, "the host 201 m away: not for it")
+CFGO.ai_horde_beacon = false
+tick()
+check(far(b12) == false, "ai_horde_beacon off: as in the game")
+CFGO.ai_horde_beacon = nil
+tick()
+local pcs0 = HS.remote_pcs
+HS.remote_pcs = {}
+check(far(b12) == false, "no client connected: as in the game")
+HS.remote_pcs = pcs0
+die(hpawn)
+check(far(b12) == false, "the host dead (its place unknown): told")
+live(hpawn)
+place(hpawn, 1000, 0, 0)
+H.ctx.call_fn = "GetPlayerCharacter"
+check(scope(b12) == rpc, "the zombies' target: the nearest living player, as before")
+H.ctx.call_fn = nil
+place(rpawn, 6000, 0, 0)
 HS.role = "client"
 check(scope(b12) == nil, "not the host: no answer")
 HS.role = "host"

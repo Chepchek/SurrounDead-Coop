@@ -98,7 +98,7 @@ local BEACON = "/Game/Blueprints/HordeSystem/Beacon/Buildable_HordeBeacon.Builda
 local PICKUP = "/Game/Inventory/Items/Pickups/Buildable/HordeBeacon/BP_HordeBeaconPickup.BP_HordeBeaconPickup_C"
 local B = BEACON .. ":"
 local INIT_ENTRY = 1128       -- MusicLayeringComponent: Initialise's ubergraph entry
-local RANGE_CM = 20000        -- clients this close to the beacon get its notices
+local RANGE_CM = 20000        -- players (the host too) this close to the beacon get its notices
 local FIND_CM = 500           -- client: the copy of the beacon at the relayed place
 local PICKUP_CM = 500
 local DEATH_UUID = 916395564  -- Event_SpawnBeacon's Delay(0.2 s) before K2_DestroyActor (@5306 -> @1029)
@@ -177,6 +177,21 @@ local function send_near(loc, kind, ...)
     M.stats.sent = M.stats.sent + n
     return n
 end
+
+-- Host with clients: is its own character farther from `loc` than a client may
+-- be to get a horde's notices? Its place unknown (dead): no, it is told.
+local function host_far(loc)
+    if core.S.role ~= "host" or not coop_now() or not core.on("horde") then return false end
+    local p = ue.local_pawn()
+    local l = p and ue.location(p)
+    if not (l and loc) then return false end
+    local dx, dy, dz = l.X - loc.X, l.Y - loc.Y, l.Z - loc.Z
+    return dx * dx + dy * dy + dz * dz > RANGE_CM * RANGE_CM
+end
+
+-- ctx.beacon_far (host; sdc_notes): a beacon's own notice, drawn here by the
+-- game, is taken off the host's screen when the host is that far from it.
+local function beacon_far(wco) return host_far(ue.location(wco)) end
 
 local function relay_at(loc, kind, wave, ...)
     if not loc then return 0 end
@@ -439,7 +454,7 @@ local function host_beacon_dead(b)
         local n = 0
         if started then
             n = relay(b, "kept", wave)
-            log.say("horde_kept", "info", 5)
+            if not host_far(ue.location(b)) then log.say("horde_kept", "info", 5) end
         end
         log.info("ai: horde: %s: the player the game ties it to died; %d player(s) still alive: the beacon stays%s"
             .. " (%d client(s) told)", short, alive, started and string.format(", its horde goes on (wave %d)", wave)
@@ -474,8 +489,12 @@ end
 -- that player, not to (0, 0, 0). Not started (its death binding 2 s after
 -- BeginPlay, @918): nil, as before.
 local function beacon_scope(wco)
-    if core.S.role ~= "host" or not core.on("horde") or not continue_on() then return nil end
+    if core.S.role ~= "host" or not core.on("horde") then return nil end
     if ue.prop(wco, "HordeStarted?") ~= true then return nil end
+    -- its notices (CreateNotificationUI asks GetPlayerController): the host's
+    -- own copy speaks to the host; a client has its own copy and HORDE
+    if ctx.call_fn == "GetPlayerController" then return false end
+    if not continue_on() then return nil end
     local cur = ue.prop(wco, "CurrentActor")
     if ue.valid(cur) and ue.valid(ue.prop(cur, "Controller")) and not ctx.is_dead_player(cur) then return nil end
     local e = ctx.nearest_live_player(ue.location(wco))
@@ -538,22 +557,43 @@ local function beacon_at(loc)
     return nil
 end
 
+-- The look of the beacon's own notices (Buildable_HordeBeacon @268, @4383,
+-- FinalWaveDefeated? @0): CreateNotificationUI with this icon, red, 2 s.
+local SKULL = "/Game/UI/Textures/Survival-UI-Bundle/Rhombus_Solid/512x512/Skul.Skul"
+local RED = { R = 1, G = 0, B = 0, A = 1 }
+local NOTE_S = 2
+local SHOW_DELAY_MS = 150     -- out of the net hook before building a widget
+
+-- A wave notice as the game shows it on the host, in this player's language
+-- (sdc_notes.show_here); the mod's plain toast where that is not possible.
+local function game_notice(key, ...)
+    local args = table.pack(...)
+    local function plain() log.say(key, "info", 4, table.unpack(args, 1, args.n)) end
+    local notes = package.loaded["sdc_notes"]
+    if type(notes) ~= "table" or type(notes.show_here) ~= "function" then return plain() end
+    ue.delay("horde-note", SHOW_DELAY_MS, function()
+        local ok, shown = pcall(notes.show_here, log.tr(key, table.unpack(args, 1, args.n)), SKULL, RED, NOTE_S,
+            "the host's horde")
+        if not (ok and shown) then plain() end
+    end)
+end
+
 -- HORDE|kind|wave|x|y|z[|why]
 local function on_horde(f)
     if core.S.role ~= "client" then return end
     local kind, wave = f[1], tonumber(f[2]) or 0
     local loc = { X = tonumber(f[3]) or 0, Y = tonumber(f[4]) or 0, Z = tonumber(f[5]) or 0 }
     if kind == "wave" then
-        log.say("horde_wave", "info", 4, wave)
+        game_notice("horde_wave", wave)
         local b = beacon_at(loc)
         local comp = b and ue.prop(b, "MusicLayeringComponent")
         if ue.valid(comp) and ue.valid(ue.prop(comp, "CurrentTrack")) and pcall(function() comp:NextTrack() end) then
             M.stats.tracks = M.stats.tracks + 1
         end
     elseif kind == "done" then
-        log.say("horde_done", "info", 4, wave)
+        game_notice("horde_done", wave)
     elseif kind == "final" then
-        log.say("horde_final", "info", 4)
+        game_notice("horde_final")
     elseif kind == "kept" then
         log.say("horde_kept", "info", 5)
     elseif kind == "over" then
@@ -572,6 +612,7 @@ end
 function M.init(c)
     core = c
     ctx.beacon_scope = beacon_scope
+    ctx.beacon_far = beacon_far
     for _, role in ipairs({ "host", "client" }) do
         core.hook({ path = B .. "Event_StartHorde", kind = "bp", role = role, feature = "horde",
                     name = "horde.start." .. role, fn = on_start })

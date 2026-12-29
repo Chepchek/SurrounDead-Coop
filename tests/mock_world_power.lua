@@ -924,10 +924,42 @@ check(called(CO.scan._p.Scanner, "SetMaterial") ~= nil, "its light green on the 
 WORLD = CW; CO.kdoor:OnExecuteInteract(CW.pawn, OPT1)
 deliver()
 check(HO.kdoor._p.Timeline_OpenDoor._playing, "the host's keycard door opens (Timeline_OpenDoor)")
-finish(HW)
--- the client's own multicast run failed: its door is still shut; the host's state comes
-run_timers(HW); deliver(); run_timers(CW); run_timers(CW)
+-- the client's own multicast run failed: its door is still shut, the host's opening one opens it at once (0.13.2)
 local ck = CO.kdoor._p.Timeline_OpenDoor
+local function plays() local n = 0; for _, c in ipairs(ck._calls) do if c[1] == "PlayFromStart" then n = n + 1 end end return n end
+check(plays() == 0 and CO.kdoor._p["Open?"] == false, "(the client's door is shut)")
+local hk = C.net.handlers.WRDOOR
+local kp = C.world.pack(CO.kdoor._full:match("^%S+ (.+)$"))
+local function now_sent() for _, m in ipairs(HW.outbox) do if m:find("WRDOOR", 1, true) and m:find("|now", 1, true) then return true end end return false end
+finish(HW)
+run_timers(HW)
+check(now_sent(), "the host tells the clients at once that it opened")
+deliver()   -- (the client's timers do not run: nothing waits for the settled state)
+check(ck._playing and plays() == 1, "the client's door opens on that message")
+hk({ kp, "1", "now" }, CW.pc)
+check(plays() == 1, "one that opens already is left alone")
+finish(CW)
+hk({ kp, "1", "now" }, CW.pc)
+check(plays() == 1 and CO.kdoor._p["Open?"] == true, "an open one too")
+run_timers(CW); run_timers(CW)
+check(plays() == 1 and called(CO.kdoor, "MC_OpenDoor") == nil, "the settled state changes nothing more")
+CO.kdoor._p["Open?"] = false; ck._playing = true; ck._rev = true
+hk({ kp, "1", "now" }, CW.pc)
+check(plays() == 2, "one still closing here opens again")
+finish(CW)
+-- the host's door shut again (or closing) when the wait is over: nothing is sent
+WORLD = HW; run_timers(HW); HW.outbox = {}
+HPW.card_door_opening(HO.kdoor, HO.kdoor._full:match("^%S+ (.+)$")); HO.kdoor._p["Open?"] = false
+run_timers(HW); check(not now_sent(), "a door closed again meanwhile: the clients are not told to open")
+HO.kdoor._p["Open?"] = true; HO.kdoor._p.Timeline_CloseDoor = timeline(HW, "Timeline_CloseDoor", function() end)
+HO.kdoor._p.Timeline_CloseDoor._playing = true
+HPW.card_door_opening(HO.kdoor, HO.kdoor._full:match("^%S+ (.+)$")); run_timers(HW)
+check(not now_sent(), "nor by one that is closing")
+HO.kdoor._p.Timeline_CloseDoor = nil; HW.outbox = {}
+-- a host of 0.13.1, or the first message lost: the settled state alone still opens it
+CO.kdoor._p["Open?"] = false; ck._playing = false; WORLD = CW
+hk({ kp, "1" }, CW.pc); run_timers(CW); run_timers(CW)
+check(plays() == 3, "the settled state alone opens it")
 check(called(ck, "PlayFromStart") ~= nil and called(CO.kdoor, "MC_OpenDoor") == nil,
     "the client's copy opened by its timeline, not by MC_OpenDoor(None)")
 

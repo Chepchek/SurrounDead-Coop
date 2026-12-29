@@ -295,6 +295,34 @@ local n_over = #TOASTS
 horde("over", "4", "2000", "100", "50")
 check(#TOASTS == n_over + 1 and TOASTS[#TOASTS]:find("привязан маяк", 1, true) ~= nil,
     "HORDE|over from an older host (no reason): the game's end text")
+-- with sdc_notes loaded: the game's own look (its icon, red, 2 s), in this player's language, no toast
+do
+    local shown, held, n0 = {}, {}, #TOASTS
+    local answer = true
+    local real, delay0 = package.loaded["sdc_notes"], C.ue.delay
+    package.loaded["sdc_notes"] = { show_here = function(text, icon, col, delay)
+        shown[#shown + 1] = { text = text, icon = icon, col = col, delay = delay }
+        return answer
+    end }
+    C.ue.delay = function(_, ms, f) held[#held + 1] = f end
+    horde("wave", "4", "9000", "0", "0")
+    horde("done", "4", "9000", "0", "0")
+    horde("final", "10", "9000", "0", "0")
+    check(#shown == 0 and #held == 3, "wave notices: drawn after the net hook, not in it")
+    for _, f in ipairs(held) do f() end
+    check(#shown == 3 and #TOASTS == n0, "three notices, no plain toast")
+    local look = true
+    for _, s in ipairs(shown) do
+        look = look and s.icon:find("Skul.Skul", 1, true) and s.col.R == 1 and s.col.G == 0 and s.col.B == 0 and s.delay == 2
+    end
+    check(look, "each with the skull icon, red, 2 s")
+    check(shown[1].text == "Волна 4 началась." and shown[3].text == "Последняя волна отбита!", "in this player's language")
+    answer, held = false, {}
+    horde("wave", "5", "9000", "0", "0")
+    held[1]()
+    check(toasted("Волна 5 началась.") ~= nil, "the game's notice could not be drawn: the plain toast")
+    package.loaded["sdc_notes"], C.ue.delay = real, delay0
+end
 local n_toasts = #TOASTS
 horde("weird", "1", "0", "0", "0")
 check(#TOASTS == n_toasts, "an unknown kind: nothing")

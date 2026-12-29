@@ -888,6 +888,16 @@ function M.ems_delete_slot(slot)
     return false, tostring(err)
 end
 
+-- The "Load" menu lists SD_GameInstance.AllSaveSlots, read from disk once at
+-- the game's start: a slot deleted above stays in that list until the next
+-- one. RemoveSaveSlot(Slot, out Removed) is what the game's own menu runs
+-- (it only takes the name off the list).
+function M.forget_save_slot(slot)
+    local gi = M.game_instance()
+    if not M.valid(gi) then return false end
+    return (pcall(function() gi:RemoveSaveSlot(slot, {}) end))
+end
+
 -- The text of an FString that may come wrapped (out parameters, TArray
 -- elements: RemoteUnrealParam -> FString). Never the wrapper's own
 -- tostring ("RemoteUnrealParam: 0000..."): that once became the name of the

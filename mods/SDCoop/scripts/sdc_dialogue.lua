@@ -264,7 +264,7 @@ local function npc_kind(o)
     local ck = class_key(o)
     if ck then
         local k = kind_by_class[ck]
-        if k ~= nil then return k or nil end
+        if k ~= nil then return k or nil, true end   -- (2nd: the class is known for sure)
     end
     if not ue.valid(o) then return nil end
     local other = ck and other_by_class[ck]
@@ -691,12 +691,25 @@ local function credit_interact(pc, npc, why)
         ue.short(npc), why, arg, ue.short(pc), ok and tostring(r) or ("error " .. tostring(r)))
 end
 
+local no_npc, no_npc_at = {}, 0   -- [address] = true: no NPC (this second)
 local function on_gnc(_, wco_p)
     local r = role()
     if r ~= "host" and r ~= "client" then return end
     local npc = pget(wco_p)
-    local kind = npc_kind(npc)
-    if not kind then return end
+    if npc == nil then return end
+    -- the players' characters ask on every trace (~260/s on a host, ~570/s on a
+    -- client): one that is no NPC is known by its address for a second
+    local oka, na = pcall(o_addr, npc)
+    if not oka or type(na) ~= "number" then na = nil end
+    if na == 0 then return end
+    local t = os.clock()
+    if t - no_npc_at > 1 or t < no_npc_at then no_npc, no_npc_at = {}, t end
+    if na and no_npc[na] then return end
+    local kind, sure = npc_kind(npc)
+    if not kind then
+        if na and sure then no_npc[na] = true end
+        return
+    end
     if kind ~= "trader" and kind ~= "giver" then
         if M.quest_gnc then M.quest_gnc(r, kind, npc, wco_p) end
         return

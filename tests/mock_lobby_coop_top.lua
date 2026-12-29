@@ -671,6 +671,10 @@ do
     pc._m.GetHUD = function() return hud end
     FIND.PlayerController = { pc }
     LIVE.PauseScreen_C = { p }
+    pc._p.bShowMouseCursor = false
+    lobby.slow_tick()
+    check(#ours(g.list._slate) == 0, "H3: no mouse cursor = no pause menu open: nothing searched")
+    pc._p.bShowMouseCursor = true
     lobby.slow_tick()
     check(#ours(g.list._slate) == 1, "H3: the pause screen (from GetAllWidgetsOfClass) gets its Co-op button")
     check(lobby.pause_menu_shown() == true, "H3: pause_menu_shown while it is on screen")

@@ -133,10 +133,13 @@ local deleted = 0
 local lib = new_obj("EMSFunctionLibrary", "Default__EMSFunctionLibrary", {}, {})
 lib._m.DeleteAllSaveDataForSlot = function(_, wc, slot) if slot == "SDCoop_ClientTemp" then deleted = deleted + 1 end end
 rawset(by_path, "/Script/EasyMultiSave.Default__EMSFunctionLibrary", lib)
+local forgotten = {}
+gi._m.RemoveSaveSlot = function(_, slot, out) forgotten[#forgotten + 1] = slot; out.Removed = true end
 -- host: startup cleanup + host copy check
 S.role = "host"
 loops.progress()
 check(deleted == 1, "leftover slot emptied at startup")
+check(#forgotten == 1 and forgotten[1] == "SDCoop_ClientTemp", "and taken off the Load menu's list (0.13.2)")
 -- client
 local calls = {}
 local function comp(cls, props)

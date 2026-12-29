@@ -141,7 +141,8 @@ local F_SUB_ID = "UniqueID_9_C5CA265F40546A19DEB2539CEC625BC7"
 local F_MOTHER = "ContainerMotherID_38_33D59C5047C31FF0367835AAF5ABE05D"
 local F_SLOT = "SlotIndex_6_8ED1F34A4AF1D565616883B80192E3DD"
 
-local INFLIGHT_TIMEOUT = 8      -- s without the host's answer before the craft gate opens again
+local INFLIGHT_TIMEOUT = 4      -- s (many round trips even at 200 ms, and a host freeze of 1-2 s) without the host's answer before the craft gate opens again
+local CRAFT_NEXT_MS = 30         -- the next craft of "craft N" after the answer (150 before: on top of the ping, for every item)
 local SAME_CLICK = 0.5          -- s: hook calls this close together belong to one click
 local WIDGET_KEEP = 30          -- s a crafting widget is remembered (well under the 60 s GC)
 local DESYNC_EVERY = 5          -- s between client inventory checks
@@ -607,7 +608,7 @@ local function continue_queue(q, refreshed)
         log.info("consume: the remaining %d craft(s) stopped: %s", q.left, stop)
         return
     end
-    ue.delay("consume.craft_next", 150, function()
+    ue.delay("consume.craft_next", CRAFT_NEXT_MS, function()
         if gate.queue ~= q then return end
         if gate.n > 0 then return end   -- the player clicked meanwhile: after that answer
         local we = widget_of(q.key)
@@ -1269,10 +1270,20 @@ local function renew_ledger(comp)
 end
 local function on_inventory_rpc(c, ...)
     if S.role ~= "host" then return end
-    renew_ledger(c and c:get())
+    -- each inventory once per request: looting names the caller's own component
+    -- again as `To` (its walk was made twice)
+    local own = c and c:get()
+    local seen = { [addr(own) or false] = true }
+    renew_ledger(own)
     for i = 1, select("#", ...) do
         local v = util.param((select(i, ...)))
-        if type(v) == "userdata" and ue.valid(v) and ue.class_name(v):find("JigComponent", 1, true) then renew_ledger(v) end
+        if type(v) == "userdata" and ue.valid(v) and ue.class_name(v):find("JigComponent", 1, true) then
+            local a = addr(v)
+            if not a or not seen[a] then
+                if a then seen[a] = true end
+                renew_ledger(v)
+            end
+        end
     end
 end
 

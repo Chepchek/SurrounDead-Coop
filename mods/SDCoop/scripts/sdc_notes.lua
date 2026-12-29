@@ -321,7 +321,11 @@ local function asked_for(wco)
     local pc, how = nil, nil
     local rs = ctx.scope_resolver
     if rs then
+        -- (a scope may answer by the question asked: CreateNotificationUI's)
+        local was = ctx.call_fn
+        ctx.call_fn = "GetPlayerController"
         local ok, spc = pcall(rs, wco, a)
+        ctx.call_fn = was
         if ok and spc == false then return nil, "host" end
         if ok and spc ~= nil and remote_pc(spc) then pc, how = spc, "scope" end
     end
@@ -580,6 +584,18 @@ local function on_note(_, msg_p, icon_p, col_p, delay_p, force_p, wco_p)
         say("quiet|" .. n.text, "notes: '%s' (%s) raised on the host while %s: %s", line(n.text), n.cls, sc.label,
             off and "taken off the host's screen" or "not on the host's screen")
         return
+    end
+    -- a horde beacon's, the host far from it (sdc_horde's range, as for the
+    -- clients). Still pending below: a client that pressed it gets its notice
+    if ctx.beacon_far and n.cls:find("HordeBeacon", 1, true) then
+        local ok, far = pcall(ctx.beacon_far, wco)
+        if ok and far then
+            local off = n.fresh and take_off(n.text)
+            n.fresh = false
+            M.stats.quieted = M.stats.quieted + 1
+            say("far|" .. n.text, "notes: '%s' (%s): the host is far from that beacon: %s", line(n.text), n.cls,
+                off and "taken off its screen" or "not on its screen")
+        end
     end
     remember_shown(n)
     -- a world object's notice: a client's interaction / hit may claim it

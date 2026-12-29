@@ -274,14 +274,17 @@ local function engine_sound(v, run)
 end
 
 -- Mesh vs. characters, as Interact_GetInVehicle (@11074) / ExitVehicle (@304).
-local function set_collision(v, occupied)
+-- solid: occupied, but nobody at the wheel - characters collide with it as
+-- with an empty one (SEATK.crewed decides), only the camera passes.
+local function set_collision(v, occupied, solid)
     local mesh = ue.prop(v, "Mesh")
     if not ue.valid(mesh) then return end
     for _, chan in ipairs({ ECC_PAWN, ECC_CAMERA }) do
         local r = ue.try(function() return mesh:GetCollisionResponseToChannel(chan) end)
-        if occupied and r ~= ECR_IGNORE then
+        local pass = occupied and not (solid and chan == ECC_PAWN)
+        if pass and r ~= ECR_IGNORE then
             pcall(function() mesh:SetCollisionResponseToChannel(chan, ECR_IGNORE) end)
-        elseif not occupied and r == ECR_IGNORE then
+        elseif not pass and r == ECR_IGNORE then
             pcall(function() mesh:SetCollisionResponseToChannel(chan, ECR_BLOCK) end)
         end
     end

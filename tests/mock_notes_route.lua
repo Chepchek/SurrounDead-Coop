@@ -471,6 +471,38 @@ advance(5)
 rpawn._p._loc = { X = 9000, Y = 0, Z = 0 }
 game_note(HW, "Gas full", nil, WHITE, 2, false, genm)
 check(sent("NOTE") == 0, "90 m away (a left-over CurrentActor): not sent")
+-- the scope is told the question (a horde beacon keeps its notices on the host's screen by it)
+HW.outbox = {}
+advance(5)
+rpawn._p._loc = { X = 500, Y = 0, Z = 0 }
+local asked
+H.ctx.scope_resolver = function(o) if o == genm then asked = H.ctx.call_fn return false end return nil end
+game_note(HW, "Wave: 2 Begin!", nil, WHITE, 2, false, genm)
+check(asked == "GetPlayerController" and sent("NOTE") == 0 and on_screen(HW, "Wave: 2 Begin!") == 1,
+    "the scope answers 'the host' to a notice: on its screen, not sent")
+H.ctx.call_fn = nil
+-- the host far from a beacon: off its screen; other objects untouched; a client's press still gets its notice
+do
+    local bcn = new(HW, { "Buildable_HordeBeacon_C" }, "Buildable_HordeBeacon_C_2147300020", { _loc = { X = 0, Y = 0, Z = 0 } })
+    H.ctx.scope_resolver = function(o) if o == bcn then return false end return nil end
+    local is_far = false
+    H.ctx.beacon_far = function() return is_far end
+    advance(5)
+    game_note(HW, "Wave: 3 Begin!", nil, WHITE, 2, false, bcn)
+    check(on_screen(HW, "Wave: 3 Begin!") == 1, "the host near the beacon: shown")
+    is_far = true
+    advance(5)
+    game_note(HW, "Wave: 4 Begin!", nil, WHITE, 2, false, bcn)
+    check(on_screen(HW, "Wave: 4 Begin!") == 0 and sent("NOTE") == 0, "the host far from it: off its screen, sent to nobody")
+    game_note(HW, "Some other note", nil, WHITE, 2, false, genm)
+    check(on_screen(HW, "Some other note") == 1, "another object's notice: untouched")
+    advance(5)
+    game_note(HW, "Horde already started", nil, WHITE, 2, false, bcn)
+    fire(HW, FWD_FN, param(rjig), param(bcn), param(FName("x")), param({}))
+    check(on_screen(HW, "Horde already started") == 0 and sent("NOTE") == 1, "a client pressed it: that client gets the notice")
+    HW.outbox = {}
+    H.ctx.beacon_far = nil
+end
 H.ctx.scope_resolver = nil
 rpawn._p._loc = nil
 

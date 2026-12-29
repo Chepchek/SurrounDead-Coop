@@ -428,9 +428,9 @@ M.call_fn = nil
 M.spawn_scope = nil
 
 -- Idle checks (hot-path shortcut). A resolver (or M.stand_in) may register
--- fn(address) -> true when, right now and for that object, it would answer
+-- fn(address, object) -> true when, right now and for that object, it would answer
 -- nil WITHOUT any side effect; a chained resolver's check includes the one
--- behind it (M.resolver_idle(prev, a)). A resolver without a check counts as
+-- behind it (M.resolver_idle(prev, a, object)). A resolver without a check counts as
 -- busy, so the shortcut only works once every resolver in the chain has one.
 -- When the whole chain, stand_in and the per-second cache all say "nothing
 -- to do", the hook returns before even reading PlayerIndex (one engine call
@@ -440,14 +440,14 @@ function M.set_idle_check(fn, check)
     if type(fn) == "function" then idle_of[fn] = check end
 end
 -- true when `fn` (a resolver or stand_in; nil = none) would do nothing for `a`
-function M.resolver_idle(fn, a)
+function M.resolver_idle(fn, a, wco)
     if fn == nil then return true end
     local check = idle_of[fn]
     if not check then return false end
-    return check(a) == true
+    return check(a, wco) == true
 end
-local function chain_idle(a)
-    return M.resolver_idle(M.scope_resolver, a) and M.resolver_idle(M.stand_in, a)
+local function chain_idle(a, wco)
+    return M.resolver_idle(M.scope_resolver, a, wco) and M.resolver_idle(M.stand_in, a)
 end
 
 -- Why the fast exit did not fire ([PERF] "slow path:"). An idle check that
@@ -710,7 +710,7 @@ local function make_hook(path)
                     else
                         local c = cache[a]
                         if c == false then
-                            local oki, idle = pcall(chain_idle, a)
+                            local oki, idle = pcall(chain_idle, a, wco)
                             if oki and idle then
                                 PS.idle = PS.idle + 1
                                 return
@@ -889,7 +889,7 @@ function M.perf_text(dt)
         end
         table.sort(rows, function(x, y) return x.n > y.n end)
         local parts = {}
-        for i = 1, math.min(#rows, 6) do parts[i] = string.format("%s %.1f/s", rows[i].k, rows[i].n / dt) end
+        for i = 1, math.min(#rows, 10) do parts[i] = string.format("%s %.1f/s", rows[i].k, rows[i].n / dt) end
         if #parts > 0 then why = "; slow path because: " .. table.concat(parts, ", ") end
     end
     local client = ""

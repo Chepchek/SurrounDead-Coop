@@ -543,6 +543,128 @@ function SEATK.cam(ch, r, want)
     end
 end
 
+-- A seated character's capsule and mesh ignore the vehicles' own channel (the
+-- mesh's object type), so that a car nobody drives can be solid for everyone
+-- else (SEATK.crewed) without its passengers pushing it. The game instead
+-- makes the whole car ignore every character: alone in the world nobody is
+-- left to notice, in co-op the others walked through a parked car with
+-- somebody in it. r.ride = { chan, was = { component name -> response } }.
+SEATK.ECC_VEHICLE = 6
+SEATK.leaving = {}   -- [character address] = { name, ride }: out, still inside a car's outline
+function SEATK.ride(ch, r, v)
+    if r.ride ~= nil then return end
+    local left = SEATK.leaving[addr(ch) or -1]
+    if left and left.name == ue.short(ch) then
+        r.ride, SEATK.leaving[addr(ch)] = left.ride, nil
+        return
+    end
+    local vm = ue.prop(v, "Mesh")
+    local chan = ue.valid(vm) and ue.try(function() return vm:GetCollisionObjectType() end)
+    -- (only the engine's Vehicle channel: ignoring the world's own would drop
+    -- the character through the ground; anything else: left as the game has it)
+    if chan ~= SEATK.ECC_VEHICLE then return end
+    local ride = { chan = chan, was = {} }
+    for _, part in ipairs(SEATK.CAM_PARTS) do
+        local c = ue.prop(ch, part)
+        local cr = ue.valid(c) and ue.try(function() return c:GetCollisionResponseToChannel(chan) end)
+        if type(cr) ~= "number" then return end
+        if cr ~= C.ECR_IGNORE then ride.was[part] = cr end
+    end
+    for part in pairs(ride.was) do
+        pcall(function() ue.prop(ch, part):SetCollisionResponseToChannel(chan, C.ECR_IGNORE) end)
+    end
+    r.ride = ride
+end
+
+function SEATK.ride_back(ch, ride)
+    for part, cr in pairs(ride.was) do
+        local c = ue.prop(ch, part)
+        if ue.valid(c) then pcall(function() c:SetCollisionResponseToChannel(ride.chan, cr) end) end
+    end
+end
+
+-- Is this character within the vehicle's outline (cm, from its origin)? A
+-- collision that comes back around somebody pushes the car away.
+SEATK.OUTLINE = { X = 260, Y = 110, down = 100, up = 200 }
+function SEATK.within(ch, v)
+    local l, o = ue.location(ch), ue.location(v)
+    local f = ue.try(function() return v:GetActorForwardVector() end)
+    local s = ue.try(function() return v:GetActorRightVector() end)
+    if not (l and o and f and s) then return false end
+    local x, y, z = l.X - o.X, l.Y - o.Y, l.Z - o.Z
+    local b = SEATK.OUTLINE
+    return z > -b.down and z < b.up and math.abs(x * f.X + y * f.Y + z * f.Z) < b.X
+        and math.abs(x * s.X + y * s.Y + z * s.Z) < b.Y
+end
+
+-- Those who got out: their responses back once they stand clear of every car.
+function SEATK.leave_tick(list)
+    if not next(SEATK.leaving) then return end
+    local here = {}
+    for _, ch in ipairs(list) do
+        local ca = addr(ch)
+        local w = ca and SEATK.leaving[ca]
+        if w and w.name == ue.short(ch) then
+            here[ca] = true
+            local inside = false
+            for _, v in ipairs(cur.list) do
+                if ue.valid(v) and SEATK.within(ch, v) then inside = true break end
+            end
+            if not inside then
+                SEATK.ride_back(ch, w.ride)
+                SEATK.leaving[ca] = nil
+            end
+        end
+    end
+    for ca in pairs(SEATK.leaving) do
+        if not here[ca] then SEATK.leaving[ca] = nil end
+    end
+end
+
+-- The host is alone again: seat_tick no longer runs, so nothing would give
+-- the responses back.
+function SEATK.ride_end()
+    if not next(SEATK.leaving) and not next(seated) then return end
+    for _, ch in ipairs(C.chars()) do
+        local ca = addr(ch)
+        local r = ca and seated[ca]
+        if r and r.ride and r.name == ue.short(ch) then
+            -- (its own car first; one that somebody just left stays solid)
+            local v = locally_controlled(ch) and parent_vehicle(ch) == r.vaddr and cur.by[r.vaddr]
+            if v and ue.valid(v) then C.set_collision(v, true) end
+            SEATK.ride_back(ch, r.ride)
+            r.ride = nil
+        end
+        local w = ca and SEATK.leaving[ca]
+        if w and w.name == ue.short(ch) then SEATK.ride_back(ch, w.ride) end
+    end
+    SEATK.leaving = {}
+end
+
+-- A vehicle with somebody in it (crew: those attached), each tick. Driven: as
+-- the game has it, no character collides with it (it drives through zombies).
+-- Nobody at the wheel: solid as an empty one, once each of its crew ignores
+-- it and no other player stands inside its outline.
+function SEATK.crewed(v, a, crew, driven, list)
+    local solid = not driven
+    if solid then
+        for _, ch in ipairs(crew) do
+            local r = seated[addr(ch) or -1]
+            if not (r and r.ride and r.vaddr == a and r.name == ue.short(ch)) then solid = false break end
+        end
+    end
+    if solid then
+        local mesh = ue.prop(v, "Mesh")
+        local now = ue.valid(mesh) and ue.try(function() return mesh:GetCollisionResponseToChannel(C.ECC_PAWN) end)
+        if now == C.ECR_IGNORE then
+            for _, ch in ipairs(list) do
+                if not parent_vehicle(ch) and SEATK.within(ch, v) then solid = false break end
+            end
+        end
+    end
+    C.set_collision(v, true, solid)
+end
+
 -- pose: "car" | "floor" (the seat's, sdc_vehseats); crowd: three or more sit
 -- in this vehicle on this machine (SEATK.cam; nil: left as it is - the
 -- seat changes between ticks, seat_tick decides).
@@ -553,12 +675,15 @@ local function seat_mark(ch, v, va, label, is_local, pose, crowd)
     local r = seated[ca]
     local fresh = false
     if not r or r.name ~= name or r.vaddr ~= va then
-        r = { name = name, vaddr = va, vname = ue.short(v), since = os.clock(), sit_n = 0 }
+        -- (from one car straight into another: the responses it had on foot)
+        local ride = r and r.name == name and r.ride or nil
+        r = { name = name, vaddr = va, vname = ue.short(v), since = os.clock(), sit_n = 0, ride = ride }
         seated[ca] = r
         fresh = true
     end
     local host = S and S.role == "host"
     if not r.unwelded and (host or is_local) then r.unwelded = unweld(ch, v) end
+    SEATK.ride(ch, r, v)
     local mesh = ue.prop(ch, "Mesh")
     if ue.valid(mesh) then
         if not is_local then
@@ -604,6 +729,8 @@ local function seat_clear(ca, r, ch, label)
     seated[ca] = nil
     if not ch then return end
     SEATK.cam(ch, r, false)
+    -- (given back by SEATK.leave_tick, clear of the car)
+    if r.ride then SEATK.leaving[ca] = { name = r.name, ride = r.ride } end
     local mesh = ue.prop(ch, "Mesh")
     if ue.valid(mesh) then
         if r.vis ~= nil then pcall(function() mesh:SetCollisionResponseToChannel(SEATK.vis, r.vis) end) end
@@ -671,6 +798,7 @@ local function seat_tick(list)
     for ca in pairs(att) do
         if not seen[ca] then att[ca] = nil end
     end
+    SEATK.leave_tick(list)
 end
 
 -- The game's own replicated stop (BPI_Player.StopMontage -> Svr_StopMontage
@@ -801,7 +929,7 @@ end
 -- vehicle itself or an object whose outer it is): an address whose outer
 -- is already known (outer_cache, filled by resolve on its first slow call)
 -- and is no watched vehicle is idle too.
-local function resolver_idle(a)
+local function resolver_idle(a, wco)
     if watch_n ~= 0 and S and S.role == "host" then
         local st = vs[a]
         if st and st.watch then
@@ -821,7 +949,7 @@ local function resolver_idle(a)
             end
         end
     end
-    return ctx.resolver_idle ~= nil and ctx.resolver_idle(prev_resolver, a)
+    return ctx.resolver_idle ~= nil and ctx.resolver_idle(prev_resolver, a, wco)
 end
 
 local function ensure_resolver()
@@ -2662,6 +2790,14 @@ local function to_host(kind, v, ...)
     local x, y, z, cls = local_pos(v)
     if not x then return false end
     return net.send_to_host(kind, x, y, z, cls, ...)
+end
+
+-- Client: does somebody drive this vehicle? Not known (no fresh state): yes.
+function SEATK.driven_here(v, a, t)
+    if local_seat and local_seat.vaddr == a and local_seat.seat ~= "passenger" then return true end
+    local ap = applied[a]
+    if not ap or ap.name ~= ue.short(v) or t - (ap.at or -100) >= 3 * C.STATE_EVERY_S then return true end
+    return ap.drv ~= false
 end
 
 local function in_local_seat(v, kinds)
@@ -4621,6 +4757,7 @@ local function host_tick()
             for k in pairs(seats) do keys[#keys + 1] = k end
             for _, k in ipairs(keys) do host_unseat(k, "player gone") end
         end
+        SEATK.ride_end()
         return
     end
     C.discover_slow()
@@ -4690,7 +4827,7 @@ local function host_tick()
             if st.host_seat and not host_attached(a) and t > (st.host_till or 0) then
                 SEATK.host_gone(v, st)
             end
-            if occ[a] then C.set_collision(v, true) end
+            if occ[a] then SEATK.crewed(v, a, occ[a], has_driver(a, st), list) end
             if st.driver_key then
                 local pc = remote_pc_of(st.driver_key)
                 local o = ue.try(function() return v:GetOwner() end)
@@ -4894,7 +5031,7 @@ local function client_tick()
             local mine = local_seat and local_seat.vaddr == a
             set_requires(v, not (mine and DRIVING[local_seat.seat]))
             if on("vehicle_state") then
-                C.set_collision(v, occ[a] ~= nil)
+                if occ[a] then SEATK.crewed(v, a, occ[a], SEATK.driven_here(v, a, t), list) else C.set_collision(v, false) end
                 local ap = applied[a]
                 if ap and ap.name ~= ue.short(v) then ap = nil; applied[a] = nil end
                 local ob = obs[a] or {}
@@ -4942,7 +5079,7 @@ function M.reset(why)
     last_spawner_scan, last_cap = -100, -100
     buy.seen, buy.blocked = {}, nil
     fx.holds, fx.stuck_since, fx.asked, fx.box_log, fx.tow_sent = {}, nil, {}, {}, nil
-    SEATK.refused = nil
+    SEATK.refused, SEATK.leaving = nil, {}
     hud.logged, hud.until_at = {}, -100
     vsync.out, vsync.rkey, vsync.idle_turn, vsync.occ_out = {}, "", 0, {}
     ik.key_at, ik.toggle_at, ik.opened_at, ik.close, ik.tab = nil, nil, nil, nil, nil

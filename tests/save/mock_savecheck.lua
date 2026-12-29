@@ -575,13 +575,19 @@ S.role = "host"; WORLD.role = "host"
 clear_log()
 local ok = sc.after_backup(BACK .. "\\2026-11-13_10-00-00", 1)
 check(ok == false or ok == true, "after_backup returns")
-local p2 = io.popen('dir /B /AD "' .. BACK .. '"')
-local names = {}
-for l in p2:lines() do names[#names + 1] = l end
-p2:close()
-table.sort(names)
-local auto = 0
-for _, n in ipairs(names) do if n:match("^%d%d%d%d%-%d%d%-%d%d_%d%d%-%d%d%-%d%d$") then auto = auto + 1 end end
+-- (the old ones are removed by a process of its own: looked at until it is done)
+local names, auto
+for _ = 1, 50 do
+    names, auto = {}, 0
+    local p2 = io.popen('dir /B /AD "' .. BACK .. '"')
+    for l in p2:lines() do names[#names + 1] = l end
+    p2:close()
+    table.sort(names)
+    for _, n in ipairs(names) do if n:match("^%d%d%d%d%-%d%d%-%d%d_%d%d%-%d%d%-%d%d$") then auto = auto + 1 end end
+    if auto <= 10 then break end
+    os.execute("ping -n 1 -w 100 127.0.0.1 >nul")
+end
+check(logged("in the background"), "the old backups are removed in the background")
 print("    backups left: " .. table.concat(names, ", "))
 check(auto == 10, "10 automatic backups kept")
 check(names[1] == "2026-11-04_10-00-00", "the oldest three removed")

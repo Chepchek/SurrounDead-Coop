@@ -1441,6 +1441,7 @@ local function client_save_redirect(on)
         if not okd then log.warn("saves: deleting %s: %s", CLIENT_TEMP_SLOT, tostring(derr)) end
         local prog = package.loaded["sdc_progress"]
         if type(prog) == "table" and prog.wipe_slot_files then pcall(prog.wipe_slot_files, CLIENT_TEMP_SLOT) end
+        if ue.forget_save_slot then ue.forget_save_slot(CLIENT_TEMP_SLOT) end   -- not in the "Load" menu
         local ok, err = pcall(function() lib:SetCurrentSaveGameName(wc, CLIENT_TEMP_SLOT) end)
         log.info("saves: client saves go to %s while connected (was %s, old temp deleted ok=%s, ok=%s%s)", CLIENT_TEMP_SLOT,
             tostring(client_prev_slot), tostring(okd), tostring(ok), ok and "" or (" " .. tostring(err)))
@@ -1454,6 +1455,7 @@ local function client_save_redirect(on)
         if not okd then log.warn("saves: deleting %s: %s", CLIENT_TEMP_SLOT, tostring(derr)) end
         local prog = package.loaded["sdc_progress"]
         if type(prog) == "table" and prog.wipe_slot_files then pcall(prog.wipe_slot_files, CLIENT_TEMP_SLOT) end
+        if ue.forget_save_slot then ue.forget_save_slot(CLIENT_TEMP_SLOT) end   -- not in the "Load" menu
         log.info("saves: client save slot back to %s (temp slot deleted ok=%s)", tostring(client_prev_slot), tostring(okd))
         client_prev_slot = nil
     end

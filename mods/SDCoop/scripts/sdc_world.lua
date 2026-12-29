@@ -326,7 +326,7 @@ local MV = {
 }
 -- Power / laboratory / bunker puzzle and other one-machine world switches
 -- (one table, same reason): shared state, the host's (see the PW section).
-local PW = {
+local PW = { busy_class = {}, busy_why = {},
     K = {},                -- [kind] = spec { order, classes, state, set, step }
     kinds = {},            -- kinds in apply order
     cls_kind = {},         -- [class short name] = kind
@@ -406,6 +406,7 @@ local HARV_WAIT_MS = 300       -- host: a client's harvest request waits for the
 local TRASH_WAIT_MS = 700
 local RDOOR_SETTLE_MS = 4000   -- host: a door's timeline has finished by then
 local RDOOR_CHECK_MS = 1500    -- client: compare after this
+local RDOOR_NOW_MS = 500       -- host: a card door still opening / open after this: the clients open theirs
 local FOL_RADIUS = 60          -- cm: a foliage instance at the reported place
 local FOL_MATCH = 35
 local PENDING_FOR_S = 90       -- client: objects not found yet are retried this long
@@ -742,8 +743,11 @@ do
             if k == nil then
                 k = kind_of_class(c)
                 kind_by_class[c] = k
+                -- [PERF] "slow path because": which class asks (M.resolver_idle)
+                if k then PW.busy_class[c] = "world:" .. c end
             end
             cls_cache[a] = k
+            PW.busy_why[a] = PW.busy_class[c]
         end
         return k, a
     end
@@ -940,12 +944,21 @@ M.resolver = resolver
 -- sdc_ctx's idle check (ctx.set_idle_check): true exactly when resolver()
 -- would answer nil for this address now without any side effect (the fast
 -- branch above, and the chain behind it idle too).
-M.resolver_idle = function(a)
+M.resolver_idle = function(a, wco)
     if in_resolver then return true end
     if S == nil or S.role ~= "host" or cls_cache[a] == false then
-        return ctx.resolver_idle ~= nil and ctx.resolver_idle(prev_resolver, a)
+        return ctx.resolver_idle ~= nil and ctx.resolver_idle(prev_resolver, a, wco)
     end
-    ctx.note_busy(cls_cache[a] == nil and "world:class of the object not read yet" or "world:a world object (container, door, ...)")
+    -- a container / buildable nobody uses (no CurrentActor): own_resolve would
+    -- answer nil. By far the most calls of a host's evening (668/s on average,
+    -- 2026-12-27, more with every crate and wall built): one read, not the chain
+    local k = cls_cache[a]
+    if (k == "container" or k == "build") and wco ~= nil and math.type(a) == "integer" and a ~= 0
+        and not ue.valid(ue.prop_live(wco, "CurrentActor")) then
+        return ctx.resolver_idle ~= nil and ctx.resolver_idle(prev_resolver, a, wco)
+    end
+    ctx.note_busy(cls_cache[a] == nil and "world:class of the object not read yet" or PW.busy_why[a]
+        or "world:a world object (container, door, ...)")
     return false
 end
 
@@ -1845,6 +1858,21 @@ local function rdoor_var(d)
     return nil
 end
 
+-- Host: a keycard / hangar door was used. Another player's copy of the door
+-- fails its card check (the opener's items never replicate) and stayed shut
+-- until the settled state came, ~7 s: tell the clients sooner. Looked at after
+-- RDOOR_NOW_MS, not at the press: a second press closes it again (keycard
+-- door: Timeline_CloseDoor @1706, hangar door: Reverse @1483), and the
+-- multicast has run on the clients by then.
+function PW.card_door_opening(d, p)
+    if not PW.is_card_door(d) then return end
+    ue.delay("world-rdoor-now", RDOOR_NOW_MS, function()
+        local dd = find(p)
+        if dd and ue.prop(dd, "Open?") == true and PW.tl_play(dd, "Timeline_CloseDoor") == nil
+            and PW.tl_play(dd, "Timeline_OpenDoor") ~= "r" then Q.all_now("WRDOOR", pack(p), "1", "now") end
+    end)
+end
+
 -- Host: MC_OpenDoor (post) -> the settled state a moment later.
 local function on_rdoor(c, actor_p)
     if not is_host() or not on("world_doors") then return end
@@ -1853,6 +1881,7 @@ local function on_rdoor(c, actor_p)
     local p = path_of(d)
     if not p then return end
     LK.on_kdoor_mc(d, actor_p)
+    PW.card_door_opening(d, p)
     ue.delay("world-rdoor", RDOOR_SETTLE_MS, function()
         local dd = find(p)
         local var = dd and rdoor_var(dd)
@@ -1893,10 +1922,27 @@ local function rdoor_check(p, want, second)
     end
 end
 
+-- WRDOOR|door|1|now: the host's card door opened. Only one that is shut and
+-- not opening here is opened (one still closing: opened again); rdoor_toggled stays as it is, so that the
+-- settled state can still correct it.
+function PW.card_door_now(p)
+    local d = find(p)
+    if not d or not PW.is_card_door(d) or ue.prop(d, "Open?") ~= false
+        or PW.tl_play(d, "Timeline_OpenDoor") == "f" then return end
+    if PW.tl(d, "Timeline_OpenDoor", "PlayFromStart") then
+        M.stats.rdoors_fixed = M.stats.rdoors_fixed + 1
+        log.info("world: door %s opens with the host's", ue.short(d))
+    end
+end
+
 -- WRDOOR|door|1/0 (the settled state of one door) or WRDOOR|door!1;door!0;...
 -- (the join snapshot): compared here a moment later (one delay per message).
 local function rdoor_msg(f)
     if S.role ~= "client" or not on("world_doors") then return end
+    if f[3] == "now" then
+        PW.card_door_now(unpack_path(f[1]))
+        return
+    end
     local list = {}
     if f[2] == nil then
         for _, e in ipairs(split(f[1], ";")) do
@@ -2797,6 +2843,7 @@ function PW.try_msg(f, pc)
             if ue.prop(o, "Open?") ~= true and PW.tl_play(o, "Timeline_OpenDoor") == nil then
                 -- Event_OpenDoor after its card check (keycard door @70, hangar door @2074 -> @1436)
                 PW.tl(o, "Timeline_OpenDoor", "PlayFromStart")
+                PW.card_door_opening(o, p)
                 ue.delay("world-rdoor", RDOOR_SETTLE_MS, function()
                     local d = find(p)
                     if d then to_clients("WRDOOR", pack(p), ue.prop(d, "Open?") == true and "1" or "0") end
@@ -7720,7 +7767,7 @@ local function tick()
     end
     if now - last_slow < 2 then return end
     last_slow = now
-    if now - cls_cache_at > 2 then cls_cache, weapon_pc, cls_cache_at = {}, {}, now end
+    if now - cls_cache_at > 2 then cls_cache, weapon_pc, cls_cache_at, PW.busy_why = {}, {}, now, {} end
     if on("world_prefabs") and now - PF.pass_at >= (role == "host" and 10 or 5) then
         PF.pass_at = now
         if role == "host" then PF.host_prefab_pass() else PF.client_only_pass() end
@@ -7766,7 +7813,7 @@ function M.reset(why)
     -- a new world: the classes and their functions are loaded again, so the hooks left alone
     -- in the last world get their tries back
     HOOKS.tries, HOOKS.dead = {}, {}
-    cls_cache, cls_cache_at, weapon_pc, swing = {}, 0, {}, nil
+    cls_cache, cls_cache_at, weapon_pc, swing, PW.busy_why = {}, 0, {}, nil, {}
     hitters, grant_until = {}, {}
     fol_removed, fol_seen = {}, {}
     pending_harv, pending_dmg = nil, {}

@@ -514,6 +514,20 @@ do
   check(W.CM.stats.walks_full == w1 + 1, "an unreadable value is a change signal (a walk)")
 end
 
+-- ------------------------------------------------------------ a move into the own inventory: one walk
+do
+  local W = session(true, function(W) W.tick("start") end)
+  local function cost(...)
+    local o0 = ops
+    fire("SERVER_RequestMoveItemToAnotherComp", W.big.jig, ...)
+    return ops - o0
+  end
+  local own = io.tmpfile()
+  proxies[own] = W.big.jig
+  local one, two = cost(), cost(own)
+  check(one > 100 and two < one * 1.2, string.format("the own component named again as To is not walked again (%d and %d reads)", one, two))
+end
+
 -- ------------------------------------------------------------ every signal, for the right player only
 print("every change signal marks the right player's inventory:")
 -- (the functions that run on the host: the plugin's multicasts, its server-side add / remove / pay / write

@@ -147,6 +147,7 @@ end
 local function clear_temp_slot(why)
     local ok, err = ue.ems_delete_slot(TEMP_SLOT)
     local okf, files = pcall(M.wipe_slot_files, TEMP_SLOT)
+    if ue.forget_save_slot then ue.forget_save_slot(TEMP_SLOT) end   -- nor in the "Load" menu's list
     M.stats.slot_cleared = M.stats.slot_cleared + 1
     log.info("progress: save slot %s emptied (%s, ok=%s%s, files removed=%s)", TEMP_SLOT, why, tostring(ok),
         ok and "" or (" " .. tostring(err)), okf and tostring(files) or ("error " .. tostring(files)))

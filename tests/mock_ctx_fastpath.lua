@@ -368,13 +368,18 @@ do
     idx, _, ip = call("GetPlayerController", hud)
     check(ip.n == 1 and idx == 1, "the resolver gets busy the same second: index read, call redirected")
     busy = false
-    -- a container is a world kind: never idle (CurrentActor can change any time)
+    -- a container is a world kind: idle only while nobody uses it (CurrentActor is read on every call)
     call("GetPlayerCharacter", box)
     idx, _, ip = call("GetPlayerCharacter", box)
-    check(ip.n == 1 and idx == 0, "container: the full path every call")
+    check(ip.n == 0 and idx == 0, "container nobody uses: the shortcut")
     box._p.CurrentActor = rpawn
     check(call("GetPlayerCharacter", box) == 1, "container searched by the remote player -> 1 at once")
+    box._p.CurrentActor = host_pawn
+    idx, _, ip = call("GetPlayerCharacter", box)
+    check(ip.n == 1 and idx == 0, "container searched by the host: the full path, player 0 stays")
     box._p.CurrentActor = NULL
+    idx, _, ip = call("GetPlayerCharacter", box)
+    check(ip.n == 0 and idx == 0, "left again: the shortcut")
     -- a stand-in without an idle check switches the shortcut off; with one, on
     local function stand_in() return nil end
     ctx.stand_in = stand_in
