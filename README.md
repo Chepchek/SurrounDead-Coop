@@ -32,6 +32,8 @@
   <a href="docs/ARCHITECTURE.md">How the code works</a>
 </p>
 
+https://github.com/user-attachments/assets/b8c53c6b-5022-4792-b3e1-f3bd55450991
+
 ---
 
 An unofficial **co-op multiplayer mod for [SurrounDead](https://store.steampowered.com/app/1645820/SurrounDead/)**, built on [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS): play SurrounDead with friends over the network. One player is the host — their world, their save. The others join them and play in **the very same world**.
@@ -64,7 +66,7 @@ SurrounDead has no official multiplayer (co-op is only in the developer's plans)
 |---|---|---|---|
 | Approach | One shared host world on the engine's own netcode (listen server); the mod syncs what the game does not send over the network | Every player runs their own single-player game; the mod mirrors state between them | A UE4SS installer and a small script that fixes the client spawn; the rest is the game's built-in network mode |
 | Joining | Through Steam ("Join Game", no network setup) or by IP: Radmin VPN, ZeroTier, port forwarding | Through Steam, no network setup | By IP |
-| Players | Tested by three | Up to four | — |
+| Players | Tested by four | Up to four | — |
 | Client's character | Lives in the host's world, the host saves it | Their own character from their own world | — |
 
 In short: in SurrounSync everyone plays their own single-player game and the mod carries state between them. SDCoop takes a different approach: it is literally one world. Zombies, vehicles, crates and buildings are the same objects for everyone; one car for two, with a driver and a passenger, shared loot. The price: the single-player game had to be taken apart piece by piece to find which of its functions silently do nothing over the network.
@@ -138,7 +140,7 @@ In short: in SurrounSync everyone plays their own single-player game and the mod
 - **Rear seats in vans, trucks and pickups are not tuned yet**, so they are off (host setting `vehicle_seats_untuned`); with them on, a passenger may float or sink into the side.
 - **Knockdown is new** and off by default; it uses the game's own poses.
 - **Load**: UE4SS intercepts the game's calls, which is noticeable on weak PCs. Only a custom UE4SS build can fix that (see plans).
-- **Tested by three players.** More players should work in theory, but has not been tested.
+- **Tested by up to four players**, and four only for one evening so far. More players should work in theory, but has not been tested.
 - **Fresh fixes** are often verified only by tests without the game — check the logs and report if something is off.
 - **Game version**: tested on SurrounDead v0.8.0 (UE 5.6.1). A game update may break something.
 
@@ -148,7 +150,7 @@ No dates and no guarantees — as time and motivation allow:
 - a custom UE4SS build with fast hook lookup — less load;
 - getting back into the game after a short connection drop without losing your place;
 - tuned rear seats in vans and trucks;
-- testing with three or four players.
+- more testing with four and more players.
 
 ## Installation
 
