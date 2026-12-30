@@ -240,6 +240,7 @@ M.PAIRED = PAIRED
 local FAST = {}
 for _, k in ipairs({
     "JMC", "JADD",                       -- sdc_containers: an open container's ops / a missing item
+    "BOWN",                              -- sdc_builduse: a look at a generator, before the press
     "WBDOOR",                            -- sdc_bdoors: a door's change ("c") and its list ("s", join / periodic delta): one lane, in order, never merged
     "NOTE", "RLNOTE",                    -- notes for a player's action, the reload-cap answer
     "IFAIL", "IHID",                     -- sdc_place: an item that could not be given / was hidden

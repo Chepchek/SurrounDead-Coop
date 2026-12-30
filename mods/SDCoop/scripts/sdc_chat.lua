@@ -131,6 +131,7 @@
 --   PlayerId (a small session number, not a SteamID).
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
@@ -1786,7 +1787,7 @@ local function client_tick(now)
 end
 
 local function key_setting()
-    local name = tostring(cfg.get("chat_key") or "Enter"):gsub("%s+", "")
+    local name = util.key_name(cfg.get("chat_key") or "Enter")
     if name == "" then name = "Enter" end
     if name ~= st.key_name then
         st.key_name = name

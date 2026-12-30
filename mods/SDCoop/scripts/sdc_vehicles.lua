@@ -4347,7 +4347,7 @@ SEATK.GAME_KEYS = " # A B Backslash C D Down E Eight Equals Escape F F5 Five Fou
 SEATK.MOD_KEYS = { { "chat_key", "Enter" }, { "menu_key", "F7" }, { "players_hud_key", "F8" } }
 function SEATK.clash(name)
     for _, k in ipairs(SEATK.MOD_KEYS) do
-        local other = (tostring(cfg.get(k[1]) or ""):gsub("%s+", ""))
+        local other = util.key_name(cfg.get(k[1]))
         if other == "" then other = k[2] end
         if other:lower() == name:lower() then return k[1] end
     end
@@ -4357,7 +4357,7 @@ end
 -- The seat key: its FKey and name, or nil (config empty / "None": no key;
 -- one of the mod's own keys: off, a warning in the log).
 function SEATK.key()
-    local name = (tostring(cfg.get("vehicle_seat_key") or ""):gsub("%s+", ""))
+    local name = util.key_name(cfg.get("vehicle_seat_key"))
     local clash = name ~= "" and SEATK.clash(name)
     if clash and SEATK.clash_seen ~= name .. "|" .. clash then
         SEATK.clash_seen = name .. "|" .. clash

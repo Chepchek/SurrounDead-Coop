@@ -353,6 +353,58 @@ fire("host", F_BEGIN, param(odd), param(host_pawn), param({}))
 check(odd.CurrentActor == nil and logged("set to None directly") ~= nil, "fallback: CurrentActor set to None")
 run_delayed()
 
+-- ------------------------------------------------------------ 4b. a client's gas can in a generator
+do
+    local F_SRV = GENERATOR .. ":OnServerExecuteInteract"
+    check(hooks.host[F_SRV] and hooks.client[F_BEGIN_G], "generator hooks: refuel on the host, look on the client")
+    local at, cans, told = { X = 3000, Y = 0, Z = 0 }, { host = 0, r = 1, r2 = 0 }, nil
+    local function jig(k) return new_obj("BP_JigComponent_C", "Jig_" .. k, {}, {
+        ServerFindThenConsumeByItemID = function(_, _, n, out) out.Result = cans[k] >= n; if out.Result then cans[k] = cans[k] - n end end }, nil, false) end
+    host_pawn._p.BP_JigMultiplayer, rpawn_h._p.BP_JigMultiplayer, rpawn2._p.BP_JigMultiplayer = jig("host"), jig("r"), jig("r2")
+    local bases = { Buildable_GeneratorMaster_C = true }
+    local g = buildable("host", "Buildable_IndustrialGenerator_C", "Gen_h", at, nil, { CurrentFuel = 0, MaxFuel = 100 }, bases)
+    g._m.GetOwner = function(self) return self._p.own end
+    g._m.SetOwner = function(self, o) self._p.own = o end
+    g._m.Svr_UpdateFuel = function(_, f) told = f end
+    local cg = buildable("client", "Buildable_IndustrialGenerator_C", "Gen_c", at, nil, {}, bases)
+    local find, gcls = StaticFindObject, new_obj("BlueprintGeneratedClass", "Buildable_GeneratorMaster_C", {}, {}, nil, false)
+    local gas = new_obj("DA", "DA_GasCan", {}, {}, nil, false)
+    StaticFindObject = function(p)
+        if p == GENERATOR then return gcls end
+        if p:find("DA_GasCan", 1, true) then return gas end
+        return find(p)
+    end
+    g._p.own = host_pawn
+    fire("client", F_BEGIN_G, param(cg), param(other_copy), param({}))
+    check(#take() == 0, "another player's look on this machine: nothing sent")
+    fire("client", F_BEGIN_G, param(cg), param(client_pawn), param({}))
+    local own = take("BOWN")
+    check(#own == 1, "the client's look at a generator -> BOWN")
+    local host_bown = host_mod._own_msg
+    local function look(pc) on("host"); host_bown(select(2, net.decode(own[1].msg)), pc) end
+    host_helper._p.CurrentTracActor = g
+    look(rpc_h)
+    check(g._p.own == host_pawn, "the host looks at it too: its owner stays")
+    host_helper._p.CurrentTracActor = nil
+    look(rpc_h)
+    check(g._p.own == rpawn_h, "the game will look in this client's inventory")
+    local function press(by, n) fire("host", F_SRV, param(g), param({ TagName = FName("Jig.InteractOptions.Option" .. n) }), param(by), param({})) end
+    press(rpawn_h, 2)
+    check(cans.r == 1 and g.CurrentFuel == 0, "the right owner: the game's own refuel is left alone")
+    g._p.own = host_pawn
+    press(rpawn_h, 1); press(host_pawn, 2)
+    check(cans.r == 1 and g.CurrentFuel == 0, "another option, the host's own press: nothing")
+    press(rpawn_h, 2)
+    check(cans.r == 0 and g.CurrentFuel == 100 and told == 100 and g._p.own == rpawn_h, "another owner: the presser's can is used, the tank is full")
+    g._p.own = host_pawn
+    press(rpawn_h, 2)
+    check(told == 100 and cans.r == 0, "a full tank takes nothing")
+    g._p.own, g._p.CurrentFuel, cans.host = host_pawn, 10, 3
+    press(rpawn2, 2)
+    check(g.CurrentFuel == 10 and cans.host == 3, "no can on the presser: nobody else's is taken")
+    StaticFindObject = find
+end
+
 -- ------------------------------------------------------------ 5. config off, robustness
 cfg.set("world_build_release", false)
 hdoor._p.CurrentActor = rpawn_h

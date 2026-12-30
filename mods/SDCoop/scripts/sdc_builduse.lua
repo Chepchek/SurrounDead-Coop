@@ -64,7 +64,7 @@ local ctx = require("sdc_ctx")
 
 local M = {
     stats = { pressed = 0, ends_sent = 0, ends_host = 0, released_end = 0, released_look = 0, busy = 0,
-              not_theirs = 0, missing = 0, retraced = 0 },
+              not_theirs = 0, missing = 0, retraced = 0, owners = 0, refuels = 0 },
 }
 
 local BASE = "/Game/Blueprints/BuildingSystem/Actors/Buildable_MASTER.Buildable_MASTER_C"
@@ -73,6 +73,15 @@ local GENERATOR = "/Game/Blueprints/BuildingSystem/Actors/Generator/Buildable_Ge
 
 -- sdc_respawn's BedComponent routing reads the bed's CurrentActor
 local EXCLUDE = { Buildable_Bed_C = true, Buildable_SleepingBag_C = true }
+
+-- A generator takes the gas can from its Owner's inventory (@1549-1620), and the
+-- Owner is who looked at it last ON THE HOST (OnBeginInteract @1839 runs only
+-- on the looking player's machine): for a client the game searched somebody
+-- else's inventory and said "No gas can". The client's look is told to the host
+-- (BOWN), which sets the Owner the same way; a refuel that still went to
+-- another Owner is done again for the player who pressed.
+local GASCAN = "/Game/Inventory/Items/DataAssets/CraftingMaterials/Vehicle/DA_GasCan.DA_GasCan"
+local FUEL_REP = 12         -- the index the game marks for CurrentFuel (@52)
 
 local PLACE_MATCH = 100     -- cm: a buildable this close to the named place is the one
 local END_DELAY_MS = 1000   -- host: BREL handled this much later
@@ -197,6 +206,75 @@ local function on_begin(c, actor_p)
     end)
 end
 
+-- The buildable of that class at that place here, or nil.
+local function at_place(cls, loc)
+    local best, bestd = nil, PLACE_MATCH * PLACE_MATCH
+    for _, o in ipairs(ue.find_all(cls)) do
+        if ue.valid(o) and ue.class_name(o) == cls and is_buildable(o) then
+            local d = d2(ue.location(o), loc)
+            if d <= bestd then best, bestd = o, d end
+        end
+    end
+    return best
+end
+
+local function is_generator(o)
+    local cls = ue.find_object(GENERATOR)
+    return cls ~= nil and ue.try(function() return o:IsA(cls) end) == true
+end
+
+local function owner_of(o) return ue.try(function() return o:GetOwner() end) end
+
+-- BOWN|class|x,y,z (client -> host): that player looks at this generator.
+local function own_msg(f, pc)
+    if not host_active() then return end
+    local cls, loc = f[1], parse_loc(f[2])
+    if type(cls) ~= "string" or cls == "" or not loc then return end
+    local pawn = ue.pawn_of(pc)
+    local g = pawn and at_place(cls, loc)
+    if not g or not is_generator(g) then return end
+    -- the host looks at it too: its own refuel must find its own inventory
+    local me = ue.local_pawn()
+    local h = me and ue.prop(me, "BP_JigHelperComp")
+    local seen = ue.valid(h) and ue.prop(h, "CurrentTracActor") or nil
+    if ue.valid(seen) and addr(seen) == addr(g) then return end
+    if addr(owner_of(g)) == addr(pawn) then return end
+    if pcall(function() g:SetOwner(pawn) end) then
+        M.stats.owners = M.stats.owners + 1
+        log.debug("build: host: %s looks at %s: its gas can is looked for in this player's inventory", ue.short(pawn), ue.short(g))
+    end
+end
+
+-- Buildable_GeneratorMaster.OnServerExecuteInteract(Option, ByActor, Payload),
+-- post, host: Option2 = refuel.
+local function on_refuel(c, opt_p, by_p)
+    if not host_active() then return end
+    local opt = pget(opt_p)
+    local name = opt and ue.str(ue.try(function() return opt.TagName end)) or ""
+    if not name:find("Option2", 1, true) then return end
+    local g, by = pget(c), pget(by_p)
+    if not ue.valid(g) or not remote_pc_of(by) then return end
+    if addr(owner_of(g)) == addr(by) then return end      -- the game asked the right player
+    pcall(function() g:SetOwner(by) end)
+    local fuel, max = tonumber(ue.prop(g, "CurrentFuel")), tonumber(ue.prop(g, "MaxFuel"))
+    if not fuel or not max or fuel > max - 1 then return end   -- (@1451: full)
+    local jig, da = ue.prop(by, "BP_JigMultiplayer"), ue.loaded_asset(GASCAN, "build")
+    if not ue.valid(jig) or not da then return end
+    local out = {}
+    if not pcall(function() jig:ServerFindThenConsumeByItemID(da, 1, out) end) or out.Result ~= true then return end
+    -- @25-81
+    ue.set_prop(g, "CurrentFuel", max)
+    local push = ue.find_object("/Script/Engine.Default__NetPushModelHelpers")
+    if push then pcall(function() push:MarkPropertyDirtyFromRepIndex(g, FUEL_REP, FName("CurrentFuel")) end) end
+    pcall(function() g:Svr_UpdateFuel(max) end)
+    M.stats.refuels = M.stats.refuels + 1
+    -- the game's "No gas can" of this press is untrue now
+    local notes = package.loaded["sdc_notes"]
+    if notes and notes.drop_held then pcall(notes.drop_held, g) end
+    log.info("build: host: %s refuelled %s: the game had looked in another player's inventory; gas can taken from this player's, fuel %.0f -> %.0f",
+        ue.short(by), ue.short(g), fuel, max)
+end
+
 -- BREL|class|x,y,z (client -> host): its interaction with that buildable is over.
 local function end_msg(f, pc)
     if not host_active() then return end
@@ -214,13 +292,7 @@ local function end_msg(f, pc)
         end
         local pawn = sender and ue.pawn_of(sender)
         if not pawn then return end
-        local best, bestd = nil, PLACE_MATCH * PLACE_MATCH
-        for _, o in ipairs(ue.find_all(cls)) do
-            if ue.valid(o) and ue.class_name(o) == cls and is_buildable(o) then
-                local d = d2(ue.location(o), loc)
-                if d <= bestd then best, bestd = o, d end
-            end
-        end
+        local best = at_place(cls, loc)
         if not best then
             M.stats.missing = M.stats.missing + 1
             log.debug("build: host: %s ended its use of %s at %s, which the host does not have", ue.short(pawn), cls, place)
@@ -255,6 +327,15 @@ end
 local function own_pawn_of(p)
     local me = ue.local_pawn()
     return me ~= nil and addr(p) == addr(me)
+end
+
+-- Buildable_GeneratorMaster.OnBeginInteract, post, client: this player looks at it.
+local function on_look(c, actor_p)
+    if not S or S.role ~= "client" or not on() then return end
+    local obj = pget(c)
+    if not ue.valid(obj) or not own_pawn_of(pget(actor_p)) then return end
+    local l = ue.location(obj)
+    if l then net.send_to_host("BOWN", ue.class_name(obj), loc_str(l)) end
 end
 
 -- Buildable_MASTER.OnExecuteInteract(InteractingActor, Option), post,
@@ -298,6 +379,8 @@ local HOOKS = {
     { key = "begin", path = BASE .. ":OnBeginInteract", cb = on_begin, role = "host" },
     { key = "begin_c", path = CONTAINER .. ":OnBeginInteract", cb = on_begin, role = "host" },
     { key = "begin_g", path = GENERATOR .. ":OnBeginInteract", cb = on_begin, role = "host" },
+    { key = "refuel_g", path = GENERATOR .. ":OnServerExecuteInteract", cb = on_refuel, role = "host" },
+    { key = "look_g", path = GENERATOR .. ":OnBeginInteract", cb = on_look, role = "client" },
     { key = "press", path = BASE .. ":OnExecuteInteract", cb = on_press, role = "client" },
     { key = "end", path = BASE .. ":OnEndInteract", cb = on_end, role = "client" },
     { key = "end_g", path = GENERATOR .. ":OnEndInteract", cb = on_end, role = "client" },
@@ -357,9 +440,12 @@ function M.reset(why)
     log.debug("build: reset (%s)", tostring(why))
 end
 
+M._own_msg = own_msg     -- tests
+
 function M.install(state)
     S = state
     net.on("BREL", end_msg)
+    net.on("BOWN", own_msg)
     log.info("build: installed (world_build_release=%s): a buildable a client used last (garage door, doors, gates, benches, generators, storage) keeps no left-over user on the host - the host's own look and use work (BREL when the client looks away, release on the host's look)",
         tostring(on()))
 end
@@ -368,9 +454,9 @@ function M.status_line()
     local s = M.stats
     local n = 0
     for _ in pairs(st.hooks) do n = n + 1 end
-    return string.format("build: on=%s hooks=%d/%d | host: ends received=%d released=%d, released on the host's look=%d (re-traced %d), left to the game=%d, not theirs=%d, missing=%d | client: presses=%d ends sent=%d",
+    return string.format("build: on=%s hooks=%d/%d | host: ends received=%d released=%d, released on the host's look=%d (re-traced %d), left to the game=%d, not theirs=%d, missing=%d, generator owners set=%d, refuels redone=%d | client: presses=%d ends sent=%d",
         tostring(on()), n, #HOOKS, s.ends_host, s.released_end, s.released_look, s.retraced, s.busy, s.not_theirs,
-        s.missing, s.pressed, s.ends_sent)
+        s.missing, s.owners, s.refuels, s.pressed, s.ends_sent)
 end
 
 return M

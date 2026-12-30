@@ -465,7 +465,15 @@ local genm = new(HW, { "Buildable_GeneratorMaster_C" }, "Buildable_GeneratorMast
 rpawn._p._loc = { X = 500, Y = 0, Z = 0 }
 H.ctx.scope_resolver = function(o) if o == genm then return rpc end return nil end
 game_note(HW, "No gas can", nil, WHITE, 2, false, genm)
+check(sent("NOTE") == 0, "a generator's notice waits for the end of the press")
+run_timers(HW)
 check(on_screen(HW, "No gas can") == 0 and sent("NOTE") == 1, "5 m away: not on the host's screen, sent to the client")
+HW.outbox = {}
+advance(5)
+game_note(HW, "No gas can ", nil, WHITE, 2, false, genm)
+check(H.notes.drop_held(genm) == 1, "the mod refuelled it in the same press: the notice is dropped")
+run_timers(HW)
+check(sent("NOTE") == 0 and on_screen(HW, "No gas can ") == 0, "nobody sees it")
 HW.outbox = {}
 advance(5)
 rpawn._p._loc = { X = 9000, Y = 0, Z = 0 }

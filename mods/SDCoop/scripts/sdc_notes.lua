@@ -489,6 +489,42 @@ end
 -- Hooks
 -- ---------------------------------------------------------------------------
 
+-- A generator's notice for a client waits until the press that raised it is
+-- over: "No gas can" is untrue when sdc_builduse then refuels it with that
+-- player's own can (the game had looked in another inventory).
+local held = {}
+local function hold(pc, n, wa, why)
+    held[#held + 1] = { pa = addr_of(pc), n = n, wa = wa, why = why }
+    ue.delay("notes-held", 0, function()
+        local list = held
+        held = {}
+        for _, h in ipairs(list) do
+            local to = pc_by_addr(h.pa)
+            if to then relay(to, h.n, h.why) end
+        end
+    end)
+end
+
+-- The notices the generator `g` raised in this press were untrue.
+function M.drop_held(g)
+    local wa, keep, n = addr_of(g), {}, 0
+    for _, h in ipairs(held) do
+        if h.wa == wa then n = n + 1 else keep[#keep + 1] = h end
+    end
+    held = keep
+    keep = {}
+    for _, p in ipairs(st.pending) do
+        if p.wa == wa then
+            n = n + 1
+            if p.fresh then take_off(p.text) end
+        else
+            keep[#keep + 1] = p
+        end
+    end
+    st.pending = keep
+    return n
+end
+
 -- GameFunctionLibrary_C.CreateNotificationUI (post), every machine.
 local function on_note(_, msg_p, icon_p, col_p, delay_p, force_p, wco_p)
     local r = role()
@@ -563,7 +599,9 @@ local function on_note(_, msg_p, icon_p, col_p, delay_p, force_p, wco_p)
             end
             return
         end
-        relay(pc, n, how == "scope" and "a scope named that player" or "that player's own object")
+        local why = how == "scope" and "a scope named that player" or "that player's own object"
+        if wa and n.cls:find("^Buildable_%a*Generator") then return hold(pc, n, wa, why) end
+        relay(pc, n, why)
         return
     end
     if how == "weapon" then return end   -- nobody: the weapon's owner shows it

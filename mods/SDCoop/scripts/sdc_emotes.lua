@@ -36,6 +36,7 @@
 -- a copy nobody announces for SIT_KEEP_S gets up.
 
 local log = require("sdc_log")
+local util = require("sdc_util")
 local ue = require("sdc_ue")
 local cfg = require("sdc_config")
 local net = require("sdc_net")
@@ -673,10 +674,10 @@ end
 -- vehicle_seat_key: see the header.)
 local OTHER_KEYS = { { "chat_key", "Enter" }, { "menu_key", "F7" }, { "players_hud_key", "F8" } }
 local function key_setting()
-    local name = (tostring(cfg.get("emote_key") or ""):gsub("%s+", ""))
+    local name = util.key_name(cfg.get("emote_key"))
     local clash = nil
     for _, k in ipairs(OTHER_KEYS) do
-        local other = (tostring(cfg.get(k[1]) or ""):gsub("%s+", ""))
+        local other = util.key_name(cfg.get(k[1]))
         if other == "" then other = k[2] end
         if other:lower() == name:lower() then clash = k[1] end
     end

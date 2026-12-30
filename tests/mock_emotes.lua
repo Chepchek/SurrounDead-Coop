@@ -269,6 +269,10 @@ b.cur = obj("Chr_Reload_Montage")
 check(E._t.do_emote("drink") == false and b.cur, "not over an animation of the game")
 b.cur = nil
 b.v, b.cur = 0, nil
+-- a digit as printed on the key, a letter typed with the Russian layout
+do local u = require("sdc_util")
+    check(u.key_name("5") == "Five" and u.key_name(" п ") == "G" and u.key_name("П") == "G" and u.key_name("ь") == "M", "5 is Five, Russian letters are their keys")
+    check(u.key_name("G") == "G" and u.key_name("F7") == "F7" and u.key_name("Enter") == "Enter" and u.key_name("") == "" and u.key_name(nil) == "", "names stay") end
 CFG.chat_key = "g" tick() frame(false) frame(true)
 check(not E.is_open(), "chat_key = G: the wheel is off")
 CFG.chat_key = "Enter" CFG.emote_wheel = false tick() frame(false) frame(true)

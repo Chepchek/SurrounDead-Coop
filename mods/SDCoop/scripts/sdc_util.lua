@@ -18,6 +18,41 @@ function M.param(p)
 end
 
 -- ---------------------------------------------------------------------------
+-- Keys
+-- ---------------------------------------------------------------------------
+
+-- Unreal's names of the keys people write by what is printed on them.
+local KEY_NAMES = {
+    ["0"] = "Zero", ["1"] = "One", ["2"] = "Two", ["3"] = "Three", ["4"] = "Four",
+    ["5"] = "Five", ["6"] = "Six", ["7"] = "Seven", ["8"] = "Eight", ["9"] = "Nine",
+    ["-"] = "Hyphen", ["="] = "Equals", ["["] = "LeftBracket", ["]"] = "RightBracket", [";"] = "Semicolon",
+    ["'"] = "Apostrophe", [","] = "Comma", ["."] = "Period", ["/"] = "Slash", ["\\"] = "Backslash",
+    ["`"] = "Tilde", ["~"] = "Tilde", space = "SpaceBar", ctrl = "LeftControl", shift = "LeftShift", alt = "LeftAlt",
+    caps = "CapsLock", esc = "Escape", mouse3 = "MiddleMouseButton", mouse4 = "ThumbMouseButton",
+    mouse5 = "ThumbMouseButton2",
+}
+for i, n in ipairs({ "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine" }) do
+    KEY_NAMES["num" .. i] = "NumPad" .. n
+end
+KEY_NAMES.num0 = "NumPadZero"
+-- a letter typed with the Russian layout on: the same physical key
+do
+    local ru = "йцукенгшщзфывапролдячсмить"
+    local en, i = "QWERTYUIOPASDFGHJKLZXCVBNM", 0
+    local upper = "ЙЦУКЕНГШЩЗФЫВАПРОЛДЯЧСМИТЬ"
+    for _, set in ipairs({ ru, upper }) do
+        i = 0
+        for c in set:gmatch("[\xD0\xD1][\x80-\xBF]") do i = i + 1 KEY_NAMES[c] = en:sub(i, i) end
+    end
+end
+
+-- A key setting as an Unreal key name: "5" -> "Five"; a name Unreal knows stays.
+function M.key_name(v)
+    local s = (tostring(v or ""):gsub("%s+", ""))
+    return KEY_NAMES[s] or KEY_NAMES[s:lower()] or s
+end
+
+-- ---------------------------------------------------------------------------
 -- Distances between { X, Y, Z } points (an FVector or a table)
 -- ---------------------------------------------------------------------------
 

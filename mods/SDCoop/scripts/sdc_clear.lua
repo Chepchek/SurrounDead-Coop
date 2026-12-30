@@ -771,7 +771,7 @@ end
 
 -- The mod's other keys: one press must not do two things.
 local function key_setting()
-    local function get(k) return (tostring(cfg.get(k) or ""):gsub("%s+", "")) end
+    local function get(k) return util.key_name(cfg.get(k)) end
     local name, clash = get("clear_key"), nil
     for _, k in ipairs({ "chat_key", "menu_key", "players_hud_key", "emote_key", "vehicle_seat_key" }) do
         if name ~= "" and get(k):lower() == name:lower() then clash = k end
