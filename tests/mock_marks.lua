@@ -139,6 +139,7 @@ package.preload["sdc_config"] = function()
     local C = { v = { player_names = true, player_names_range = 40, player_names_near = 4, gps_markers = true,
                       gps_compass = true, map_markers_shared = true } }
     C.get = function(k) return C.v[k] end
+    C.set = function(k, v) C.v[k] = v end
     C.player_name = function() return W.my_name end
     return C
 end
@@ -226,7 +227,7 @@ check(pinfo >= 2, "host sends PINFO for both players (" .. pinfo .. ")")
 local pcv = nil
 for _, m in ipairs(sent) do if m.kind == "PCVAR" then pcv = m end end
 check(pcv and pcv.f[1] == "Difficulty.MapVisibility" and pcv.f[2] == "1", "host sends PCVAR MapVisibility=1")
-check(#W.actors == 1 and #host_mw.made == 0, "compass marker actor but no map marker while client has no GPS")
+check(#W.actors == 0 and #host_mw.made == 0, "no marker of a client that has not said yet whether it hides")
 -- client reports GPS
 cpc._name = "PC_client"
 net.handlers.MYGPS({ "1" }, cpc)
@@ -306,10 +307,51 @@ check(host_mw.made[1].vis == 1, "map marker hidden on GPS off")
 net.handlers.MYGPS({ "1" }, cpc)
 T = T + 1; pm.tick()
 check(#host_mw.made == 1 and host_mw.made[1].vis == 3 and host_mw.made[1]["Target Actor"] == W.actors[1], "marker widget shown again")
+-- hidden players (map_hide_me)
+local CV = require("sdc_config").v
+local function count(kind, id)
+    local k = 0
+    for _, m in ipairs(sent) do if m.kind == kind and (id == nil or m.f[1] == id) then k = k + 1 end end
+    return k
+end
+local function live() local k = 0 for _, a in ipairs(W.actors) do if a._valid then k = k + 1 end end return k end
+local third = new_pc(258); third._name = "PC_third"
+third.pawn = new_pawn(258, { X = -50000, Y = 0, Z = 100 })
+W.pawns[#W.pawns + 1] = third.pawn
+S.remote["PC_third"] = { key = "PC_third", pc = third, name = "Third", hello = true }
+S.remote_pcs = { cpc, third }
+net.handlers.MYGPS({ "1", "0" }, third)
+T = T + 1; pm.tick()
+check(live() == 2, "hide: three players, the host has two markers")
+net.handlers.MYGPS({ "1", "1" }, cpc)
+sent = {}
+T = T + 4; pm.tick()
+local hidmsg
+for _, m in ipairs(sent) do if m.kind == "PINFO" and m.f[1] == 257 then hidmsg = m end end
+check(hidmsg and hidmsg.f[2] == "0" and hidmsg.f[4] == "1", "hide: everybody is told at once, without a GPS")
+check(live() == 1 and host_mw.made[1].vis == 1, "hide: the hidden client is off the host's compass and map")
+local to_hidden = 0
+for _, m in ipairs(sent) do if m.kind == "PPOS" and m.to == cpc then to_hidden = to_hidden + 1 end end
+check(count("PPOS", 257) == 0 and to_hidden == 0, "hide: no position of the hidden player, none to them")
+check(count("PPOS", 256) == 1, "hide: the others still get each other")
+net.handlers.MYGPS({ "1", "0" }, cpc)
+sent = {}
+T = T + 0.2; pm.tick()
+check(live() == 2 and count("PPOS", 257) == 1 and count("PPOS", 258) == 1, "hide off: back at once on both sides")
+CV.map_hide_me = true
+sent = {}
+T = T + 4; pm.tick()
+check(live() == 0 and count("PPOS", 256) == 0, "hide: the host hidden: sees nobody, nobody gets the host's position")
+check(count("PPOS", 257) == 1 and count("PPOS", 258) == 1, "hide: the clients still see each other")
+CV.map_hide_me = false
+T = T + 1; pm.tick()
+check(live() == 2, "hide off: the host sees them again")
+S.remote["PC_third"], S.remote_pcs, third.pawn._valid = nil, { cpc }, false
+T = T + 1; pm.tick()
 -- client dies
 cpawn["PlayerDead?"] = true
 T = T + 1; pm.tick()
-check(W.actors[1]._valid == false, "marker removed on death")
+check(live() == 0, "marker removed on death")
 -- world reset drops everything untouched
 pm.forget_world("test")
 pm.report(function(s) print("    " .. s) end)
@@ -359,6 +401,23 @@ local hp = new_pawn(256, { X = 5000, Y = 0, Z = 100 }, { role = 1 })
 W.pawns[#W.pawns + 1] = hp
 T = T + 1; pm.tick()
 check(W.actors[1].parent == hp.Mesh, "attached to host mesh when replicated")
+-- hidden (map_hide_me): the host's PINFO, then the own box
+net.handlers.PINFO({ "256", "0", "Host", "1" })
+T = T + 0.1; pm.tick()
+check(W.actors[1]._valid == false and mw2.made[1].vis == 1, "client: a hidden host is off map and compass")
+net.handlers.PINFO({ "256", "1", "Host", "0" })
+T = T + 0.1; pm.tick()
+check(W.actors[2]._valid == true and mw2.made[1].vis == 3, "client: the host is back")
+require("sdc_config").v.map_hide_me = true
+sent = {}
+T = T + 0.1; pm.tick()
+local told
+for _, m in ipairs(sent) do if m.kind == "MYGPS" then told = m end end
+check(told and told.f[1] == "1" and told.f[2] == "1", "client: hidden, the host is told at once")
+check(W.actors[2]._valid == false and mw2.made[1].vis == 1, "client: hidden, sees nobody")
+require("sdc_config").v.map_hide_me = false
+T = T + 0.1; pm.tick()
+W.actors[1] = W.actors[3]
 -- host leaves range (destroyed) and relay stale -> removed
 hp._valid = false
 T = T + 9; pm.tick()   -- (a relayed position lives 8 s: the host repeats it every 3 s)

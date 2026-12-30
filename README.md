@@ -11,8 +11,6 @@
   <a href="../../actions/workflows/check.yml"><img alt="check" src="https://img.shields.io/github/actions/workflow/status/Chepchek/SurrounDead-Coop/check.yml?style=flat-square&label=check"></a>
   <img alt="SurrounDead v0.8.0" src="https://img.shields.io/badge/SurrounDead-v0.8.0-2c3a28?style=flat-square">
   <img alt="Unreal Engine 5.6" src="https://img.shields.io/badge/Unreal%20Engine-5.6-2c3a28?style=flat-square&logo=unrealengine">
-  <img alt="UE4SS 4.0.0" src="https://img.shields.io/badge/UE4SS-4.0.0-2c3a28?style=flat-square">
-  <img alt="Lua 5.4" src="https://img.shields.io/badge/Lua-5.4-2c3a28?style=flat-square&logo=lua">
   <img alt="Windows" src="https://img.shields.io/badge/platform-Windows-2c3a28?style=flat-square">
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-2c3a28?style=flat-square"></a>
 </p>
@@ -60,7 +58,7 @@ This is a hobby project: it was made to play the game together with a friend. It
 
 ## How it differs from other mods
 
-SurrounDead has no official multiplayer (co-op is only in the developer's plans). I found two other co-op mods (as of November 2026):
+SurrounDead has no official multiplayer (co-op is only in the developer's plans). I found two other co-op mods (as of November 2026). This is how they differ:
 
 | | SDCoop (this mod) | [SurrounSync](https://github.com/SYMPLYSCK/SurrounSync) | [SurrounDeadMP](https://github.com/OiziZ/SurrounDeadMP) |
 |---|---|---|---|
@@ -73,8 +71,12 @@ In short: in SurrounSync everyone plays their own single-player game and the mod
 
 ## What works
 
-**Joining and saves**
-- The clients' characters follow the host's saves: a world save keeps everyone's state, loading it brings everyone back to it; re-joining the same running world continues where you left. The co-op autosave every 10 minutes really saves.
+Almost everything from single-player. Click a topic for the details:
+
+<details>
+<summary><b>Joining and saves</b></summary>
+
+- The clients' characters follow the host's saves: a world save keeps everyone's state, loading it brings everyone back to it; re-joining the same running world continues where you left.
 - The host opens their world with the "Co-op" button in the main menu and loads a save as usual. Friends join through Steam ("Join Game" in the friends list, or the "Play together" tab in the panel) or by IP.
 - The panel shows the player list: who is connecting, loading, in game, and their ping. A corner of the screen shows who is connected, through Steam or by IP, and the ping.
 - Who may join is the host's choice ("World" tab): everyone, by password, with your permission, or listed players only; older mod versions can be turned away; a player limit, kick and ban. Friends can be invited through Steam right from the panel.
@@ -86,17 +88,28 @@ In short: in SurrounSync everyone plays their own single-player game and the mod
 - In co-op the world autosaves every 10 minutes, even if autosave is off in the game settings.
 - Before the world is opened, the mod backs up the host's saves.
 
-**Players**
+</details>
+
+<details>
+<summary><b>Players</b></summary>
+
 - Looks, clothes, weapons in hand and on the back, flashlights, lasers, poses and aiming are visible to others.
 - Death and respawn: at a respawn point or a random place, death marker, the bag with your items.
 - Names and GPS markers of other players, shared markers on the big map (in the player's color), the distraction whistle; a Geiger counter is heard only by its owner.
 - A shared map: everyone sees the places any player has discovered; the discovery experience still goes to whoever reaches the place.
+- "Hide From Players", a checkbox on the big map: you are not on the others' maps and compasses, and they are not on yours.
+- Emote wheel (hold G): sit, kneel, smoke, read, drink. Everyone sees it, and no items are used up.
+- You see the others eat, drink, bandage themselves and repair things, with the item in the hand.
 - Experience, skills, the skill tree and statistics are per player.
 - Game-style notifications to the other players: "Player died" and "Player respawned".
 - A text chat in the game's style: Enter opens the input line.
 - Optional knockdown (host rule, off by default): a fatal hit puts the player down for 60 seconds, a teammate revives them by holding F.
 
-**Combat**
+</details>
+
+<details>
+<summary><b>Combat</b></summary>
+
 - A client's weapon damage is computed on the host with the stats of their weapon; damage numbers, headshots.
 - Grenades, pipe bombs, Molotov cocktails, bottles; grenade launcher, rocket launcher, flare gun and crossbow; camera shake only for those inside the blast.
 - Zombies hear every player's shots; hit markers for everyone.
@@ -104,21 +117,37 @@ In short: in SurrounSync everyone plays their own single-player game and the mod
 - Friendly fire is off by default (host rule on the "World" tab).
 - Single-round reloads (shotguns, the sawn-off, Winchester, Mosin, revolver) stop at the weapon's capacity at any ping.
 
-**Zombies and NPCs**
+</details>
+
+<details>
+<summary><b>Zombies and NPCs</b></summary>
+
 - Zombies look the same on the client as on the host: type, crawlers, bosses, effects of the acid, radiated and grenadier zombies.
 - Attacks, staggers, corpses that can be searched and butchered, the enemy health bar.
 - Client stealth: crouched, zombies hear them exactly as in single-player.
 - Traders: dialogue, the trade window, the trader's money is the same for everyone; a wandering trader stops while someone talks to them.
 - Quests are per player, as in single-player: a client takes quests from NPCs, completes them, gets the experience; their quests are saved by the host.
 
-**Items and crafting**
+</details>
+
+<details>
+<summary><b>Items and crafting</b></summary>
+
 - Inventory, chests, corpses, car trunks (no "blinking" items), crafting, workbenches: dismantling, cooking, camp.
+- Quick swap: drag a weapon, helmet, mask, battery or filter onto the occupied place, and the old one goes to the inventory.
+- "Quick Stow" in a storage box's menu: things from the backpack go to the boxes within 15 m that already hold the same kind.
+- On a reload the old magazine goes back to where the new one was, if it fits.
 - Medicine, food, water, canteens and jerry cans, the well, water purification, fishing, repair kits, binoculars, night vision.
 - What the host hands a client (loot boxes, the well, fishing, a picked-up building, mined rock) goes where the client's own inventory screen puts it, or at their feet if there is no room.
 
-**World**
+</details>
+
+<details>
+<summary><b>World</b></summary>
+
 - Searched containers (in camps and points of interest too) and loot refills, doors, chopping trees and mining rocks, scrap metal.
 - Building and moving furniture; trash, explosive barrels and landmines, infestations and their loot.
+- Clearing: with a crowbar, hammer, sledgehammer or pickaxe in your hands, look at trash, furniture, a road barrier or a car wreck and hold U; it is gone for everyone and stays gone after a load. It wears the tool out. The host can bring things back or forbid it ("World" tab). Works in single-player too.
 - Camps, settlements, random infestations, horde waves, airdrops, plane flyovers and the "blood moon" — from the host, the same for everyone. Camp and player-built turrets: shots, aim, switching off and damage are shared.
 - Time of day and weather are shared; so are generators, levers, lights, sirens, doors, keypad locks and scanners in labs and bunkers, and their state is saved with the world. Locks are picked with each player's own lockpicks.
 - Experience for a destroyed infestation goes to every player nearby, each at their own level.
@@ -126,13 +155,16 @@ In short: in SurrounSync everyone plays their own single-player game and the mod
 - Decontamination showers: the same cooldown, water and lights for everyone.
 - Area warnings (such as the mines around the observatory) appear for every player who walks in.
 
-**Vehicles**
+</details>
+
+<details>
+<summary><b>Vehicles</b></summary>
+
 - Up to four seats in the 4x4, the sedan, the Charger, the sheriff car, the SUV and the Humvee; driver and passenger in the rest; proper poses.
 - When the driver gets out, passengers stay seated; G moves you to the wheel or the next free seat. Headlights, horn and flipping belong to the driver.
 - Refueling and repairs by a client, headlights, horn, color, buying a vehicle from the trader.
 
-**Diagnostics**
-- A detailed `UE4SS.log` on both PCs: a state snapshot every 30 seconds, a report of the mod's load, warnings about hitches with their cause.
+</details>
 
 ## Not there yet / known issues
 
@@ -162,13 +194,23 @@ No dates and no guarantees — as time and motivation allow:
 
 All players must have the same mod version.
 
-For joining through Steam the archive includes a small helper, `ue4ss\Mods\SDCoop\steamlink\SDCoopSteamLink.exe` (source in `tools/steamlink`). It starts and closes together with the game. If an antivirus removes it, or Windows asks about network access, joining through Steam will not work without it, while joining by IP works as usual.
-
 Do not install it together with other mods that bring their own UE4SS: their installer overwrites `dwmapi.dll` and `mods.txt`, and SDCoop silently stops loading.
 
 Uninstall: delete `dwmapi.dll` and the `ue4ss` folder from `SurrounDead\Binaries\Win64`.
 
-**From source:** you need a UE4SS build that supports UE 5.6 (the mod was tested on v4.0.0). Copy the `mods/SDCoop` folder into `SurrounDead\Binaries\Win64\ue4ss\Mods\` — the `enabled.txt` file enables the mod. The Steam helper is built from `tools/steamlink` with `powershell -ExecutionPolicy Bypass -File tools\steamlink\build.ps1 -Out <game folder>\SurrounDead\Binaries\Win64\ue4ss\Mods\SDCoop\steamlink` (it only needs .NET Framework 4, which comes with Windows).
+<details>
+<summary><b>About the Steam helper (antivirus, network access)</b></summary>
+
+For joining through Steam the archive includes a small helper, `ue4ss\Mods\SDCoop\steamlink\SDCoopSteamLink.exe` (source in `tools/steamlink`). It starts and closes together with the game. If an antivirus removes it, or Windows asks about network access, joining through Steam will not work without it, while joining by IP works as usual.
+
+</details>
+
+<details>
+<summary><b>Install from source</b></summary>
+
+You need a UE4SS build that supports UE 5.6 (the mod was tested on v4.0.0). Copy the `mods/SDCoop` folder into `SurrounDead\Binaries\Win64\ue4ss\Mods\` — the `enabled.txt` file enables the mod. The Steam helper is built from `tools/steamlink` with `powershell -ExecutionPolicy Bypass -File tools\steamlink\build.ps1 -Out <game folder>\SurrounDead\Binaries\Win64\ue4ss\Mods\SDCoop\steamlink` (it only needs .NET Framework 4, which comes with Windows).
+
+</details>
 
 ## How to play
 
@@ -195,6 +237,18 @@ Only the host's Steam friends can join through Steam (settings `steam_link_frien
 4. Client: main menu → "Co-op" → the "Play together" tab → "Can't join through Steam? Join by IP" → enter the host's Radmin VPN IP (like `26.x.x.x`), port 7777 → "Join". On the first join the character creator opens.
 
 With UDP port 7777 forwarded on the host's router, the host's external IP works instead of Radmin.
+
+### Keys
+
+| Key | What it does |
+|---|---|
+| F7 | The "Co-op" panel |
+| F8 | The player list |
+| Enter | Chat |
+| G | On foot: the emote wheel (hold). For a passenger: change seats |
+| U | Remove the object you look at (hold, with a tool in your hands) |
+
+The keys can be changed in the settings.
 
 ## Settings
 

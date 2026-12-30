@@ -218,10 +218,15 @@ PF.BLOCK_SPAWNERS = {
     -- check): the client's copy dropped its own crates (removed only by the
     -- 5 s client-only pass, after they had fallen for a while)
     AirdropAircraft_C = "event",
+    -- the laptop bounty's classified crate: 1.3 s after OpenContainer it throws
+    -- out one random weapon (@618) on the machine that opened it. A client's
+    -- own one does not exist on the host; the host opens its copy (sdc_quests
+    -- QC) and that item replicates
+    BP_GuaranteedSpawner_C = "crate", BP_GuaranteedSpawner_Classified_C = "crate",
 }
 -- which switch each kind of block belongs to
 PF.BLOCK_KEY = { prefab = "world_prefabs", cache = "world_prefabs", nest = "world_objects", event = "world_prefabs",
-                 poi = "world_prefabs" }
+                 poi = "world_prefabs", crate = "quest_crate" }
 -- loot containers a client may keep although it made them itself (sdc_items' business)
 PF.KEEP_LOCAL = { Container_DeadPlayerLoot_C = true }
 PF.LOOT = "/Game/Inventory/Containers/BP_LootContainer.BP_LootContainer_C"
@@ -1074,6 +1079,19 @@ local function grant(pawn, da, n, pc)
     return ok
 end
 
+-- For other modules (sdc_clear). Host / single player: `n` of `da` for the
+-- player of `pawn`: a remote one as above, the own one the game's own way.
+function M.give(pawn, da, n)
+    if remote_pc(ue.prop(pawn, "Controller")) then return grant(pawn, da, n) end
+    local comp = ue.prop(pawn, "BP_JigMultiplayer")
+    if not ue.valid(comp) then return false end
+    -- (three out values: Added?, FailedToDrop?, UID)
+    return pcall(function() comp:JigTryAddItemSomewhere(comp, da, n, true, {}, {}, {}) end)
+end
+-- Instances of the level's instanced meshes: transform(ism, i), instance(ism, loc, hint).
+-- (both are defined further down: called through, not copied)
+M.ism = { transform = function(...) return HV.transform(...) end, instance = function(...) return HV.instance(...) end }
+
 -- ===========================================================================
 -- Containers: searched / unlocked
 -- ===========================================================================
@@ -1464,6 +1482,7 @@ end
 -- searched there has none and stays "searched" without this. Only such boxes
 -- are sent, in batches (WLOOTR), from the next tick on.
 local function on_refill(c)
+    Q.relabel = true
     if not is_host() or not on("world_containers") then return end
     local box = c and c:get()
     local p = CB.id_of(box)
@@ -7588,6 +7607,21 @@ function Q.client_pump()
     end
 end
 
+-- A bug of the game: Bind_Refill ends in SetInspected(""), which clears the
+-- "[Looted]" line of whatever box the player is looking at, also when another
+-- box refilled. The line of a box that is still searched is put back.
+function Q.label_pass()
+    if not Q.relabel then return end
+    Q.relabel = nil
+    local pc = ue.local_pc()
+    local hud = pc and ue.try(function() return pc:GetHUD() end)
+    local w = ue.valid(hud) and ue.prop(hud, "LootContainerWidget")
+    local box = ue.valid(w) and ue.prop(w, "ContainerREF")
+    if not ue.valid(box) or not looted_of(box) then return end
+    local text = ue.prop(box, "MarkedAsStorageContainer") == true and "[Storage]" or "[Looted]"
+    pcall(function() ue.prop(w, "AdditionalTxt"):SetText(FText(text)) end)
+end
+
 -- Host: the refilled boxes of the last tick go out in batches; the queues
 -- send at most PER_TICK messages per client; one summary line per wave.
 function Q.host_pump()
@@ -7746,6 +7780,8 @@ local function tick()
     if on("world_containers") then ue.sub_time("world.containers", CB.pass, now) end
     -- mines whose 30 ms delay did not run
     if #MN.out > 0 and now - MN.out[1].t > 1 then MN.flush() end
+    if role ~= "host" then ue.sub_time("world.queue", Q.client_pump) end
+    Q.label_pass()
     if role == "host" then
         ue.sub_time("world.queue", Q.host_pump)
         if on("world_harvest") then HV.wait_pass(now) end
@@ -7757,7 +7793,6 @@ local function tick()
         if on("world_doors") then PW.host_tick(now) end
         if on("world_prefabs") then ue.sub_time("world.crates", EV.crate_pass, now) end
     else
-        ue.sub_time("world.queue", Q.client_pump)
         if on("world_harvest") then
             HV.flush()
             ue.sub_time("world.dress", HV.dress_pass, now)

@@ -36,9 +36,14 @@
 --   sdc_ffire    friendly fire on / off (host rule friendly_fire): damage between players dropped on the host
 --   sdc_down     knockdown and revive by a teammate (host rule down_enabled; sdc_down_pose on every machine)
 --   sdc_chat     text chat between the players (Enter opens a line bottom left; host relays, names are the host's)
+--   sdc_emotes   the emote wheel (hold G on foot; the game's own wheel and animations), sitting players seen by everyone
+--   sdc_clear    things taken out of the world (hold U: rubbish, furniture, road blocks, wrecks), for everyone and in the save
+--   sdc_useanim  other players' animations of eating, drinking, healing, repairing, reading, with the item in the hand
+--   sdc_maphide  the box "Hide from players" on the big map (sdc_playermarks does the hiding)
+--   sdc_qol      conveniences: the old magazine goes where the new one lay, Ctrl with bags, "Quick Stow" in a box's menu, the number of things in it
 --   sdc_persist other players' characters saved with the host's world (installed by sdc_progress via sdc_respawn)
 
-local VERSION = "0.13.2"
+local VERSION = "0.14.0"
 
 local log = require("sdc_log")
 local perf = require("sdc_perf")         -- [PERF] cost of every mod hook and task; wraps RegisterHook first
@@ -196,6 +201,18 @@ session.world_reset_hooks.down = function(why) down.reset(why) end
 local chat = require("sdc_chat")         -- text chat between the players of one co-op world (Enter; config chat)
 chat.install(session.state)              -- CHATON/CHAT/CHATM handlers; the line and feed are built from its tick
 session.world_reset_hooks.chat = function(why) chat.reset(why) end
+local emotes = require("sdc_emotes")     -- the emote wheel, and sitting on the ground seen by everyone (emote_wheel)
+emotes.install(session.state)            -- EMOTE/EMOSIT handlers; the wheel is built when it first opens
+session.world_reset_hooks.emotes = function(why) emotes.reset(why) end
+local useanim = require("sdc_useanim")   -- eating, healing, repairing... of other players (USEANIM)
+useanim.install(session.state)
+session.world_reset_hooks.useanim = function() useanim.reset() end
+local clear = require("sdc_clear")       -- taking rubbish, furniture and wrecks out of the world (clear_objects)
+clear.install(session.state)             -- CLR* handlers; the save hooks are installed from its tick
+session.world_reset_hooks.clear = function() clear.reset() end
+local qol = require("sdc_qol")           -- the old magazine's place, Ctrl with bags, putting things away into boxes
+qol.install(session.state)               -- STOW* handlers; the hooks are installed from its tick
+session.world_reset_hooks.qol = function() qol.reset() end
 require("sdc_selftest").install(session.state)   -- in-game self test (config selftest, off by default): STEST* handlers; run from ui_test.txt selftest=1
 session.install_item_watch()
 session.install_death_watch()
@@ -284,6 +301,10 @@ ue.delay("boot", 4000, function()
     ue.every("poiclear", 500, poiclear.tick)  -- host: major places' state to clients (2 s); client: hook, POIQ, 2 s map pass
     ue.every("boxsleep", 1000, boxsleep.tick)
     ue.every("chat", 250, chat.tick)          -- who may talk, the feed's widget; nothing in single player
+    ue.every("useanim", 250, useanim.tick)
+    ue.every("emotes", 250, emotes.tick)      -- the key, sitting players' pose; nothing in single player
+    ue.every("clear", 100, clear.tick)        -- its key, things hidden / shown, the list saved and loaded (single player too)
+    ue.every("qol", 100, qol.tick)            -- its key and hooks, things being put away (single player too)
     local perf_last = os.clock()
     ue.every("perf", 1000, function()
         pcall(speed.sample)
@@ -334,6 +355,7 @@ ue.delay("boot", 4000, function()
             ue.sub_time("f:chatkey", chat.on_esc)
         end
         if chat.frame_wanted() then ue.sub_time("f:chat", chat.frame_tick) end
+        if emotes.frame_wanted() then ue.sub_time("f:emotes", emotes.frame_tick) end
     end)
     log.info("v%s running", VERSION)
 end)
@@ -439,6 +461,10 @@ add("sdcoop_status", "session status", function(_, reply)
     pcall(function() reply(lamps.status_line()) end)
     pcall(function() reply(down.status_line()) end)
     pcall(function() reply(chat.status_line()) end)
+    pcall(function() reply(emotes.status_line()) end)
+    pcall(function() reply(useanim.status_line()) end)
+    pcall(function() reply(clear.status_line()) end)
+    pcall(function() reply(qol.status_line()) end)
     pcall(function() reply(perf.peek("status", ue.task_stats)) end)   -- read-only: the [PERF] window goes on
     pcall(function() reply(speed.status_line()) end)   -- game speed / timer drift here (sdc_speed)
     pcall(function() reply(npc.status_line()) end)

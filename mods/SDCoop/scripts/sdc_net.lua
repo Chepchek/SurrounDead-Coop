@@ -248,6 +248,7 @@ for _, k in ipairs({
     "GOTO", "GOTOST", "GOTOASK", "GOTOANS", "GOTOACK",   -- sdc_players: teleport to a friend
     "MKSYNC", "MKREQ", "MKDEL",          -- sdc_playermarks: a map marker placed / removed, the list back
     "ACCESS", "KICK", "HOSTMENU", "RULES",   -- join approval, kick, host menu, rules
+    "CLRS", "CLR", "CLRB",               -- sdc_clear: the list of things taken away, one more, one back: in order
     "DICT", "DICTQ",                     -- sdc_dict: a dictionary question / answer
 }) do FAST[k] = true end
 M.FAST = FAST

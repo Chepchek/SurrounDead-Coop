@@ -851,6 +851,13 @@ local function on_table_msg(f, pc)
     end
     local comp = station and ue.prop(station, "BP_JigMultiplayer")
     if not ue.valid(comp) then
+        -- a client also reports a station another player opened (its copy of
+        -- that player runs the same step): far from it, nothing is wrong
+        local own = ue.location(pawn)
+        if own and dist2(own, at) > USE_REACH * USE_REACH then
+            log.debug("stations: %s reports a %s used by another player: ignored", ue.short(pawn), cls)
+            return
+        end
         M.stats.disasm_refused = M.stats.disasm_refused + 1
         log.warn("stations: %s uses a %s at (%.0f, %.0f, %.0f) that is not on the host: its crafts there will fail",
             ue.short(pawn), cls, at.X, at.Y, at.Z)

@@ -58,6 +58,8 @@ M.GROUPS = {
     } },
     { id = "keys", items = {
         S("menu_key", "me", "restart"), S("players_hud_key", "me", "restart"), S("chat_key", "me"),
+        S("emote_wheel", "me"), S("emote_key", "me"), S("clear_key", "me"),
+        S("stow_key", "me"),
         S("vehicle_seat_key", "me"),
     } },
     { id = "debug", items = { S("debug", "me"), S("log_batch_always", "me") } },
@@ -76,6 +78,7 @@ M.RULES = {
     S("refuse_older_mod", "host"),
     S("friendly_fire", "host"), S("down_enabled", "host", nil, { "down_bleedout_s" }), S("coop_sleep_all", "host"),
     S("client_sleep_skips_night", "host"), S("teleport_to_players", "host"), S("client_cheats", "host"),
+    S("clear_objects", "host"), S("clear_by_friends", "host"),
 }
 
 -- Every setting the panel can change (the tabs' own fields too).
@@ -117,6 +120,8 @@ M.SHORT = {
     player_names_near = { "Имя видно всегда, если игрок ближе, м", "Name always shows when closer than, m" },
     chat = { "Enter открывает строку чата внизу слева. Выключено: вы не видите сообщений и не пишете.",
              "Enter opens the chat line, bottom left. Off: you see no messages and can't write." },
+    emote_wheel = { "Держите G, наведите мышью на эмоцию и отпустите. Другие игроки её увидят.",
+                    "Hold G, point at an emote with the mouse and let go. The other players see it." },
     chat_sound = { "Тихий щелчок, когда приходит сообщение.", "A quiet click when a message comes." },
     player_event_notes = { "Сообщения о том, что игрок погиб или снова в игре.",
                            "Messages that a player died or is back in the game." },
@@ -213,6 +218,16 @@ M.SHORT = {
     menu_key = { "Клавиша этой панели", "The key of this panel" },
     players_hud_key = { "Клавиша таблицы игроков", "The key of the player table" },
     chat_key = { "Клавиша чата (Enter, Slash…)", "The chat key (Enter, Slash…)" },
+    emote_key = { "Клавиша колеса эмоций", "The emote wheel key" },
+    clear_key = { "Клавиша уборки предметов", "The key that clears things away" },
+    stow_key = { "Клавиша: вещи из рюкзака — в ящики рядом, где уже лежат такие же",
+                 "The key: things in the backpack go into boxes nearby that hold the same" },
+    reload_back = { "При перезарядке старый магазин ложится на место нового, если помещается.",
+                    "When you reload, the old magazine goes where the new one lay, if it fits." },
+    quick_swap = { "Перетащите оружие, шлем, батарейку или фильтр на занятое место: старая вещь уйдёт в инвентарь.",
+                   "Drag a weapon, helmet, battery or filter onto a taken place: the old one goes to the inventory." },
+    ctrl_bags = { "Ctrl + щелчок достаёт вещь из сумки в инвентаре, а при открытой сумке кладёт в неё.",
+                  "Ctrl + click takes an item out of a bag in the inventory, or puts it into the open bag." },
     vehicle_seat_key = { "Клавиша смены места в машине", "The key that changes seats in a car" },
     debug = { "Подробные записи в UE4SS.log. Включайте, когда разработчик просит лог.",
               "Detailed lines in UE4SS.log. Turn it on when the developer asks for a log." },
@@ -233,6 +248,10 @@ M.SHORT = {
                             "The sdcoop_goto command in the game console. To the host at once, to another player with their consent." },
     client_cheats = { "Подключённым игрокам доступно отладочное меню игры: предметы, неуязвимость, полёт.",
                       "Joined players can use the game's debug menu: items, invulnerability, flying." },
+    clear_hint = { "Строка под прицелом, когда инструмент в руках и предмет можно убрать.", "A line under the crosshair when a thing can be cleared and the tool is in hand." },
+    clear_objects = { "Мусор, мебель, заграждения и разбитые машины можно убрать ломом, молотком, кувалдой, киркой или ледорубом: держите U. Инструмент изнашивается.",
+                      "Rubbish, furniture, road blocks and wrecks can be cleared with a crowbar, hammer, sledgehammer, pickaxe or ice axe: hold U. The tool wears down." },
+    clear_by_friends = { "Выключено: убирать предметы можете только вы.", "Off: only you can clear things away." },
     max_players = { "Считая вас. 0: без ограничения.", "You included. 0: no limit." },
 }
 
@@ -240,7 +259,7 @@ M.SHORT = {
 M.LABEL = {
     player_names_range = true, player_names_near = true, respawn_delay = true, unstuck_cooldown = true,
     infestation_xp_radius_m = true, persist_period = true, backup_keep = true, menu_key = true,
-    players_hud_key = true, chat_key = true, vehicle_seat_key = true,
+    players_hud_key = true, chat_key = true, emote_key = true, clear_key = true, stow_key = true, vehicle_seat_key = true,
     max_players = { "Игроков не больше", "Players at most" },
 }
 

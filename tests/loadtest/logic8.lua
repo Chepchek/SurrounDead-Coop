@@ -133,7 +133,10 @@ handlers.STABLE({ "2", "/Game/L.L:PersistentLevel.BP_CookingStation_C_3", "BP_Co
 assert(#set_calls == 1 and set_calls[1].t == 2 and set_calls[1].st == hstove, "SetItemsToCraft not called")
 assert(has_log("recipe table 2 of BP_CookingStation_C_3 set on the host for guest: 23 recipes (were 0)"), "table log")
 -- a station the host does not have
+-- (one far from the player is another player's: no warning)
 handlers.STABLE({ "2", "/Game/L.L:PersistentLevel.Nope", "BP_CookingStation_C", "5000", "0", "0" }, pc)
+assert(not has_log("that is not on the host", "warn"), "a station another player uses was reported")
+handlers.STABLE({ "2", "/Game/L.L:PersistentLevel.Nope", "BP_CookingStation_C", "900", "0", "0" }, pc)
 assert(has_log("that is not on the host: its crafts there will fail", "warn"), "missing station not reported")
 print("host: recipe table set on the host's station, missing station reported")
 

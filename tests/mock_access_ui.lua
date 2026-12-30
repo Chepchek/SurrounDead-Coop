@@ -227,6 +227,19 @@ check(vis(UI.world_rows.allowed.empty)
     "the allowed list: empty")
 check(vis(UI.world_rows.bans.empty) and not vis(UI.world_unban_all), "bans: nobody, no Clear all")
 check(vis(UI.world_save_row) and m.can_save, "in a world: Save the world now")
+do  -- things taken out of the world (sdc_clear)
+    local was, left, called = package.loaded["sdc_clear"], 0, nil
+    package.loaded["sdc_clear"] = { count = function() return left end, restore_last = function() called, left = "last", left - 1 end }
+    UI.refresh_world()
+    check(not vis(UI.world_clear_row), "nothing taken away: no row")
+    left = 1
+    UI.refresh_world()
+    check(vis(UI.world_clear_row) and UI.world_model().cleared == 1, "something taken away: the row with its buttons")
+    UI.on_world_clear("restore_last")
+    check(called == "last" and not vis(UI.world_clear_row), "Bring back the last one: done, the row goes")
+    package.loaded["sdc_clear"] = was
+    UI.refresh_world()
+end
 saves = 0
 UI.on_world_mode("approve")
 m = UI.world_model()

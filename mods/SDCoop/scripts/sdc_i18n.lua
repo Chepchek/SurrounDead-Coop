@@ -1338,6 +1338,66 @@ M.DESC_EN.chat_sound = "A quiet click when another player's message comes (at mo
 M.DESC_EN.chat_key = "The key that opens the chat, as an Unreal key name: Enter, Slash... (not the names menu_key uses; not vehicle_seat_key, G). Sending is always Enter, closing Esc"
 M.LABEL.chat = { "Чат (Enter)", "Chat (Enter)" }
 M.LABEL.chat_sound = { "Звук сообщений чата", "Chat message sound" }
+-- sdc_emotes: the wheel's sectors and the settings
+M.STR.ru.emote_sit = "Сесть / встать"
+M.STR.en.emote_sit = "Sit / get up"
+M.STR.ru.emote_kneel = "На колено"
+M.STR.en.emote_kneel = "Kneel"
+M.STR.ru.emote_smoke = "Закурить"
+M.STR.en.emote_smoke = "Smoke"
+M.STR.ru.emote_read = "Читать"
+M.STR.en.emote_read = "Read"
+M.STR.ru.emote_drink = "Выпить"
+M.STR.en.emote_drink = "Drink"
+M.DESC_EN.emote_wheel = "Emote wheel in co-op: hold emote_key, point at an emote with the mouse and let go. Other players with this version of the mod see emotes, and see you sit on the ground (with the game's key too). No items are used up"
+M.DESC_EN.emote_key = "The key of the emote wheel, as an Unreal key name: G, U, P, I... Works on foot; in a vehicle G moves a passenger to another seat (vehicle_seat_key). Empty = no key"
+M.LABEL.emote_wheel = { "Колесо эмоций", "Emote wheel" }
+-- sdc_clear: the timer bar, the World tab's row, the settings
+M.STR.ru.clear_bar_trash = "Убираю мусор"
+M.STR.en.clear_bar_trash = "Clearing rubbish"
+M.STR.ru.clear_bar_soft = "Разбираю мебель"
+M.STR.en.clear_bar_soft = "Taking furniture apart"
+M.STR.ru.clear_bar_wood = "Разбираю мебель"
+M.STR.en.clear_bar_wood = "Taking furniture apart"
+M.STR.ru.clear_bar_metal = "Разбираю на металл"
+M.STR.en.clear_bar_metal = "Taking it apart for scrap"
+M.STR.ru.clear_bar_barrier = "Убираю заграждение"
+M.STR.en.clear_bar_barrier = "Removing the barrier"
+M.STR.ru.clear_bar_wreck = "Разбираю машину"
+M.STR.en.clear_bar_wreck = "Taking the wreck apart"
+M.STR.ru.wa_clear_title = "Убранные предметы: %d"
+M.STR.en.wa_clear_title = "Things taken away: %d"
+M.STR.ru.wa_btn_clear_last = "Вернуть последний"
+M.STR.en.wa_btn_clear_last = "Bring back the last one"
+M.STR.ru.wa_btn_clear_near = "Вернуть всё в 20 м от меня"
+M.STR.en.wa_btn_clear_near = "Bring back all within 20 m"
+M.DESC_EN.clear_objects = "Host and single player: rubbish, furniture, road blocks and wrecks can be taken away by holding clear_key, with a crowbar, hammer, sledgehammer, pickaxe or ice axe in hand; it wears down and breaks. Every player with this version of the mod sees it, and it is saved with the world; the host brings things back with the buttons on the World tab. Off: what is gone stays gone, nothing new can be taken away"
+M.DESC_EN.clear_by_friends = "Host: joined players can take things away too (clear_objects). Off = only the host"
+M.DESC_EN.clear_key = "The key that takes a thing away, as an Unreal key name: U, P, I... Hold it while looking at the thing from close by. Empty = no key"
+M.DESC_EN.clear_hint = "A line under the crosshair when you look at a thing that can be taken away with the tool in hand (clear_objects)"
+M.STR.ru.clear_hint_take = "[%s] держать %d с: разобрать. Износ инструмента: %d"
+M.STR.en.clear_hint_take = "Hold [%s] for %d s to take it apart. Tool wear: %d"
+M.STR.ru.clear_hint_trash = "[%s] держать %d с: убрать. Износ инструмента: %d"
+M.STR.en.clear_hint_trash = "Hold [%s] for %d s to clear it. Tool wear: %d"
+M.LABEL.clear_hint = { "Подсказка об уборке", "Clearing hint" }
+M.LABEL.clear_objects = { "Уборка предметов", "Clearing things away" }
+M.LABEL.clear_by_friends = { "Друзья тоже убирают предметы", "Friends can clear things too" }
+M.DESC_EN.map_hide_me = "Hide from players: you are not on their maps and compasses, and you do not see them on yours. Switched by a box on the big map"
+M.LABEL.map_hide_me = { "Скрыться от игроков", "Hide from players" }
+M.STR.ru.map_hide_me_box = "Скрыться от игроков (и не видеть их)"
+M.STR.en.map_hide_me_box = "Hide From Players (And Not See Them)"
+M.DESC_EN.reload_back = "When you reload, the old magazine goes where the new one lay, if it fits"
+M.DESC_EN.quick_swap = "Drag a weapon, a helmet, a battery or a filter right onto a taken place: the old one goes to the inventory by itself"
+M.DESC_EN.ctrl_bags = "Ctrl + click while no box is open: an item in a bag that lies in the inventory goes to the pockets and the backpack; with a bag open, an item from the inventory goes into it"
+M.DESC_EN.stow_menu = "The entry \"Quick Stow\" in the menu of a storage box: things in the worn backpack go into boxes within 15 m that already hold the same kind. Weapons, magazines, bags and everything in clothes and the vest stay. The host needs this version of the mod"
+M.DESC_EN.stow_key = "A key for the same (\"Quick Stow\"), as an Unreal key name: P, I... Empty = no key"
+M.LABEL.stow_menu = { "«Быстро разложить» в меню ящика", "Quick Stow in a box's menu" }
+M.STR.ru.stow_menu_entry = "Быстро разложить"
+M.STR.en.stow_menu_entry = "Quick Stow"
+M.LABEL.reload_back = { "Магазин на прежнее место", "Magazine back in its place" }
+M.LABEL.quick_swap = { "Замена вещей перетаскиванием", "Swap by dragging" }
+M.LABEL.ctrl_bags = { "Ctrl для сумок", "Ctrl with bags" }
+M.LABEL.stow_key = { "Клавиша «Быстро разложить»", "Quick Stow key" }
 -- sdc_down: knockdown and revive by a teammate (host rule down_enabled)
 M.DESC_EN.down_enabled = "Host: knockdown and revive by a teammate. A deadly hit does not kill at once when someone in the world can help (a player with this version of the mod): the player sits on the ground for down_bleedout_s seconds, a teammate gets them up by looking at them and holding the interact key (F) for 5 seconds; health after that: as before the hit, at least 10 and at most 25. Zombies leave a downed player alone and players can't hurt them; hold F for 3 seconds to give up. Hunger, thirst, radiation, drowning and infection kill as usual. Never in single player; clients don't need to set it: the host decides"
 M.DESC_EN.down_bleedout_s = "Host: how many seconds a downed player lies before dying (knockdown: down_enabled; 15 to 300)"

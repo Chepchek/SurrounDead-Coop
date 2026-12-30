@@ -85,6 +85,9 @@ The mod never ships game assets and never edits `.pak` files; it only calls the 
 | `sdc_geiger.lua` | Every player hears only their own dosimeter; radiation stops on leaving a zone. |
 | `sdc_whistle.lua` | Other players' distraction whistle. |
 | `sdc_ownsounds.lua` | Sounds the game plays only on the owner's machine, relayed to others. |
+| `sdc_emotes.lua` | The emote wheel (`EMOTE`) and sitting on the ground (`EMOSIT`), seen by the other players. |
+| `sdc_useanim.lua` | Item-use animations (eating, healing, repairing, reading) of the other players: the game plays them on the user's machine only (`USEANIM`). |
+| `sdc_maphide.lua` | The "Hide From Players" checkbox on the game's big map. |
 
 ### Combat
 | File | What it does |
@@ -126,11 +129,13 @@ The mod never ships game assets and never edits `.pak` files; it only calls the 
 | `sdc_deathbox.lua` | A dead player's loot box (run by `sdc_containers`): the host removes it once nothing visible is left in it (`DBOXGONE` takes its death marker off clients). |
 | `sdc_tools.lua` | Worn tools whose checks read the host's data (binoculars, night vision). |
 | `sdc_hudmods.lua` | The HUD gear icons for clients (run by `sdc_geiger`): respirator filter from the host's radiation timer (`RESPUI`), flashlight / night vision icons restored when the game's own call was lost. |
+| `sdc_qol.lua` | Inventory shortcuts: quick swap by dragging, the old magazine back to its place, Ctrl for bags, "Quick Stow" into nearby boxes (`STOW`), the number of things in a box for a client (`BOXN`). |
 
 ### World
 | File | What it does |
 |---|---|
 | `sdc_world.lua` | Searched containers and refills (placed boxes by level path, camp / POI boxes by class and place), doors, trees/rocks/scrap harvesting, buildings and moved furniture, trash, barrels, infestations, camps/settlements from the host, horde bosses. Its own send queue keeps bursts from flooding a client.; landmine explosions (`WMINE`: the host's explosion shown on clients with the game's own effects, a client's shot sets off the host's mine). |
+| `sdc_clear.lua` | Removing trash, furniture, barriers and car wrecks with a tool in hand, for everyone and across saves; the host can bring them back. |
 | `sdc_sync.lua` | Time and weather, pause, AI replication rate, sound relays, movement fixes. |
 | `sdc_events.lua` | The game's random world events (crashed helicopters, abandoned trucks): their sound, notice, map marker and wreck from the host on every client (`WEVT`). |
 | `sdc_rename.lua` | Renaming storage buildables: the game's rename window on the client's screen, the name set by the host with the game's own function and sent to everyone (`RNOPEN` / `RNREQ` / `RNAME` / `RNAMEQ`). |

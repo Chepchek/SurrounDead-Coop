@@ -2750,6 +2750,18 @@ local function build_world()
     vadd(UI.world_save_row, caption("wa_save_cap"), 0, 0)
     vadd(c1, UI.world_save_row, 0, 0)
     show(UI.world_save_row, false)
+    -- things taken out of the world (sdc_clear): back again
+    UI.world_clear_row = new("VerticalBox")
+    vadd(UI.world_clear_row, line(), 14, 12)
+    UI.world_clear_title = text("", 15, C.text, { bold = true, wrap = true })
+    vadd(UI.world_clear_row, UI.world_clear_title, 0, 6)
+    for _, b in ipairs({ { "wa_btn_clear_last", "restore_last" }, { "wa_btn_clear_near", "restore_near" } }) do
+        local cb, crec = button(b[1], nil, function() UI.on_world_clear(b[2]) end)
+        gate(crec, host, UI.world_clear_row)
+        vadd(UI.world_clear_row, cb, 0, 6)
+    end
+    vadd(c1, UI.world_clear_row, 0, 0)
+    show(UI.world_clear_row, false)
 
     -- the world's rules for the players (sdc_uitext.RULES; applied at once):
     -- friendly fire, knockdown, sleep, moving to each other, the game's cheats
@@ -2880,6 +2892,8 @@ function UI.world_model()
     end
     m.unban_sure = #m.bans > 0 and UI.unban_all_at ~= nil and os.clock() - UI.unban_all_at <= BAN_CONFIRM_S
     m.saving = call("saving") == true
+    local cl = package.loaded["sdc_clear"]
+    m.cleared = type(cl) == "table" and cl.count and not UI.real_menu() and cl.count() or 0
     m.can_save = m.host and type(a.save_world) == "function" and not UI.real_menu()
     return m
 end
@@ -2891,7 +2905,7 @@ function UI.refresh_world()
     local m = UI.world_model()
     local parts = { tostring(m.host), tostring(m.edit), m.guest or "", m.mode or "", m.caption or "", m.limit or "",
                     tostring(m.show_waiting), tostring(m.show_recent), tostring(m.can_save), tostring(m.saving),
-                    tostring(m.unban_sure), tostring(m.show_pw), m.pw_state or "" }
+                    tostring(m.unban_sure), tostring(m.show_pw), m.pw_state or "", tostring(m.cleared) }
     for _, list in ipairs({ m.waiting, m.recent, m.allowed, m.bans }) do
         parts[#parts + 1] = "#" .. #list
         for _, r in ipairs(list) do
@@ -2926,6 +2940,8 @@ function UI.refresh_world()
     show(UI.world_unban_all, #m.bans > 0)
     pcall(function() UI.world_unban_all_text:SetText(FText(T(m.unban_sure and "btn_ban_sure" or "btn_unban"))) end)
     show(UI.world_save_row, m.can_save)
+    pcall(function() UI.world_clear_title:SetText(FText(T("wa_clear_title", m.cleared))) end)
+    show(UI.world_clear_row, m.cleared > 0)
 end
 
 -- The World tab's buttons: the row's item at click time; drawn again at once.
@@ -2997,6 +3013,14 @@ function UI.on_world_unban_all()
 end
 
 function UI.on_world_save() world_act("save_world") end
+
+function UI.on_world_clear(fn)
+    local cl = package.loaded["sdc_clear"]
+    local ok, err = pcall(function() cl[fn]() end)
+    if not ok then log.err("ui: world: %s: %s", fn, tostring(err)) end
+    UI.world_sig = nil
+    pcall(UI.refresh_world)
+end
 
 -- A world rule was changed (already in the config and saved, as every
 -- field): the players hear of a friendly fire or knockdown switch from
@@ -5464,6 +5488,17 @@ local function apply_test(k, v)
             end
         end
         log.info("ui: test: journal tab %s (%d journal widget(s), ok=%s)", tostring(v), #arr, tostring(okj))
+    elseif k == "emote" then
+        -- the emote wheel without a mouse: a name plays it, "wheel" shows the wheel, "close" hides it
+        local em = package.loaded["sdc_emotes"]
+        log.info("ui: test: emote=%s -> %s", log.ascii(v), tostring(em and em.command(tostring(v))))
+    elseif k == "clear" then
+        -- taking things away without the key: aim, take, last, near (sdc_clear)
+        local cl = package.loaded["sdc_clear"]
+        log.info("ui: test: clear=%s -> %s", log.ascii(v), log.ascii(tostring(cl and cl.command(tostring(v)))))
+    elseif k == "qol" then
+        local q = package.loaded["sdc_qol"]
+        log.info("ui: test: qol=%s -> %s", log.ascii(v), log.ascii(tostring(q and q.command(tostring(v)))))
     elseif k == "selftest" then
         -- the in-game self test (sdc_selftest, config selftest): 1 = start on this client, 0 = stop
         local st = package.loaded["sdc_selftest"]

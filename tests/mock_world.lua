@@ -1085,12 +1085,22 @@ do
     local pc1 = param(crate_cls)
     fire(CW, "/Script/Engine.GameplayStatics:BeginDeferredActorSpawnFromClass", param(nil), param(cpoi), pc1, param({}))
     check(pc1._v()._name == "Object" and cpoi._valid, "client POI's own crate / boss blocked, the POI stays")
+    local gun_c = new(CW, { "BlueprintGeneratedClass" }, "BP_BarrettM82Pickup_C", {}, {}, "/Game/Inventory/Items/BP_BarrettM82Pickup.BP_BarrettM82Pickup_C")
+    local ccrate = new(CW, { "BP_GuaranteedSpawner_Classified_C", "BP_GuaranteedSpawner_C" }, "BP_GuaranteedSpawner_Classified_C_3", { Role = 3 })
+    local gp1 = param(gun_c)
+    fire(CW, "/Script/Engine.GameplayStatics:BeginDeferredActorSpawnFromClass", param(nil), param(ccrate), gp1, param({}))
+    check(gp1._v()._name == "Object" and ccrate._valid, "client classified crate's own weapon blocked, the crate stays")
     WORLD = HW
     local hnestp = new(HW, { "BP_PrimaryInfestation_C", "BP_Infestation_C" }, "BP_PrimaryInfestation_C_7", { Role = 3 })
     local hhorde = new(HW, { "BlueprintGeneratedClass" }, "BP_Zombie_Infected_Horde_C", {}, {}, "/Game/AI/Zombies/BP_Zombie_Infected_Horde.BP_Zombie_Infected_Horde_C")
     local hp2 = param(hhorde)
     fire(HW, "/Script/Engine.GameplayStatics:BeginDeferredActorSpawnFromClass", param(nil), param(hnestp), hp2, param({}))
     check(hp2._v() == hhorde, "host nest's wave untouched")
+    local gun_h = new(HW, { "BlueprintGeneratedClass" }, "BP_BarrettM82Pickup_C", {}, {}, "/Game/Inventory/Items/BP_BarrettM82Pickup.BP_BarrettM82Pickup_C")
+    local hcrate = new(HW, { "BP_GuaranteedSpawner_Classified_C", "BP_GuaranteedSpawner_C" }, "BP_GuaranteedSpawner_Classified_C_3", { Role = 3 })
+    local gp2 = param(gun_h)
+    fire(HW, "/Script/Engine.GameplayStatics:BeginDeferredActorSpawnFromClass", param(nil), param(hcrate), gp2, param({}))
+    check(gp2._v() == gun_h, "host classified crate's weapon untouched")
 end
 
 print("== 18. world events: airdrops, jets, blood moon")
@@ -1563,6 +1573,42 @@ do
     advance(5); WORLD = CW; C.world._t.client_only_pass()
     check(destroys == 2, "after the reset: a camp with the old address and name is removed (" .. destroys .. ")")
     camp._valid = false
+end
+
+print("== [Looted] of the box looked at survives another box's refill (a bug of the game)")
+do
+    WORLD = HW
+    local text = "[Looted]"
+    local seen = new(HW, { "BP_LootContainer_C" }, "SeenBox", { ContainerLooted = true })
+    local w = new(HW, { "BP_LootContainerWidget_C" }, "LootW", { ContainerREF = seen,
+        AdditionalTxt = { SetText = function(_, v) text = type(v) == "table" and v:ToString() or v end } })
+    local hud = new(HW, { "HUD_Game_C" }, "Hud", { LootContainerWidget = w })
+    local keep = H.ue.local_pc
+    H.ue.local_pc = function() return { GetHUD = function() return hud end } end
+    local function refill() text = "" fire(HW, "/Game/Inventory/Containers/BP_LootContainer.BP_LootContainer_C:Bind_Refill", param(hbox)) H.world.tick() end
+    refill() check(text == "[Looted]", "put back (" .. tostring(text) .. ")")
+    seen._p.MarkedAsStorageContainer = true refill() check(text == "[Storage]", "a storage box: its own line")
+    seen._p.ContainerLooted = false refill() check(text == "", "the box itself refilled: stays off")
+    H.ue.local_pc = keep
+end
+
+print("== what sdc_clear uses of this module")
+do
+    WORLD = HW
+    local w = H.world
+    local ism = new(HW, { "HierarchicalInstancedStaticMeshComponent" }, "HISM_clear", {}, {
+        GetInstanceTransform = function(_, i, out) out.OutInstanceTransform = { Translation = { X = 10 + i, Y = 20, Z = 30 } }; return true end })
+    local okt, tf = pcall(w.ism.transform, ism, 2)
+    check(okt and type(tf) == "table" and tf.Translation.X == 12, "ism.transform reads an instance")
+    local oki, i = pcall(w.ism.instance, ism, { X = 12, Y = 20, Z = 30 }, 2)
+    check(oki and i == 2, "ism.instance finds it by index and place")
+    local okg, g = pcall(w.give, new(HW, { "BP_PlayerCharacter_C" }, "Nobody", {}), nil, 1)
+    check(okg and not g, "give: a character without an inventory: refused, no error")
+    local own = new(HW, { "BP_PlayerCharacter_C" }, "OwnOne", {})
+    local argc = 0
+    own._p.BP_JigMultiplayer = new(HW, { "BP_JigMultiplayer_C" }, "OwnJig", {}, { JigTryAddItemSomewhere = function(_, ...) argc = select("#", ...) end })
+    check(w.give(own, {}, 2) == true and argc == 7, "give: the own player: the game's function with all 7 parameters (" .. argc .. ")")
+    check(type(w.pack) == "function" and type(w.unpack) == "function", "pack / unpack")
 end
 
 print(fails == 0 and "ALL OK" or (fails .. " FAILED"))

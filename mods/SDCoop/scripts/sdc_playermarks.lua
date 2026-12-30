@@ -93,8 +93,9 @@
 --                                                    the markers that client sees
 --                                                    (20 per message; on change, after
 --                                                    its HI, every 30 s)
---   client -> host : MYGPS|<0|1>                     own GPS state (on change, every 10 s)
---   host -> clients: PINFO|<player id>|<0|1>|<name>  name + GPS of every player
+--   client -> host : MYGPS|<0|1>|<0|1>               own GPS state, hidden (map_hide_me)
+--                                                    (on change, the verify every 60 s)
+--   host -> clients: PINFO|<player id>|<0|1>|<name>|<0|1> name + GPS + hidden of every player
 --                                                    (on change, to a client after its HI,
 --                                                    to everybody every 10 s)
 --   host -> client : PPOS|<player id>|<x>|<y>|<z>    any player more than 100 m away
@@ -104,6 +105,11 @@
 --                                                    (data asset paths, "" = empty;
 --                                                    on change and every 10 s)
 -- Player id = APlayerState.PlayerId (the same on every machine).
+--
+-- HIDDEN PLAYERS (map_hide_me, the box on the big map: sdc_maphide). A hidden
+-- player has no marker on anybody's map and compass and sees nobody's. The
+-- host sends no PPOS about them and none to them. Names over characters and
+-- the markers players place by hand stay.
 --
 -- Every engine object is looked up again (or re-validated) right before use;
 -- wrappers kept between ticks (our own proxy actors, our marker widgets while
@@ -118,6 +124,7 @@ local cfg = require("sdc_config")
 local net = require("sdc_net")
 local netsync = require("sdc_netsync")
 local wire = require("sdc_wire")
+local maphide = require("sdc_maphide")
 
 local M = {
     stats = { tags = 0, markers = 0, proxies = 0, relayed = 0 },
@@ -187,7 +194,7 @@ local DEFAULT_NAME = "Игрок"
 -- ---------------------------------------------------------------------------
 
 local info = {}          -- [player id] = { name = string, gps = bool }
-local my = { gps = nil, sent = nil, sent_at = -1000 }
+local my = { gps = nil, sent = nil, sent_at = -1000 }   -- sent = "<gps>|<hidden>"
 local host = nil         -- host-side bookkeeping (new_host_state)
 local relay = {}         -- client: [player id] = { X, Y, Z, t }
 local others = {}        -- [player id] = character of another player on this machine (<= 1 s old)
@@ -205,7 +212,7 @@ local warned = {}
 
 -- [remote player key] tables; hud_warned = the character last warned about
 local function new_host_state()
-    return { client_gps = {}, synced = {}, sig = {}, equip_sent = {}, equip_at = {}, hud_warned = {}, cvars = {},
+    return { client_gps = {}, client_hid = {}, synced = {}, sig = {}, equip_sent = {}, equip_at = {}, hud_warned = {}, cvars = {},
              last_resync = -1000, ppos = {} }
 end
 host = new_host_state()
@@ -617,8 +624,10 @@ local function own_tick(now)
         log.info("playermarks: own GPS %s", g and "equipped" or "not equipped")
         my.gps = g
     end
-    if S.role == "client" and (my.sent ~= g or now - my.sent_at >= GPS_RESEND_S) then
-        if net.send_to_host("MYGPS", g and "1" or "0") then my.sent, my.sent_at = g, now end
+    local gs, hs = g and "1" or "0", maphide.hidden() and "1" or "0"
+    local say = gs .. "|" .. hs
+    if S.role == "client" and (my.sent ~= say or now - my.sent_at >= GPS_RESEND_S) then
+        if net.send_to_host("MYGPS", gs, hs) then my.sent, my.sent_at = say, now end
     end
 end
 
@@ -627,13 +636,13 @@ end
 -- ---------------------------------------------------------------------------
 
 local function send_info(pc, id, i)
-    net.send_to(pc, "PINFO", id, i.gps and "1" or "0", i.name)
+    net.send_to(pc, "PINFO", id, (i.gps and not i.hid) and "1" or "0", i.name, i.hid and "1" or "0")
 end
 
 local function host_tick(now)
     local want = {}
     local me = local_id()
-    if me then want[me] = { name = cfg.player_name(), gps = my.gps == true } end
+    if me then want[me] = { name = cfg.player_name(), gps = my.gps == true, hid = maphide.hidden() } end
     for key, r in pairs(S.remote or {}) do
         if r.hello and ue.valid(r.pc) then
             local id = pc_id(r.pc)
@@ -674,7 +683,8 @@ local function host_tick(now)
                     log.info("playermarks: player %d (%s) GPS: client says %s, host copy says %s",
                         id, tostring(r.name), tostring(said), tostring(copy))
                 end
-                want[id] = { name = tostring(r.name or ""), gps = said == true or copy == true }
+                want[id] = { name = tostring(r.name or ""), gps = said == true or copy == true,
+                    hid = host.client_hid[key] ~= false }   -- not known until its first MYGPS
             end
         end
     end
@@ -682,8 +692,8 @@ local function host_tick(now)
     local pcs = S.remote_pcs or {}
     for id, w in pairs(want) do
         local cur = info[id]
-        if not cur or cur.name ~= w.name or cur.gps ~= w.gps then
-            log.info("playermarks: player %d '%s' GPS %s", id, w.name, w.gps and "on" or "off")
+        if not cur or cur.name ~= w.name or cur.gps ~= w.gps or cur.hid ~= w.hid then
+            log.info("playermarks: player %d '%s' GPS %s%s", id, w.name, w.gps and "on" or "off", w.hid and ", hidden" or "")
             for _, pc in ipairs(pcs) do send_info(pc, id, w) end
         end
     end
@@ -734,19 +744,25 @@ local function host_tick(now)
     for key in pairs(host.synced) do
         if not (S.remote or {})[key] then
             host.synced[key], host.client_gps[key], host.sig[key] = nil, nil, nil
+            host.client_hid[key] = nil
             host.equip_sent[key], host.equip_at[key], host.hud_warned[key] = nil, nil, nil
             host.ppos[key] = nil
         end
     end
 
     -- positions of every player (compass for all, map for GPS players) for
-    -- clients that are too far to have the character
-    for id in pairs(info) do
+    -- clients that are too far to have the character (nothing about a hidden
+    -- player, nothing to one)
+    for id, inf in pairs(info) do
         local p = (id == me) and own_character() or others[id]
         local loc = alive_character(p) and ue.location(p) or nil
         if loc then
             for _, pc in ipairs(pcs) do
-                if ue.valid(pc) and pc_id(pc) ~= id then
+                local to = ue.valid(pc) and pc_id(pc) or nil
+                if to and (inf.hid or (info[to] and info[to].hid)) then
+                    local told = host.ppos[ue.name(pc)]
+                    if told then told[id] = nil end   -- visible again: the position goes at once
+                elseif ue.valid(pc) and to ~= id then
                     local cp = ue.pawn_of(pc)
                     local cl = cp and ue.location(cp)
                     if not cl or dist(cl, loc) > RELAY_FAR_CM then
@@ -967,10 +983,11 @@ local function view_tick()
     local me = local_id()
     local compass_on = cfg.get("gps_compass") == true
     local map_on = cfg.get("gps_markers") == true
+    local hidden = maphide.hidden()
     local wanted = {}
     for id, i in pairs(info) do
         local on_map = map_on and i.gps
-        if id ~= me and (compass_on or on_map) then
+        if id ~= me and not hidden and not i.hid and (compass_on or on_map) then
             local p = others[id]
             if p and not alive_character(p) then p = nil end
             local pos = nil
@@ -983,7 +1000,7 @@ local function view_tick()
     end
 
     for id in pairs(proxies) do
-        if not wanted[id] then destroy_proxy(id, "left / dead / out of reach / markers off") end
+        if not wanted[id] then destroy_proxy(id, "left / dead / out of reach / hidden / markers off") end
     end
 
     -- markers belong to one map widget; a new character builds a new one
@@ -2386,6 +2403,11 @@ end
 function M.fast_tick()
     if not S or (S.role ~= "host" and S.role ~= "client") then return end
     local now = os.clock()
+    local mm, mw = map_widget()
+    if mw and ue.prop(mm, "MapToggled") == true then
+        local ok, err = pcall(maphide.poll, mw, S.role == "client" or not alone, M.tick)
+        if not ok then log.err_throttled("pm.maphide", "playermarks: the box on the map: %s", tostring(err)) end
+    end
     names_fast(now)
     proxies_fast()
     markers_fast()
@@ -2399,6 +2421,7 @@ function M.forget_world(why)
     relay = {}
     if S and S.role == "client" then info = {} end
     MK.reset()
+    maphide.forget()
     host = new_host_state()
     my.sent, my.sent_at = nil, -1000
     own_equip = { got = false, gps = "", compass = "" }
@@ -2410,16 +2433,17 @@ end
 -- ---------------------------------------------------------------------------
 
 function M.register_handlers()
-    -- client -> host: MYGPS|<0|1>
+    -- client -> host: MYGPS|<0|1>|<hidden 0|1>
     net.on("MYGPS", function(f, pc)
         if not S or S.role ~= "host" then return end
         host.client_gps[ue.name(pc)] = f[1] == "1"
+        host.client_hid[ue.name(pc)] = f[2] == "1"
     end)
-    -- host -> clients: PINFO|<player id>|<0|1>|<name>
+    -- host -> clients: PINFO|<player id>|<0|1>|<name>|<hidden 0|1>
     net.on("PINFO", function(f)
         local id = tonumber(f[1])
         if not id then return end
-        info[math.floor(id)] = { gps = f[2] == "1", name = f[3] or "" }
+        info[math.floor(id)] = { gps = f[2] == "1", name = f[3] or "", hid = f[4] == "1" }
     end)
     -- host -> client: PPOS|<player id>|<x>|<y>|<z>
     net.on("PPOS", function(f)
@@ -2515,7 +2539,7 @@ function M.report(out)
     end
     for id, i in pairs(info) do
         local r = relay[id]
-        out(string.format("  player %d '%s' gps=%s here=%s relay=%s", id, i.name, tostring(i.gps),
+        out(string.format("  player %d '%s' gps=%s hidden=%s here=%s relay=%s", id, i.name, tostring(i.gps), tostring(i.hid == true),
             tostring(others[id] ~= nil), r and string.format("%.0f,%.0f (%.1f s old)", r.X, r.Y, os.clock() - r.t) or "-"))
     end
     for id, rec in pairs(proxies) do

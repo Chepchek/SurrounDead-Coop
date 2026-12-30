@@ -1009,14 +1009,47 @@ local function on_task_request(f, pc)
     end)
 end
 
+-- A crate opened on the host: every client's copy counts as opened too (Opened
+-- is not replicated, so a crate one player emptied could be opened again by
+-- the others and after a rejoin). QC|<x>|<y>|<z>|<open/already>, host -> client.
+local crate_by_request = false
+
+local function crate_opened(loc, pcs, how)
+    for _, pc in ipairs(pcs or {}) do
+        if ue.valid(pc) then
+            net.send_to(pc, "QC", string.format("%.0f", loc.X), string.format("%.0f", loc.Y), string.format("%.0f", loc.Z), how)
+        end
+    end
+end
+
+local function on_crate_state(f)
+    local x, y, z = tonumber(f[1]), tonumber(f[2]), tonumber(f[3])
+    if not (x and y and z) then return end
+    local how = f[4]
+    ue.game_thread("quests-qc-state", function()
+        if role() ~= "client" then return end
+        if how == "no" then return log.say("crate_no", "info", 6) end
+        for _, c in ipairs(ue.find_all(CRATE_SHORT)) do
+            local loc = ue.valid(c) and ue.location(c)
+            if loc and dist2(loc, { X = x, Y = y, Z = z }) < CRATE_MATCH * CRATE_MATCH and ue.prop(c, "Opened") ~= true then
+                ue.set_prop(c, "Opened", true)
+                log.info("quests: client: crate %s is open on the host: counts as opened here too", ue.short(c))
+            end
+        end
+        if how == "already" then log.say("crate_open", "info", 6) end
+    end)
+end
+
 local function on_crate_request(f, pc)
     ue.game_thread("quests-qc", function()
-        if role() ~= "host" or not cfg.get("quest_crate") or not ue.valid(pc) then return end
+        if role() ~= "host" or not ue.valid(pc) then return end
         local x, y, z = tonumber(f[1]), tonumber(f[2]), tonumber(f[3])
         local pawn = ue.pawn_of(pc)
         local ploc = pawn and ue.location(pawn)
         if not (x and y and z and ploc) then return end
         local want = { X = x, Y = y, Z = z }
+        -- the client's copy gives nothing by itself (sdc_world BLOCK): say so
+        if not cfg.get("quest_crate") then return crate_opened(want, { pc }, "no") end
         local best, bd = nil, CRATE_MATCH * CRATE_MATCH
         for _, c in ipairs(ue.find_all(CRATE_SHORT)) do
             local loc = ue.valid(c) and ue.location(c)
@@ -1025,16 +1058,21 @@ local function on_crate_request(f, pc)
         end
         if not best then
             log.warn("quests: host: crate opened by %s at %.0f,%.0f,%.0f not found on the host", ue.short(pc), x, y, z)
+            crate_opened(want, { pc }, "no")
             return
         end
         if ue.prop(best, "Opened") == true then
             log.info("quests: host: crate %s opened by %s is already open on the host", ue.short(best), ue.short(pc))
+            crate_opened(ue.location(best), { pc }, "already")
             return
         end
         ue.set_prop(best, "CurrentActor", pawn)
+        crate_by_request = true
         local ok, err = pcall(function() best:OpenContainer() end)
+        crate_by_request = false
         log.info("quests: host: crate %s opened for %s on the host (quest progress, lid, reward item): %s, Opened=%s",
             ue.short(best), ue.short(pc), ok and "ok" or tostring(err), tostring(ue.prop(best, "Opened")))
+        if ok then crate_opened(ue.location(best), S.remote_pcs, "open") end
     end)
 end
 
@@ -1122,11 +1160,21 @@ end
 -- Client: hooks
 -- ---------------------------------------------------------------------------
 
+-- (The client's crate would also throw out its own random weapon, which the
+-- host does not have: it fell out of the player's hands on every pickup.
+-- sdc_world PF.BLOCK_SPAWNERS "crate" stops it; the host's item replicates.)
 local function on_open_container(crate_p)
-    if role() ~= "client" or not cfg.get("quest_crate") then return end
+    if not cfg.get("quest_crate") then return end
     local crate = pget(crate_p)
     local loc = ue.location(crate)
     if not loc then return end
+    if role() == "host" then   -- the host's player opened it
+        if not crate_by_request then
+            ue.game_thread("quests-qc-host", function() crate_opened(loc, S.remote_pcs, "open") end)
+        end
+        return
+    end
+    if role() ~= "client" then return end
     log.info("quests: client: crate %s opened here; asking the host to open its copy", ue.short(crate))
     ue.game_thread("quests-qc-send", function()
         net.send_to_host("QC", string.format("%.0f", loc.X), string.format("%.0f", loc.Y), string.format("%.0f", loc.Z))
@@ -1732,7 +1780,9 @@ end
 
 function M.register_handlers()
     net.on("QT", function(f, pc) on_task_request(f, pc) end)
-    net.on("QC", function(f, pc) on_crate_request(f, pc) end)
+    net.on("QC", function(f, pc)
+        if role() == "client" then on_crate_state(f) else on_crate_request(f, pc) end
+    end)
     net.on("QB", function(f, pc) on_bounty_request(f, pc) end)
     net.on("QQ", function(f, pc) on_quest_request(f, pc) end)
     net.on("QS", function(f)

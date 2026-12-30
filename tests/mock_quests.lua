@@ -503,6 +503,31 @@ check(n_called(rcomp, "Save") == nsave + 1, "host: quest change saved 5 s later"
 check(quests.persist_delete("Slot1", "s765") == true, "host: persist_delete")
 check(not msgs("QS", false)[1], "host: no group QS in the own-quests mode")
 
+-- the classified crate: opened once on the host, every client told
+do
+    W.out = {}
+    local opens = 0
+    local crate = new({ "BP_GuaranteedSpawner_Classified_C", "BP_GuaranteedSpawner_C" }, "BP_GuaranteedSpawner_Classified_C_7",
+        { _loc = { X = 500, Y = 0, Z = 0 }, Opened = false })
+    rawget(crate, "_m").OpenContainer = function(self)
+        opens = opens + 1
+        self._p.Opened = true
+        fire(CRATE_OPEN, param(self))
+    end
+    from_client("SDC1|QC|510|0|0")
+    local qc = msgs("QC", false)
+    check(opens == 1 and #qc == 1 and qc[1].f[6] == "open", "host: a client's crate opens the host's copy; the clients are told once")
+    from_client("SDC1|QC|510|0|0")
+    qc = msgs("QC", false)
+    check(opens == 1 and #qc == 2 and qc[2].f[6] == "already" and qc[2].pc == rpc, "host: opened again: no second item, the player is told it is open")
+    crate:OpenContainer()
+    qc = msgs("QC", false)
+    check(#qc == 3 and qc[3].f[6] == "open", "host: opened by the host's player: the clients are told")
+    from_client("SDC1|QC|5000|0|0")
+    qc = msgs("QC", false)
+    check(#qc == 4 and qc[4].f[6] == "no" and qc[4].pc == rpc, "host: no such crate here: the player is told")
+end
+
 -- ============================================================== client
 quiet_print("== client")
 new_world(false)
@@ -563,6 +588,23 @@ check(#qq == 1 and qq[1].f[3] == "forget" and qq[1].f[4] == "/Game/Quests/Quests
     "client: journal forget -> QQ with the quest class")
 deliver("SDC1|QN|pinned")
 check(logged("Quest pinned to your map") ~= nil, "client: QN pinned shown")
+-- the classified crate
+do
+    local near = new({ "BP_GuaranteedSpawner_Classified_C", "BP_GuaranteedSpawner_C" }, "BP_GuaranteedSpawner_Classified_C_8",
+        { _loc = { X = 500, Y = 0, Z = 0 }, Opened = false })
+    local far = new({ "BP_GuaranteedSpawner_Classified_C", "BP_GuaranteedSpawner_C" }, "BP_GuaranteedSpawner_Classified_C_9",
+        { _loc = { X = 9000, Y = 0, Z = 0 }, Opened = false })
+    fire(CRATE_OPEN, param(near))
+    check(#msgs("QC", true) == 1, "client: a crate opened here -> QC to the host")
+    deliver("SDC1|QC|500|0|0|open")
+    check(near._p.Opened == true and far._p.Opened == false, "client: the crate opened on the host is open here, another one is not")
+    check(logged("This crate is already open") == nil, "client: no message for the normal open")
+    deliver("SDC1|QC|500|0|0|already")
+    check(logged("This crate is already open") ~= nil, "client: told when the crate was open already")
+    deliver("SDC1|QC|9000|0|0|no")
+    check(logged("did not open this crate") ~= nil and far._p.Opened == false, "client: told that the host did not open it")
+    check(#msgs("QC", true) == 1, "client: nothing sent back")
+end
 
 -- ============================================================== host, group design
 quiet_print("== host (group design)")
