@@ -76,7 +76,7 @@ Almost everything from single-player. Click a topic for the details:
 <details>
 <summary><b>Joining and saves</b></summary>
 
-- The clients' characters follow the host's saves: a world save keeps everyone's state, loading it brings everyone back to it; re-joining the same running world continues where you left.
+- The clients' characters follow the host's saves: a world save keeps everyone's state, loading it brings everyone back to it; re-joining the same running world, also after a connection drop, continues where you left.
 - The host opens their world with the "Co-op" button in the main menu and loads a save as usual. Friends join through Steam ("Join Game" in the friends list, or the "Play together" tab in the panel) or by IP.
 - The panel shows the player list: who is connecting, loading, in game, and their ping. A corner of the screen shows who is connected, through Steam or by IP, and the ping.
 - Who may join is the host's choice ("World" tab): everyone, by password, with your permission, or listed players only; older mod versions can be turned away; a player limit, kick and ban. Friends can be invited through Steam right from the panel.
@@ -168,9 +168,8 @@ Almost everything from single-player. Click a topic for the details:
 
 ## Not there yet / known issues
 
-- **Joining through Steam is new**: it has seen less testing than joining by IP. If Steam does not work, IP (Radmin VPN, ZeroTier, forwarding UDP 7777) works as before. A console window flashes for a moment when the game starts — that is the Steam helper starting.
+- **If joining through Steam does not work**, join by IP (Radmin VPN, ZeroTier, forwarding UDP 7777). A console window flashes for a moment when the game starts: that is the Steam helper starting.
 - **Rear seats in vans, trucks and pickups are not tuned yet**, so they are off (host setting `vehicle_seats_untuned`); with them on, a passenger may float or sink into the side.
-- **Knockdown is new** and off by default; it uses the game's own poses.
 - **Load**: UE4SS intercepts the game's calls, which is noticeable on weak PCs. Only a custom UE4SS build can fix that (see plans).
 - **Tested by up to four players**, and four only for one evening so far. More players should work in theory, but has not been tested.
 - **Fresh fixes** are often verified only by tests without the game — check the logs and report if something is off.
@@ -180,7 +179,7 @@ Almost everything from single-player. Click a topic for the details:
 
 No dates and no guarantees — as time and motivation allow:
 - a custom UE4SS build with fast hook lookup — less load;
-- getting back into the game after a short connection drop without losing your place;
+- joining again by itself after a connection drop (now you press "Join" again; your place and items are kept);
 - tuned rear seats in vans and trucks;
 - more testing with four and more players.
 
