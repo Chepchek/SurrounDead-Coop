@@ -81,6 +81,18 @@ check(cfg.get("player_keys") == "76561190000000001=" .. A and cfg.get("host_keys
     and cfg.get("host_id") == B, "after an update replaced config.ini: the keys are still there")
 check(cfg.get("join_access") == "open", "(the other settings are the archive's)")
 
+-- a newer version of the mod starts on the file of an older one
+check(has(config, "; emote_wheel = true"), "the settings the file did not know are in it at once")
+cfg.set("join_access", "list") cfg.set("debug", true) cfg.save()
+local text = read(config)
+fresh()
+check(read(config) == text, "nothing new: the file is not touched")
+write(config, (text:gsub("\n; emote_wheel = [^\n]*", "")) .. "\n; my note\n")
+cfg = fresh()
+check(has(config, "; emote_wheel = true") and has(config, "join_access = list") and has(config, "debug = true"),
+    "one new setting: added, what the player set stays")
+check(cfg.get("join_access") == "list" and cfg.get("debug") == true and cfg.get("emote_wheel") == true, "and it all counts")
+
 -- config.ini deleted by hand: writing the defaults must not empty the keys
 os.remove(config)
 cfg = fresh()

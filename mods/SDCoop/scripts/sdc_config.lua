@@ -347,6 +347,23 @@ local function read_settings(path, in_keys_file)
     return true
 end
 
+-- The settings a config.ini has no line for, not even a commented one: it is
+-- from an older version of the mod.
+local function lines_missing(path)
+    local f = io.open(path, "r")
+    if not f then return 0 end
+    local there, n = {}, 0
+    for line in f:lines() do
+        local k = line:match("^%s*;?%s*([%w_]+)%s*=")
+        if k then there[k] = true end
+    end
+    f:close()
+    for _, s in ipairs(SCHEMA) do
+        if belongs(s[1], false) and not there[s[1]] then n = n + 1 end
+    end
+    return n
+end
+
 function M.load(path)
     M.path = path
     for _, s in ipairs(SCHEMA) do M.values[s[1]] = s[3] end
@@ -362,6 +379,9 @@ function M.load(path)
     log.flush_ms = M.get("log_flush_ms")
     log.batch_always = M.get("log_batch_always") == true
     log.info("config loaded from %s", path)
+    -- after an update: the new settings and their descriptions go in, what the player set stays
+    local n = lines_missing(path)
+    if n > 0 and M.save() then log.info("config: %d new setting(s) added to the file", n) end
 end
 
 -- A setting left at its default is written commented out ("; key = value"):
