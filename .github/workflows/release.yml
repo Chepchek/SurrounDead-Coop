@@ -1,0 +1,67 @@
+# Builds the players' archive and puts it into the DRAFT release of the tag.
+# Publishing the draft stays a manual step: read the notes, press "Publish".
+#   git tag v0.14.0 && git push origin v0.14.0
+# Run by hand (workflow_dispatch): builds only, no release is touched.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      UE4SS_URL: https://github.com/UE4SS-RE/RE-UE4SS/releases/download/v4.0.0/UE4SS_v4.0.0.zip
+      UE4SS_SHA256: 251ad0d1381a241750e036f5918cbf2b5d7ec58ebc608cb2dd09d459d0c81e45
+    steps:
+      - name: Keep line endings as they are in the repository
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Version
+        shell: pwsh
+        run: |
+          if ((Get-Content mods/SDCoop/scripts/main.lua -Raw) -notmatch 'local VERSION = "([\d.]+)"') { throw "no VERSION in main.lua" }
+          $v = $Matches[1]
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$v") { throw "tag $env:GITHUB_REF_NAME, but main.lua says $v" }
+          "VERSION=$v" >> $env:GITHUB_ENV
+      - name: UE4SS (the official release, checked by its hash)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest $env:UE4SS_URL -OutFile ue4ss.zip
+          $h = (Get-FileHash ue4ss.zip -Algorithm SHA256).Hash
+          if ($h -ne $env:UE4SS_SHA256) { throw "UE4SS archive: unexpected hash $h" }
+          Expand-Archive ue4ss.zip win64
+          Copy-Item tools/ue4ss/UE4SS-settings.ini win64/ue4ss/UE4SS-settings.ini -Force
+          Get-ChildItem win64 -Recurse -File | Resolve-Path -Relative
+      - name: Archive
+        shell: powershell
+        run: |
+          .\tools\package.ps1 -Public -GameWin64 (Join-Path $PWD "win64")
+          if (-not (Test-Path "dist\public\SDCoop_$env:VERSION.zip")) { throw "no archive" }
+      - name: What is inside
+        shell: pwsh
+        run: |
+          $d = Resolve-Path "dist/stage/SDCoop_$($env:VERSION)_public"
+          Get-ChildItem $d -Recurse -File | ForEach-Object {
+            "{0}  {1}  {2}" -f (Get-FileHash $_.FullName).Hash.ToLower(), $_.Length, [IO.Path]::GetRelativePath($d, $_.FullName).Replace("\", "/") }
+          Get-FileHash "dist/public/SDCoop_$env:VERSION.zip" | Format-List
+      - name: Into the draft release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = "dist/public/SDCoop_$env:VERSION.zip"
+          $draft = gh release view $env:GITHUB_REF_NAME --json isDraft -q .isDraft
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:GITHUB_REF_NAME $zip --draft --verify-tag --title "SDCoop $env:VERSION" --notes "SDCoop $env:VERSION"
+          } elseif ($draft -eq "true") {
+            gh release upload $env:GITHUB_REF_NAME $zip --clobber
+          } else { throw "$env:GITHUB_REF_NAME is published already: its archive is not replaced" }
+          if ($LASTEXITCODE -ne 0) { throw "gh failed" }
