@@ -43,7 +43,7 @@
 --   sdc_qol      conveniences: the old magazine goes where the new one lay, Ctrl with bags, "Quick Stow" in a box's menu, the number of things in it
 --   sdc_persist other players' characters saved with the host's world (installed by sdc_progress via sdc_respawn)
 
-local VERSION = "0.14.0"
+local VERSION = "0.14.1"
 
 local log = require("sdc_log")
 local perf = require("sdc_perf")         -- [PERF] cost of every mod hook and task; wraps RegisterHook first
